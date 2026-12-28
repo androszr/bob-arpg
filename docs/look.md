@@ -194,7 +194,7 @@ own ant.
 | Way | Example | Licence | Price | Quality | A crowd of them | Verdict |
 |---|---|---|---|---|---|---|
 | Free libraries | [Kenney](https://kenney.nl/support), [Quaternius](https://quaternius.com/faq.html) | Kenney: CC0 on its asset pages. Quaternius: CC0 or its own QAL, which forbids reselling | free | tidy, general purpose; an ink-drawn insect is unlikely to be there | needs a model reader and moving skeletons that Blood lacks; cost not checked | turned down |
-| Paid libraries | [CGTrader](https://www.cgtrader.com/pages/terms-and-conditions), [Synty](https://syntystore.com/pages/end-user-licence-agreement) | each seller's royalty free terms; Synty's own one-time licence | CGTrader: a subscription from 9.99 US dollars a month for 25 models. Synty: not checked, its shop page did not open | high detail, made for shaded colour, not for ink | heavier bodies that need cutting down first; the same reader and skeletons | turned down |
+| Paid libraries | [CGTrader](https://www.cgtrader.com/pages/terms-and-conditions), [Synty](https://syntystore.com/pages/end-user-licence-agreement) | each seller's own terms, royalty free where none are given; Synty's own one-time licence | CGTrader: a subscription from 9.99 US dollars a month for 25 models. Synty: not checked, its shop page did not open | high detail, made for shaded colour, not for ink | heavier bodies that need cutting down first; the same reader and skeletons | turned down |
 | Generated models | [Meshy](https://help.meshy.ai/en/articles/9992001-can-i-use-my-generated-assets-for-commercial-projects), [its credit costs](https://docs.meshy.ai/en/pricing) | free plan: CC BY 4.0 with credit to Meshy; paid plans: private ownership | free plan with 100 credits a month; paid plan prices not checked | uneven; legs and wings need cleaning by hand | needs thinning, a reader and skeletons | turned down |
 | Our own code | simple shapes built in Blood (`src/web/shapes.blood`) | our own; Blood is MIT | nothing | plain, but drawn for ink and readable small | measured: 300 ants of 264 triangles at 120 pictures a second | taken |
 
@@ -207,7 +207,7 @@ pose and its flash. Real insects come first; joke bugs are not in the proof.
 |---|---|---|---|---|---|
 | Ant | three beads in a row on six thin bent legs, with two feelers | 11 | 300 | narrow, pinched twice, legs spread wide | a swarm that darts and stops |
 | Wasp | a pointed striped tail with a sting, a round head and four pale wings held wide | 8 | 400 | wings make it wider than long, and it floats above its shadow | flies above the rest and swings from side to side; the wings never rest |
-| Beetle | a broad domed shell with spots and one upward horn at the front | 9 | 600 | twice as wide as an ant and solid, with a horn | heavy and slow; lowers its horn, then charges in a straight line |
+| Beetle | a broad domed shell with spots and one upward horn at the front | 9 | 600 | a solid mass, wider than an ant is across its spread legs (1.0 m against 0.8 m) and about three times as wide as its body, with a horn | heavy and slow; lowers its horn, then charges in a straight line |
 
 If time runs short, the wasps are dropped first.
 
@@ -441,7 +441,8 @@ the eyes.
 
 Decisions made without the person, each cheap to change:
 
-- Camera: the sketch's values, fixed turn, a net lead of 1.2 m and smoothing of
+- Camera: the sketch's tilt, turn and field of view, from a little farther away
+  (24 m, not 22.5 m); a net lead of 1.2 m and smoothing of
   about 0.2 s with its trail cancelled. The sketch itself trails slightly
   behind; this leads.
 - Sizes: Bob 1.5 m, pale ground to 7 m, fade to ink by 14 m.
@@ -458,8 +459,8 @@ Wishes for other documents and later steps (nothing there was changed here):
 
 - The fight document: confirm run speed, sweep interval, dash wait, warning
   times and the number of find ranks. Its timings replace the ones here.
-- The architecture: today's camera (tilt 0.96, distance 30, no fixed turn) gives
-  way to the one above, in the step that first takes input, so that clicks match.
+- The architecture: today's camera (tilt 0.96, distance 30, field of view 0.60, no fixed
+  turn) gives way to the one above, in the step that first takes input, so that clicks match.
 - The person, if wanted: approve fetching Blood's own `audio`, `math`, `noise`
   and `materials` packages. Their names are listed in the installed Blood, their
   code is not, so none is used.
