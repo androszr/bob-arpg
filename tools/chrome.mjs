@@ -11,6 +11,13 @@ const BUILD = fileURLToPath(new URL('../build/', import.meta.url));
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
+// `promise`, or an error once `gone` settles first: a Chrome that has ended sends
+// no more events, so waiting for one would never finish.
+export const unlessGone = (promise, gone) => Promise.race([
+  promise,
+  gone.then(() => { throw new Error('Chrome has ended'); }),
+]);
+
 export async function startChrome({ headless = true, args = [] } = {}) {
   mkdirSync(BUILD, { recursive: true });
   const profile = mkdtempSync(join(BUILD, 'chrome-profile-'));
@@ -146,7 +153,7 @@ export async function startChrome({ headless = true, args = [] } = {}) {
       });
       const { errorText } = await send('Page.navigate', { url });
       if (errorText) throw new Error(`cannot open ${url}: ${errorText}`);
-      await loaded;
+      await unlessGone(loaded, gone);
     }
 
     return { send, run, goto, errors, gone, close };

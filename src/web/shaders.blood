@@ -68,7 +68,9 @@ void main() {
     light = (diffuse + fill) * reach;
   } else {
     float spec = pow(max(dot(n, normalize(l + view)), 0.0), 24.0) * falloff * 1.6;
-    float rim = pow(1.0 - max(dot(n, view), 0.0), 3.0) * (0.25 + 0.3 * falloff);
+    // Held to 0 and 1: rounding can take the dot product past 1, and pow of a
+    // negative number is undefined.
+    float rim = pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 3.0) * (0.25 + 0.3 * falloff);
     light = (diffuse * 0.16 + fill * 0.3 + spec) * reach + rim;
   }
 

@@ -322,7 +322,7 @@ With depth testing switched off in a throwaway edit, the depth check failed
 
 | File in `build/web/` | Bytes |
 |---|---|
-| `game.wasm` | 322,345 |
+| `game.wasm` | 322,465 |
 | `blood-gpu.js` (the kit, unchanged) | 16,833 |
 | `gap.js` (ours) | 4,948 |
 | `main.js` (ours) | 3,379 |

@@ -72,10 +72,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.argv.includes('--open')) {
     const { startChrome } = await import('./chrome.mjs');
     const chrome = await startChrome({ headless: false, args: ['--window-size=1600,1000'] });
-    await chrome.goto(address(server));
-    console.log('quit that Chrome (Command-Q), or press Control-C here, to stop');
-    await chrome.gone;
-    await chrome.close();
-    server.close();
+    try {
+      await chrome.goto(address(server));
+      console.log('quit that Chrome (Command-Q), or press Control-C here, to stop');
+      await chrome.gone;
+    } finally {
+      await chrome.close();
+      server.close();
+    }
   }
 }
