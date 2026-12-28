@@ -1,0 +1,10 @@
+// The native replay runner: reads a recording and prints the checkpoints it
+// reaches. It only reads files and writes to the terminal.
+Package {
+    name: "replay"
+    src: "."
+    entry: "replay.main"
+    caps: [.Fs, .Env, .Stdio]
+    test_caps: []
+    deps: [Dep { name: "rules", caps: [] }]
+}

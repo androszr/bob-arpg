@@ -6,10 +6,73 @@ pub fn probe(seed: u64, draws: u32) -> u64 {
     rules.probe(seed, draws)
 }
 
+/// Plays the recording in `src` and writes each checkpoint into `out` as two
+/// little-endian 64-bit values, the tick and the fingerprint. Answers how many
+/// were written; -(code) when the rules refuse the file (see rules.ReplayError);
+/// -100 when `out` is too small.
+@export("replay")
+pub fn replay(src: [u8], mut out: [u8]) -> i64 {
+    let reached = rules.play(src) catch {
+        rules.ReplayError { code, .. } => return 0 - code.to_i64()
+    }
+    if reached.len() * 16 > out.len() { return -100 }
+    let at: u64 = 0
+    for r in reached {
+        put(mut out, at, r.tick.to_u64())
+        put(mut out, at + 8, r.fingerprint)
+        at += 16
+    }
+    reached.len().to_i64()
+}
+
+priv fn put(mut out: [u8], at: u64, value: u64) {
+    let rest = value
+    for i in 0..8u64 {
+        out[at + i] = (rest % 256).to_u8()
+        rest /= 256
+    }
+}
+
+/// A crowd kept between calls, for timing one tick. Answers a handle, or 0.
+/// The rules hold the count to rules.MAX_BODIES.
+@export("crowd_new")
+pub fn crowd_new(seed: u64, count: u32) -> u64 {
+    if std.hot.try_box_new(rules.start(seed, count)) is .Ok(handle) { return handle }
+    0
+}
+
+/// One tick toward (x, y). Answers the tick reached, or 0 for a bad handle.
+@export("crowd_tick")
+pub fn crowd_tick(handle: u64, x: i32, y: i32) -> u32 {
+    let taken = std.hot.try_box_take<rules.World>(handle)
+    if move taken is .Some(w) {
+        let world = w
+        let orders: Vec<rules.Order> = []
+        orders.push(rules.Order { x: x, y: y })
+        rules.step(mut world, orders)
+        let tick = world.tick
+        if std.hot.try_box_put(handle, move world).is_none() { return tick }
+    }
+    0
+}
+
+@export("crowd_drop")
+pub fn crowd_drop(handle: u64) -> bool {
+    std.hot.try_box_drop<rules.World>(handle)
+}
+
 /// The build entry. It names every export, so that none is dropped from the
 /// browser file. The page never calls it.
 @export("game_root")
 pub fn root(flag: u32) -> u64 {
     if flag == 0x47414d45u32 { return probe(1, 1) }
+    if flag == 0x43524f57u32 {
+        let none: [u8; 0] = []
+        let out: [u8; 16] = [0; 16]
+        let played = replay(none, mut out)
+        let handle = crowd_new(1, 0)
+        let ticked = crowd_tick(handle, 0, 0)
+        if crowd_drop(handle) { return played.to_u64() + ticked.to_u64() }
+    }
     0
 }

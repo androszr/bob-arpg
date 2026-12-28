@@ -68,6 +68,17 @@ The full architecture is a later step (`docs/architecture.md`). What exists now:
 - **Build.** `tools/build.sh` writes `build/web/game.wasm` with 128-bit SIMD off
   and refuses a file that still holds vector instructions. `tools/env.sh` holds
   the paths and settings every script sources.
+- **The crowd.** `src/rules/crowd.blood` is a `World` that moves one tick at a
+  time, 60 a second, in a square arena of 40 m. Positions are whole numbers of
+  1/1024 m (`src/rules/fixed.blood`). `fingerprint` folds the whole state into
+  one 64-bit number; a new field of `World` or `Body` goes into it.
+- **Recordings.** `replays/crowd-*.json` hold a seed, the orders and expected
+  fingerprints. `src/rules/replay.blood` is the only reader: the Blood tests,
+  the native program (`tools/replay/`) and the browser export `replay` all use
+  it, and `tools/parity.mjs` compares. `tools/test.sh` checks them four ways.
+  Expected answers are rewritten only by `tools/replay-update.sh`, which no gate
+  calls, and only with a stated reason. The `rules` tests may read files
+  (`test_caps: [.Fs]`); the rules themselves still have `caps: []`.
 - **Answer check.** `replays/probe.json` holds seeds, draw counts and expected
   answers worked out outside Blood (the JavaScript copy in
   `tools/parity.test.mjs`). The Blood tests assert the same values and

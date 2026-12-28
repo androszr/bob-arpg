@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,7 +54,7 @@ function check(cases, { wasm = echoWasm, replays } = {}) {
     const replayPath = join(dir, 'probe.json');
     if (wasm) writeFileSync(wasmPath, wasm);
     if (replays !== null) writeFileSync(replayPath, JSON.stringify({ cases }));
-    return spawnSync(process.execPath, [parity, '--wasm', wasmPath, '--replays', replayPath], {
+    return spawnSync(process.execPath, [parity, '--wasm', wasmPath, '--replays', replayPath, '--no-crowd'], {
       encoding: 'utf8',
     });
   } finally {
@@ -106,4 +106,77 @@ test('a missing replay file makes the check fail', () => {
   const run = check(echoCases, { replays: null });
   assert.equal(run.status, 1);
   assert.match(run.stderr, /cannot read/);
+});
+
+// The crowd recordings are played by the real browser file, so these need
+// tools/build.sh to have run (tools/test.sh runs it first).
+const built = join(root, 'build', 'web', 'game.wasm');
+const chase = readFileSync(join(root, 'replays', 'crowd-chase.json'), 'utf8');
+
+// `files` maps a file name to its text; a value of null makes a folder of that
+// name, which cannot be read as a file.
+function crowd(files) {
+  const dir = mkdtempSync(join(tmpdir(), 'crowd-'));
+  try {
+    for (const [name, text] of Object.entries(files)) {
+      if (text === null) mkdirSync(join(dir, name));
+      else writeFileSync(join(dir, name), text);
+    }
+    return spawnSync(process.execPath, [parity, '--wasm', built, '--crowd', dir], { encoding: 'utf8' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const edited = (change) => {
+  const recording = JSON.parse(chase);
+  change(recording);
+  return JSON.stringify(recording);
+};
+
+test('an untouched recording passes', () => {
+  const run = crowd({ 'crowd-chase.json': chase });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /^same +crowd-chase\.json/m);
+});
+
+test('a tampered checkpoint fails and is named', () => {
+  const text = edited((r) => {
+    r.checkpoints[2].fingerprint = '0000000000000000';
+  });
+  const run = crowd({ 'crowd-chase.json': text });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /^DIFFERENT +crowd-chase\.json: first at tick 600\b/m);
+});
+
+test('a tampered order fails at the first checkpoint after it', () => {
+  const text = edited((r) => {
+    r.orders[0].x += 1024;
+  });
+  const run = crowd({ 'crowd-chase.json': text });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /^DIFFERENT +crowd-chase\.json: first at tick 300\b/m);
+});
+
+test('a recording with its checkpoints removed fails', () => {
+  const run = crowd({ 'crowd-chase.json': edited((r) => { r.checkpoints = []; }) });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+});
+
+test('a folder with no recordings fails', () => {
+  const run = crowd({});
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stderr, /no recordings/);
+});
+
+test('an unreadable recording fails', () => {
+  const run = crowd({ 'crowd-chase.json': null });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stderr, /cannot read/);
+});
+
+test('a recording the rules refuse fails and says why', () => {
+  const run = crowd({ 'crowd-chase.json': edited((r) => { r.v = 2; }) });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /unknown version/);
 });

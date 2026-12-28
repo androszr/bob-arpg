@@ -1,0 +1,177 @@
+namespace rules
+
+priv fn run_toward(mut world: World, x: i32, y: i32, ticks: u32) {
+    let orders: Vec<Order> = []
+    orders.push(Order { x: x, y: y })
+    for _ in 0..ticks {
+        step(mut world, orders)
+    }
+}
+
+priv fn inside(world: World) -> bool {
+    for b in world.bodies {
+        if b.x < b.radius || b.x > ARENA - b.radius { return false }
+        if b.y < b.radius || b.y > ARENA - b.radius { return false }
+    }
+    true
+}
+
+priv fn closest_pair(world: World) -> i32 {
+    let best: i32 = ARENA * 2
+    let n = world.bodies.len()
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let d = length(world.bodies[i].x - world.bodies[j].x, world.bodies[i].y - world.bodies[j].y)
+            if d < best { best = d }
+        }
+    }
+    best
+}
+
+priv fn mean_distance(world: World, x: i32, y: i32) -> i64 {
+    let total: i64 = 0
+    for b in world.bodies {
+        total += length(b.x - x, b.y - y).to_i64()
+    }
+    total / world.bodies.len().to_i64()
+}
+
+test "the same seed gives the same fingerprint" {
+    let a = start(7, 50)
+    let b = start(7, 50)
+    run_toward(mut a, 1000, 2000, 120)
+    run_toward(mut b, 1000, 2000, 120)
+    assert fingerprint(a) == fingerprint(b)
+}
+
+test "nearby seeds differ" {
+    let a = start(7, 50)
+    let b = start(8, 50)
+    assert fingerprint(a) != fingerprint(b)
+    run_toward(mut a, 1000, 2000, 120)
+    run_toward(mut b, 1000, 2000, 120)
+    assert fingerprint(a) != fingerprint(b)
+}
+
+test "a thousand ticks in one go equal a thousand taken and put back" {
+    let a = start(11, 60)
+    run_toward(mut a, 5000, 9000, 1000)
+    let held = std.hot.try_box_new(start(11, 60))
+    assert held is .Ok(_)
+    let handle: u64 = if held is .Ok(h) { h } else { 0 }
+    for _ in 0..1000u32 {
+        let taken = std.hot.try_box_take<World>(handle)
+        assert taken.is_some()
+        if move taken is .Some(w) {
+            let world = w
+            run_toward(mut world, 5000, 9000, 1)
+            let refused = std.hot.try_box_put(handle, move world)
+            assert refused.is_none()
+        }
+    }
+    let last = std.hot.try_box_take<World>(handle)
+    assert last.is_some()
+    if move last is .Some(w) {
+        assert w.tick == 1000
+        assert fingerprint(w) == fingerprint(a)
+        let refused = std.hot.try_box_put(handle, move w)
+        assert refused.is_none()
+    }
+    assert std.hot.try_box_drop<World>(handle)
+}
+
+test "no bodies still counts ticks" {
+    let w = start(1, 0)
+    run_toward(mut w, 10, 10, 5)
+    assert w.bodies.len() == 0
+    assert w.tick == 5
+}
+
+test "one body already on the goal stays there" {
+    let w = start(3, 1)
+    let x = w.bodies[0].x
+    let y = w.bodies[0].y
+    run_toward(mut w, x, y, 30)
+    assert w.bodies[0].x == x
+    assert w.bodies[0].y == y
+}
+
+test "bodies on one spot are apart within 600 ticks" {
+    let w = start_heap(5, 300)
+    assert closest_pair(w) == 0
+    run_toward(mut w, ARENA / 2, ARENA / 2, 600)
+    // A quarter of a metre between centres at the least.
+    assert closest_pair(w) >= UNIT / 4
+}
+
+test "two bodies on one spot separate" {
+    let w = start_heap(5, 2)
+    let x = w.bodies[0].x
+    let y = w.bodies[0].y
+    run_toward(mut w, x, y, 1)
+    assert closest_pair(w) > 0
+}
+
+test "bodies sent to a corner stay inside" {
+    let w = start(9, 200)
+    run_toward(mut w, -100000, -100000, 900)
+    assert inside(w)
+    run_toward(mut w, 100000, 100000, 900)
+    assert inside(w)
+}
+
+test "the average distance to a far goal falls" {
+    let w = start(13, 100)
+    let before = mean_distance(w, ARENA, ARENA)
+    run_toward(mut w, ARENA, ARENA, 300)
+    assert mean_distance(w, ARENA, ARENA) < before / 2
+}
+
+test "changing any field alone changes the fingerprint" {
+    let base = fingerprint(start(21, 4))
+    let w = start(21, 4)
+    w.tick += 1
+    assert fingerprint(w) != base
+    w = start(21, 4)
+    let _ = w.rng.next()
+    assert fingerprint(w) != base
+    w = start(21, 4)
+    w.goal_x += 1
+    assert fingerprint(w) != base
+    w = start(21, 4)
+    w.goal_y += 1
+    assert fingerprint(w) != base
+    w = start(21, 4)
+    w.bodies[2].x += 1
+    assert fingerprint(w) != base
+    w = start(21, 4)
+    w.bodies[2].y += 1
+    assert fingerprint(w) != base
+    w = start(21, 4)
+    w.bodies[2].prev_x += 1
+    assert fingerprint(w) != base
+    w = start(21, 4)
+    w.bodies[2].prev_y += 1
+    assert fingerprint(w) != base
+    w = start(21, 4)
+    w.bodies[2].speed += 1
+    assert fingerprint(w) != base
+    w = start(21, 4)
+    w.bodies[2].face_x += 1
+    assert fingerprint(w) != base
+    w = start(21, 4)
+    w.bodies[2].face_y += 1
+    assert fingerprint(w) != base
+    w = start(21, 4)
+    w.bodies[2].radius += 1
+    assert fingerprint(w) != base
+}
+
+test "thirty two seeds hold the arena limit" {
+    for seed in 0u64..32 {
+        let w = start(seed, 40)
+        assert inside(w)
+        run_toward(mut w, 0, ARENA, 200)
+        assert inside(w)
+    }
+}

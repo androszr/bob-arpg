@@ -7,5 +7,5 @@ Package {
     caps: []
     test_caps: []
     deps: [Dep { name: "rules", caps: [] }]
-    ffi: Ffi { symbols: ["probe", "game_root"] }
+    ffi: Ffi { symbols: ["probe", "replay", "crowd_new", "crowd_tick", "crowd_drop", "game_root"] }
 }
