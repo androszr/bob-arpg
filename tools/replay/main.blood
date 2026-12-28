@@ -1,0 +1,36 @@
+namespace replay
+
+/// `replay <file>` prints one line per checkpoint: the tick and the
+/// fingerprint. Exit 1 when the file cannot be read or the rules refuse it.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 1 {
+            std.sys.Stdio.eprintln("usage: replay <recording.json>")
+            return 1
+        }
+        let bytes = std.sys.Fs.read(args[0]) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("replay: cannot read ${args[0]}")
+                return 1
+            }
+        }
+        let reached = rules.play(bytes) catch {
+            rules.ReplayError { why, .. } => {
+                std.sys.Stdio.eprintln("replay: ${args[0]} refused: $why")
+                return 1
+            }
+        }
+        let text = std.bytes.Bytes.new()
+        for r in reached {
+            text.push_u64(r.tick.to_u64())
+            text.push_str(" ")
+            text.push_str(rules.hex16(r.fingerprint))
+            text.push_str("\n")
+        }
+        std.sys.Stdio.write_out(text) catch {
+            std.sys.IoError { .. } => return 1
+        }
+    }
+    0
+}

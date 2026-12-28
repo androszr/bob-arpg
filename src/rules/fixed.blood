@@ -1,0 +1,44 @@
+namespace rules
+
+// Whole-number helpers. Positions and speeds are i32 in 1/1024 of a metre, and
+// products are taken in i64. There are no fractions anywhere in the rules.
+
+pub const UNIT: i32 = 1024
+
+@derive(Copy, Eq)
+pub struct Vec2 {
+    pub x: i32
+    pub y: i32
+}
+
+/// The square root, rounded down.
+pub fn root(n: u64) -> u64 {
+    std.u64.isqrt(n)
+}
+
+/// The length of an offset, rounded down.
+pub fn length(dx: i32, dy: i32) -> i32 {
+    let x = dx.to_i64()
+    let y = dy.to_i64()
+    let squared = x * x + y * y
+    let r = root(squared.to_u64())
+    clamp_i32(r.to_i64(), 0, std.i32.MAX)
+}
+
+/// The movement toward an offset of (dx, dy) that is at most `step` long. It
+/// arrives when the offset is within the step, so a distance of zero never
+/// divides.
+pub fn toward(dx: i32, dy: i32, step: i32) -> Vec2 {
+    let far = length(dx, dy)
+    if far <= step { return Vec2 { x: dx, y: dy } }
+    let x = dx.to_i64() * step.to_i64() / far.to_i64()
+    let y = dy.to_i64() * step.to_i64() / far.to_i64()
+    Vec2 { x: clamp_i32(x, -step, step), y: clamp_i32(y, -step, step) }
+}
+
+/// Narrows to i32 after clamping, because a plain conversion wraps silently.
+pub fn clamp_i32(v: i64, lo: i32, hi: i32) -> i32 {
+    if v < lo.to_i64() { return lo }
+    if v > hi.to_i64() { return hi }
+    v.to_i32()
+}

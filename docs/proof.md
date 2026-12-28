@@ -218,3 +218,45 @@ is the whole of `tools/build.sh`, including the `v128` check.
 | after a one-line change to the rule | 0.23 s | 0.31 s (3 red, as they should be) |
 
 The two columns come from separate copies, each with its own empty cache.
+
+## Same answers
+
+Step 02, 28 December 2026. The crowd of `src/rules/crowd.blood`, four recordings
+in `replays/`, **88 checkpoints**, each the same four ways: `blood test`
+(unoptimised), `blood test --release`, the native program `tools/replay`, and
+`build/web/game.wasm` under Node 26.14.0.
+
+| Recording | Bodies | Ticks | Checkpoints | Result |
+|---|---|---|---|---|
+| `crowd-chase` | 300 | 1,800 | 7 | same four ways |
+| `crowd-turns` | 300, 48 goals | 1,800 | 7 | same four ways |
+| `crowd-dense` | 300, all on one spot | 1,500 | 6 | same four ways |
+| `crowd-long` | 100 | 20,000 | 68 | same four ways |
+
+With one checkpoint, or one order, of a copy of `crowd-chase` changed,
+`node tools/parity.mjs` exits 1 and names the first tick that differs
+(`tools/parity.test.mjs`).
+
+The browser side here is Node, not Chrome.
+
+## Crowd cost
+
+`node tools/parity.mjs --timing`: one call of `crowd_tick` in the browser file
+(SIMD off) under Node 26.14.0 on this Mac, 1,800 ticks for each size, the goal
+moved every 300 ticks.
+
+| Bodies | Median | Slowest |
+|---|---|---|
+| 100 | 0.047 ms | 0.341 ms |
+| 300 | 0.169 ms | 0.377 ms |
+| 600 | 0.405 ms | 0.607 ms |
+| 1,200 | 0.959 ms | 1.313 ms |
+
+300 bodies are well under the 2 ms mark. Bodies are pushed apart four times a
+tick: with one pass a heap of 300 chasing one point stayed squeezed into itself
+(closest pair 1 to 5 cm), with four the closest pair was about 30 cm (one seed;
+`crowd_tests.blood` asks for at least 25 cm after 600 ticks, and only for its own
+seed). A goal in a corner packs the crowd tighter than a central one.
+
+On a busy machine (load about 10) the same timing gave medians of up to 0.29 ms
+and a slowest tick of 0.81 ms for 300 bodies, and 1.46 ms and 4.96 ms for 1,200.

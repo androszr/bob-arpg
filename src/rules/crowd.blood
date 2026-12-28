@@ -1,0 +1,252 @@
+namespace rules
+
+// A crowd that chases a point and keeps out of its own way. One call of `step`
+// is one tick at 60 ticks a second. Everything that can differ between two runs
+// comes from the seed and the orders.
+
+/// The arena is a square from 0 to ARENA on both axes: 40 metres. No position
+/// is negative, so dividing into grid cells needs no shift.
+pub const ARENA: i32 = 40960
+pub const TICKS_PER_SECOND: u32 = 60
+/// The most bodies a world holds. A grid key keeps a body's index below 65,536.
+pub const MAX_BODIES: u32 = 5000
+
+// A cell is at least as wide as two of the largest bodies, so bodies that
+// touch when the grid is built sit in the same or a neighbouring cell. Pushing
+// moves them afterwards, so a pass can miss a pair; the next pass, on a new
+// grid, looks again.
+priv const CELL: i32 = 1024
+priv const SIDE: i32 = 41
+
+priv const MIN_RADIUS: i32 = 307
+priv const MAX_RADIUS: i32 = 461
+priv const MIN_SPEED: i32 = 50
+priv const MAX_SPEED: i32 = 101
+// One pass of pushing leaves a chasing crowd squeezed into itself.
+priv const PASSES: u32 = 4
+
+@derive(Copy)
+pub struct Order {
+    pub x: i32
+    pub y: i32
+}
+
+@derive(Copy)
+pub struct Body {
+    pub x: i32
+    pub y: i32
+    pub prev_x: i32
+    pub prev_y: i32
+    /// Distance a tick.
+    pub speed: i32
+    /// The way it last walked, about UNIT long.
+    pub face_x: i32
+    pub face_y: i32
+    pub radius: i32
+}
+
+pub struct World {
+    pub tick: u32
+    pub rng: std.rand.Rng
+    pub goal_x: i32
+    pub goal_y: i32
+    pub bodies: Vec<Body>
+}
+
+/// `count` bodies placed by the seeded generator all over the arena. The goal
+/// starts in the middle.
+pub fn start(seed: u64, count: u32) -> World {
+    place(seed, count, false)
+}
+
+/// The same, with every body on one spot chosen by the generator.
+pub fn start_heap(seed: u64, count: u32) -> World {
+    place(seed, count, true)
+}
+
+priv fn place(seed: u64, count: u32, heap: bool) -> World {
+    let rng = std.rand.seeded(seed)
+    // One spot clear of every wall, whatever the radius.
+    let spot_x = rng.range_i32(MAX_RADIUS, ARENA - MAX_RADIUS)
+    let spot_y = rng.range_i32(MAX_RADIUS, ARENA - MAX_RADIUS)
+    let bodies: Vec<Body> = []
+    let held = if count > MAX_BODIES { MAX_BODIES } else { count }
+    for _ in 0..held {
+        let radius = rng.range_i32(MIN_RADIUS, MAX_RADIUS)
+        let speed = rng.range_i32(MIN_SPEED, MAX_SPEED)
+        let x = rng.range_i32(radius, ARENA - radius)
+        let y = rng.range_i32(radius, ARENA - radius)
+        let at_x = if heap { spot_x } else { x }
+        let at_y = if heap { spot_y } else { y }
+        bodies.push(Body {
+            x: at_x, y: at_y, prev_x: at_x, prev_y: at_y,
+            speed: speed, face_x: UNIT, face_y: 0, radius: radius,
+        })
+    }
+    World { tick: 0, rng: rng, goal_x: ARENA / 2, goal_y: ARENA / 2, bodies: bodies }
+}
+
+/// One tick: take the orders (the last one wins), walk toward the goal, push
+/// neighbours apart, stay in the arena.
+pub fn step(mut world: World, orders: [Order]) {
+    for order in orders {
+        world.goal_x = clamp_i32(order.x.to_i64(), 0, ARENA)
+        world.goal_y = clamp_i32(order.y.to_i64(), 0, ARENA)
+    }
+    steer(mut world)
+    for _ in 0..PASSES {
+        separate(mut world)
+    }
+    for i in 0..world.bodies.len() {
+        keep_inside(mut world.bodies[i])
+    }
+    world.tick += 1
+}
+
+priv fn steer(mut world: World) {
+    let goal_x = world.goal_x
+    let goal_y = world.goal_y
+    for i in 0..world.bodies.len() {
+        let b = world.bodies[i]
+        let dx = goal_x - b.x
+        let dy = goal_y - b.y
+        let move_by = toward(dx, dy, b.speed)
+        let far = length(dx, dy)
+        world.bodies[i].prev_x = b.x
+        world.bodies[i].prev_y = b.y
+        world.bodies[i].x = b.x + move_by.x
+        world.bodies[i].y = b.y + move_by.y
+        if far > 0 {
+            world.bodies[i].face_x = (dx.to_i64() * UNIT.to_i64() / far.to_i64()).to_i32()
+            world.bodies[i].face_y = (dy.to_i64() * UNIT.to_i64() / far.to_i64()).to_i32()
+        }
+    }
+}
+
+priv fn keep_inside(mut b: Body) {
+    b.x = clamp_i32(b.x.to_i64(), b.radius, ARENA - b.radius)
+    b.y = clamp_i32(b.y.to_i64(), b.radius, ARENA - b.radius)
+}
+
+priv fn column(at: i32) -> i32 {
+    clamp_i32((at / CELL).to_i64(), 0, SIDE - 1)
+}
+
+// Pushes each overlapping pair apart once, the lower index first, in the order
+// of the indexes. The grid is a sorted list of (cell, index) keys, so no hash
+// order can reach the result.
+priv fn separate(mut world: World) {
+    let count = world.bodies.len()
+    let keys: Vec<u64> = []
+    for i in 0..count {
+        let b = world.bodies[i]
+        let cell = column(b.y) * SIDE + column(b.x)
+        keys.push(cell.to_u64() * 65536 + i)
+    }
+    keys.sort()
+
+    // first[c] is where cell c's keys begin in `keys`; first[c + 1] ends them.
+    let cells = (SIDE * SIDE).to_u64()
+    let first: Vec<u64> = []
+    let at: u64 = 0
+    for c in 0..(cells + 1) {
+        while at < count && keys[at] / 65536 < c {
+            at += 1
+        }
+        first.push(at)
+    }
+
+    for i in 0..count {
+        // Where this body is now; the others are filed where they were when the
+        // grid was built. Changing either changes every fingerprint.
+        let home_x = column(world.bodies[i].x)
+        let home_y = column(world.bodies[i].y)
+        for row in (home_y - 1)..(home_y + 2) {
+            if row < 0 || row >= SIDE { continue }
+            for col in (home_x - 1)..(home_x + 2) {
+                if col < 0 || col >= SIDE { continue }
+                let cell = (row * SIDE + col).to_u64()
+                for k in first[cell]..first[cell + 1] {
+                    let j = keys[k] % 65536
+                    if j > i { push_apart(mut world, i, j) }
+                }
+            }
+        }
+    }
+}
+
+priv fn push_apart(mut world: World, i: u64, j: u64) {
+    let a = world.bodies[i]
+    let b = world.bodies[j]
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let reach = a.radius + b.radius
+    if dx >= reach || dx <= -reach || dy >= reach || dy <= -reach { return }
+    let far = length(dx, dy)
+    if far >= reach { return }
+
+    // Half the overlap each, rounded up so that a touching pair still moves.
+    let half = (reach - far + 1) / 2
+    let push = if far == 0 {
+        apart(i, j, half)
+    } else {
+        Vec2 {
+            x: (dx.to_i64() * half.to_i64() / far.to_i64()).to_i32(),
+            y: (dy.to_i64() * half.to_i64() / far.to_i64()).to_i32(),
+        }
+    }
+    world.bodies[i].x = a.x - push.x
+    world.bodies[i].y = a.y - push.y
+    world.bodies[j].x = b.x + push.x
+    world.bodies[j].y = b.y + push.y
+    keep_inside(mut world.bodies[i])
+    keep_inside(mut world.bodies[j])
+}
+
+// Two bodies on the same spot part in a direction picked from their indexes.
+priv fn apart(i: u64, j: u64, by: i32) -> Vec2 {
+    let slant = clamp_i32(by.to_i64() * 724 / UNIT.to_i64(), 1, by)
+    let way = (i * 3 + j) % 8
+    if way == 0 { return Vec2 { x: by, y: 0 } }
+    if way == 1 { return Vec2 { x: slant, y: slant } }
+    if way == 2 { return Vec2 { x: 0, y: by } }
+    if way == 3 { return Vec2 { x: -slant, y: slant } }
+    if way == 4 { return Vec2 { x: -by, y: 0 } }
+    if way == 5 { return Vec2 { x: -slant, y: -slant } }
+    if way == 6 { return Vec2 { x: 0, y: -by } }
+    Vec2 { x: slant, y: -slant }
+}
+
+// Folds one value in. It wraps on purpose.
+@overflow(wrap)
+priv fn mix(h: u64, v: u64) -> u64 {
+    std.rand.splitmix_mix(h * 31 + v + std.rand.SPLITMIX_GAMMA)
+}
+
+// A negative number keeps all its bits: it is sign extended, then read as u64.
+priv fn mix_i32(h: u64, v: i32) -> u64 {
+    mix(h, v.to_i64().to_u64())
+}
+
+/// One number for the whole state. The order is fixed: tick, generator, goal x,
+/// goal y, the number of bodies, then for each body in index order x, y,
+/// prev_x, prev_y, speed, face_x, face_y, radius. Nothing is left out: the grid
+/// is rebuilt from the bodies each tick and holds no state of its own.
+pub fn fingerprint(world: World) -> u64 {
+    let h = mix(0, world.tick.to_u64())
+    h = mix(h, world.rng.state)
+    h = mix_i32(h, world.goal_x)
+    h = mix_i32(h, world.goal_y)
+    h = mix(h, world.bodies.len())
+    for b in world.bodies {
+        h = mix_i32(h, b.x)
+        h = mix_i32(h, b.y)
+        h = mix_i32(h, b.prev_x)
+        h = mix_i32(h, b.prev_y)
+        h = mix_i32(h, b.speed)
+        h = mix_i32(h, b.face_x)
+        h = mix_i32(h, b.face_y)
+        h = mix_i32(h, b.radius)
+    }
+    h
+}

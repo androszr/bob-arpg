@@ -1,0 +1,113 @@
+namespace rules
+
+// The recordings are read from the project folder, which is why this package's
+// tests, and only its tests, may read files.
+
+priv fn matches(path: str) -> bool needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => Vec.new<u8>() }
+    if bytes.is_empty() { return false }
+    let file = read(bytes) catch { ReplayError { .. } => Recording.empty() }
+    let got = play(bytes) catch { ReplayError { .. } => Vec.new<Reached>() }
+    if got.is_empty() || got.len() != file.checkpoints.len() { return false }
+    let ok = true
+    for i in 0..got.len() {
+        if got[i].tick != file.checkpoints[i].tick { ok = false }
+        if hex16(got[i].fingerprint) != file.checkpoints[i].fingerprint { ok = false }
+    }
+    ok
+}
+
+priv fn refusal(text: str) -> str {
+    let got = play(std.bytes.of_str(text)) catch { ReplayError { why, .. } => return why }
+    if got.is_empty() { return "nothing played" }
+    ""
+}
+
+priv fn last_print(text: str) -> u64 {
+    let got = play(std.bytes.of_str(text)) catch { ReplayError { .. } => Vec.new<Reached>() }
+    if got.is_empty() { return 0 }
+    got[got.len() - 1].fingerprint
+}
+
+test "the chase recording" {
+    provide { std.sys.Host } {
+        assert matches("replays/crowd-chase.json")
+    }
+}
+
+test "the turns recording" {
+    provide { std.sys.Host } {
+        assert matches("replays/crowd-turns.json")
+    }
+}
+
+test "the dense recording" {
+    provide { std.sys.Host } {
+        assert matches("replays/crowd-dense.json")
+    }
+}
+
+test "the long recording" {
+    provide { std.sys.Host } {
+        assert matches("replays/crowd-long.json")
+    }
+}
+
+test "an unknown key is ignored" {
+    let plain = r#"{"v":1,"seed":"4","bodies":3,"ticks":5}"#
+    let extra = r#"{"v":1,"seed":"4","bodies":3,"ticks":5,"note":{"a":[1,2]}}"#
+    assert last_print(plain) != 0
+    assert last_print(extra) == last_print(plain)
+}
+
+test "missing optional keys have defaults" {
+    let got = play(std.bytes.of_str(r#"{"v":1,"seed":"4","bodies":3,"ticks":700}"#)) catch {
+        ReplayError { .. } => Vec.new<Reached>()
+    }
+    assert got.len() == 4
+    assert got[0].tick == 0
+    assert got[1].tick == 300
+    assert got[2].tick == 600
+    assert got[3].tick == 700
+}
+
+test "an unknown version is refused" {
+    assert refusal(r#"{"v":2,"seed":"4","bodies":3,"ticks":5}"#) == "unknown version"
+}
+
+test "orders out of tick order are refused" {
+    let text = r#"{"v":1,"seed":"4","bodies":3,"ticks":5,"orders":[{"tick":3,"x":1,"y":1},{"tick":2,"x":1,"y":1}]}"#
+    assert refusal(text) == "orders out of tick order"
+}
+
+test "too many bodies are refused" {
+    assert refusal(r#"{"v":1,"seed":"4","bodies":5001,"ticks":5}"#) == "too many bodies"
+}
+
+test "too many ticks are refused" {
+    assert refusal(r#"{"v":1,"seed":"4","bodies":3,"ticks":100001}"#) == "too many ticks"
+}
+
+test "a seed that is not a number is refused" {
+    assert refusal(r#"{"v":1,"seed":"four","bodies":3,"ticks":5}"#) == "seed is not a number"
+}
+
+test "an order past the end is refused" {
+    let text = r#"{"v":1,"seed":"4","bodies":3,"ticks":5,"orders":[{"tick":5,"x":1,"y":1}]}"#
+    assert refusal(text) == "order past the end"
+}
+
+test "a checkpoint past the end is refused" {
+    let text = r#"{"v":1,"seed":"4","bodies":3,"ticks":5,"checkpoints":[{"tick":6,"fingerprint":"00"}]}"#
+    assert refusal(text) == "checkpoints out of order or past the end"
+}
+
+test "a file that is not a recording is refused" {
+    assert refusal("nonsense") == "not a readable recording"
+}
+
+test "hexadecimal text keeps every digit" {
+    assert hex16(0) == "0000000000000000"
+    assert hex16(255) == "00000000000000ff"
+    assert hex16(std.u64.MAX) == "ffffffffffffffff"
+}

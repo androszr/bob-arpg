@@ -1,0 +1,51 @@
+namespace rules
+
+test "square root of zero and one" {
+    assert root(0) == 0
+    assert root(1) == 1
+}
+
+test "square root of perfect squares and one less" {
+    assert root(4) == 2
+    assert root(3) == 1
+    assert root(1048576) == 1024
+    assert root(1048575) == 1023
+}
+
+test "square root of the largest input used" {
+    // Two arena sides squared: 2 * 40960 * 40960.
+    let side = ARENA.to_u64()
+    let largest = 2 * side * side
+    let r = root(largest)
+    assert r * r <= largest
+    assert (r + 1) * (r + 1) > largest
+}
+
+test "length of an offset" {
+    assert length(3, 4) == 5
+    assert length(-3, -4) == 5
+    assert length(0, 0) == 0
+}
+
+test "moving toward a point at distance zero goes nowhere" {
+    assert toward(0, 0, 70) == Vec2 { x: 0, y: 0 }
+}
+
+test "moving toward a point nearer than one step arrives" {
+    assert toward(30, -40, 70) == Vec2 { x: 30, y: -40 }
+}
+
+test "moving toward a point exactly one step away arrives" {
+    assert toward(-30, 40, 50) == Vec2 { x: -30, y: 40 }
+}
+
+test "moving toward a far point takes one step" {
+    assert toward(3000, 4000, 50) == Vec2 { x: 30, y: 40 }
+}
+
+test "clamping before narrowing" {
+    assert clamp_i32(-1, 0, 10) == 0
+    assert clamp_i32(11, 0, 10) == 10
+    assert clamp_i32(5000000000, 0, 10) == 10
+    assert clamp_i32(7, 0, 10) == 7
+}

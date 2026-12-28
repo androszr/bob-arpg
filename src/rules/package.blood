@@ -4,5 +4,6 @@ Package {
     name: "rules"
     src: "."
     caps: []
-    test_caps: []
+    // The replay tests read the recordings in replays/.
+    test_caps: [.Fs]
 }

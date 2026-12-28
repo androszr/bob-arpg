@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "seed": "3003",
+  "bodies": 300,
+  "ticks": 1500,
+  "heap": true,
+  "orders": [
+    {"tick":0,"x":20480,"y":20480},
+    {"tick":700,"x":5120,"y":35840}
+  ],
+  "checkpoints": [
+    {"tick":0,"fingerprint":"492f2410a1814a4d"},
+    {"tick":300,"fingerprint":"07c8b83c1a889020"},
+    {"tick":600,"fingerprint":"d57211061cb45d4f"},
+    {"tick":900,"fingerprint":"0c4ed3b0ba7b169e"},
+    {"tick":1200,"fingerprint":"8476c4744a9817af"},
+    {"tick":1500,"fingerprint":"11257af73493502f"}
+  ]
+}

@@ -1,5 +1,5 @@
 // The one place the Blood version is pinned. A new version is its own card.
 Workspace {
-    members: ["src/rules", "src/web"]
+    members: ["src/rules", "src/web", "tools/replay"]
     toolchain: "0.0.26"
 }
