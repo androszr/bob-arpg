@@ -85,8 +85,10 @@ The sums are our own arithmetic.
   Diablo 2 runs at 8.23 m a second, ours is only 1.09 times faster, and our run
   speed would have to be 12.4 m a second.
 - **The quick extreme:** maxroll gives the most faster-running gear on a
-  Barbarian as 102% more in effect. On 6 yards that is about 12.1 yards, 11.1 m a
-  second: a late, geared character outruns our plain Bob. A Paladin's charge is
+  Barbarian as 102 in effect. Both pages add that share of the walking speed to
+  the running speed: 6 + 4 x 1.02 is about 10.1 yards, 9.2 m a second, so a late,
+  geared character just outruns our plain Bob (on maxroll's 6 and 9 yards it is
+  15.1 yards, 13.8 m a second). A Paladin's charge is
   9 yards a second on the first page (22.5 on maxroll).
 - **In body heights:** Bob is 1.5 m high and covers 6.0 of his heights a second.
   No height in yards or pixels was found for a Diablo 2 character. As an
@@ -239,7 +241,8 @@ wait of the sweep, and four sweeps a second really are four.
   with any tide once its wait is over.
 - **Dash.** It moves 748 a tick (about 44 m a second) for 10 ticks, 0.17 s. Bob passes
   through enemies and cannot be hurt. Its wait of 25 ticks starts with it, so
-  held or mashed it goes about every half second.
+  held or mashed it goes about every half second. If the two are turned so that
+  the wait is shorter than the dash, the next one starts when the dash ends.
 - **Tide.** A store from 0 to 1000 that falls fill. It raises run speed by up to
   20% when full, does not drain, and is lost in a fall. Every fall of an enemy
   adds 12, whatever struck it. Run speed is 154 x (100 + percentages) / 100,
@@ -298,7 +301,7 @@ time runs short, the wasps are dropped first.
 | Speed, a tick | 102 (6.0 m/s) | 63 (3.7 m/s) | 85 (5.0 m/s) |
 | Warning | 18 ticks (0.30 s) | charge 36 (0.60 s), butt 24 (0.40 s) | 21 ticks (0.35 s) |
 | Strike | 9 ticks | charge 42, butt 9 | 11 ticks |
-| Reach, to Bob's edge | 0.8 m | charge: touch; butt: 1.0 m | 1.0 m |
+| Reach, from its middle to Bob's edge | 0.8 m | charge: touch; butt: 1.0 m | 1.0 m |
 | Damage | 6 | charge 18, butt 10 | 8 |
 | Rest after a strike | 60 ticks | charge 180, butt 90 | 72 ticks |
 
@@ -309,8 +312,8 @@ time runs short, the wasps are dropped first.
 - **Beetle:** walks at Bob. With him 3 to 9 m away, centre to centre, it warns,
   fixes the direction at the first tick of the warning, then charges at 171 a tick
   (10 m/s) for 42 ticks, 7.0 m. It hurts him once if their circles meet and stops
-  at a wall. With him within 1.0 m of its edge it butts instead, as the ant
-  strikes. The two have rests of their own, so a resting charge does not stop a
+  at a wall. With Bob's edge within 1.0 m of its middle it butts instead, as the
+  ant strikes. The two have rests of their own, so a resting charge does not stop a
   butt.
 - **Walls:** an enemy with a wall between follows the way through the passages,
   from one search outward from Bob that all enemies share.
@@ -421,7 +424,8 @@ the find drops.
 | Champion | 0 | 500 | 350 | 150 |
 | Last enemy of the side room | 0 | 0 | 700 | 300 |
 
-Within a rank the four finds are equally likely.
+Within a rank the four finds are equally likely. One fall uses one row: the last
+enemy of the side room uses that row even when it is a champion.
 
 - **Promises**, each counted per run, the forced find picked from the finds
   stream, every find of the named set equally likely, one find at most per fall:
@@ -465,9 +469,12 @@ From the fall to control again takes 60 ticks, 1.0 s.
   wakes. Every other room has such floor, and the lamp's own room is empty, since
   a lamp lights only when it is. No new place is made, so making a dungeon is
   never blocked by this.
-- **Unharmed** for 60 ticks from tick 60, ended early by his own sweep or flare.
-- **In the arena** there are no lamps: at tick 36 the arena starts again as new,
-  built by the same function, with the same seed, as a first start.
+- **Unharmed** from tick 0 to tick 119: while he falls and stands up, and for 60
+  ticks from tick 60. His own sweep or flare, from tick 60 on, ends it early.
+- **In the arena** there are no lamps, and the list of what is kept does not hold:
+  at tick 36 the arena starts again as new, built by the same function, with the
+  same seed, as a first start. Worn finds, finds on the ground and the counts
+  behind the promises are gone; only the turned numbers stay.
 
 ## What a save holds
 
@@ -492,7 +499,7 @@ The proof keeps settings only, apart from the save; no save of a run is written.
 |---|---|---|---|
 | F1 | Run speed | replay `fight-run`: a straight run of 3 s in; 9.0 m a second within 1% out, from ticks 60 to 180 | 08 |
 | F2 | Click and hold | an order to a spot in; Bob stops within one tick of movement of it; a moved held order changes the target on the next tick | 08 |
-| F3 | Dash | Space with the pointer 1 m away in; 7480 covered in 10 ticks out, and a second press is refused until tick 25 | 08 |
+| F3 | Dash | Space with the pointer 1 m away in; 7480 covered in 10 ticks out, and a second dash does not start before tick 25; with length 16 and wait 10 it starts at tick 16 | 08 |
 | F4 | Too-early press | a dash press 6 ticks before it is ready goes out when ready; 7 ticks before does nothing | 08 |
 | F5 | Walls | 5,000 seeded dashes at walls in; Bob never inside a wall, and he slides along | 12 |
 | F6 | Sweep pace | replay `fight-swing`: sweep held 5 s in; starts exactly 15 ticks apart, 0.25 s | 09 |
@@ -509,7 +516,7 @@ The proof keeps settings only, apart from the save; no save of a run is written.
 | F17 | Crowd limits | 300 enemies on one spot; at most 8 warning or striking, at most 6 neighbours used, decisions only on their sixth tick | 09 |
 | F18 | Clearing a pack | replay `fight-pack`: twelve ants in; from first hit to twelfth fall at most 180 ticks, 3.0 s | 09 |
 | F19 | Arena crowd | no input, Bob kept unhurt; at least 100 alive by tick 600, never over 300 | 09 |
-| F20 | Loot table | every row of the table; each adds to 1,000, and 1,000,000 seeded ant falls give each share within a tenth of itself | 11 |
+| F20 | Loot table | every row of the table, and a champion that falls last in the side room uses the side room's; each adds to 1,000, and 1,000,000 seeded ant falls give each share within a tenth of itself | 11 |
 | F21 | Find promises | 1,000 seeded runs; a find by fall 30, a move-changing one by the third drop, one Shell or Pearl per finished dungeon, counts starting again each run | 11 |
 | F22 | Taking finds | a higher, equal and lower find at 3.0 m; only the higher is taken without a click; a seventh on the ground removes one | 11 |
 | F23 | Finds change moves | each of the twelve worn in turn; the move differs exactly as its sentence says | 11 |
@@ -517,7 +524,7 @@ The proof keeps settings only, apart from the save; no save of a run is written.
 | F25 | Packs in a place | numbers 1 to 1,000; no enemy within 12 m of the start, 100 or more in the hall, at most 300 | 12 |
 | F26 | Separate streams | one number with two seeds; same place and packs, different damage rolls and drops; same seed twice, the same | 12 |
 | F27 | Coming back | replay `fight-fall`: life to 0 at tick 30 with the button held; Bob first moves again at tick 90, 60 ticks or 1.0 s later, from the lamp | 12 |
-| F28 | What a fall keeps | numbers 1 to 1,000, a fall at each lamp; finds and fallen kept, tide 0, every living enemy asleep, 12 m or more from the lamp, in its own room | 12 |
+| F28 | What a fall keeps | numbers 1 to 1,000, a fall at each lamp; finds and fallen kept, tide 0, every living enemy asleep, 12 m or more from the lamp, in its own room; in the arena nothing worn and the same first pack as at the first start | 12 |
 | F29 | Proof keeps settings | a finished run; the only thing written is the settings, and no save of the run | 12 |
 | F30 | Turned numbers | a replay with a number turned at tick 300; same fingerprints in tests and browser, and different ones without the turn | 07 |
 | F31 | Compared with Diablo 2 | the four replays in; each measure meets its factor against the table at the top | 13 |
@@ -529,7 +536,7 @@ The proof keeps settings only, apart from the save; no save of a run is written.
 | F37 | Tide speed | tide 500 and 1000; 169 and 184 a tick; after a fall tide 0 and 154 | 09 |
 | F38 | Healing | three falls with Bob at 50 life give 53; at full life none is added | 09 |
 | F39 | Lamps and finishing | Bob at a lamp with an enemy of its room alive, then none; unlit, then lit and life full; the hall lamp finishes the run | 12 |
-| F40 | Unharmed after standing | blows on ticks 119 and 120 after a fall; only the second hurts; after a sweep on tick 70 a blow on tick 71 hurts | 12 |
+| F40 | Unharmed after standing | blows on ticks 20, 40, 119 and 120 after a fall; only the last hurts; after a sweep on tick 70 a blow on tick 71 hurts | 12 |
 | F41 | Heavy chance | 100,000 seeded strikes; 15 in 100 heavy within half a point, 25 with a Nicked Edge of 10 | 09 |
 | F42 | Bodies and Bob | Bob runs through 20 ants; 154 a tick throughout, and no ant left overlapping him | 09 |
 
