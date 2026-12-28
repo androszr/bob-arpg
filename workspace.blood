@@ -1,0 +1,5 @@
+// The one place the Blood version is pinned. A new version is its own card.
+Workspace {
+    members: ["src/rules", "src/web"]
+    toolchain: "0.0.26"
+}

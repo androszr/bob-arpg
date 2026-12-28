@@ -1,0 +1,8 @@
+// The game's rules: no host access (no clock, files, network or system
+// randomness) and no outside packages.
+Package {
+    name: "rules"
+    src: "."
+    caps: []
+    test_caps: []
+}

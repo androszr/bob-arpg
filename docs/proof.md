@@ -1,0 +1,220 @@
+# Proof: measurements and records
+
+Step 01, 28 December 2026, macOS 27.2.1 on Apple silicon, Node 26.14.0.
+
+## Tools
+
+| Tool | Approved | Installed | Size on disk |
+|---|---|---|---|
+| Blood | 0.0.26 | 0.0.26 (`blood 0.0.26 (#26b18274, store vintage #33f2e756)`) | 240 MB (`~/.blood`) |
+| llvm | 23.1.8 | 23.1.8 (`Homebrew clang version 23.1.8`), pinned | 1.6 GB (`/opt/homebrew/Cellar/llvm`) |
+| lld | 23.1.8 | 23.1.8 (`Homebrew LLD 23.1.8`), pinned | 5.8 MB (`/opt/homebrew/Cellar/lld`) |
+| z3 | 5.5.0 | 5.5.0, pinned | 47 MB (`/opt/homebrew/Cellar/z3`) |
+
+Blood's cache, `~/.cache/blood`, was 127 MB after the runs below (capped at
+2 GB by `tools/env.sh`).
+
+### The install of Blood
+
+Archive `blood-0.0.26-macos-arm64.tar.gz`, 139,697,893 bytes, from the release
+`v0.0.26` of `anomalyco/blood` (published 2026-12-28T19:13:20Z, marked immutable).
+
+- Check 1, `shasum -a 256`: passed,
+  `d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028`.
+- Check 2, `gh release verify-asset v0.0.26`: passed, tag at
+  `5e39bf1df33b6f948a10ad29dc8060682bf0233d`.
+- Installer `tools/install/install.sh` at tag `v0.0.26`, read in full before it
+  ran, SHA-256
+  `274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3`
+  (`tools/install-blood.sh` refuses any other).
+- With one digit of the fingerprint changed, `--verify-only` stopped at check 1
+  and `~/.blood` did not exist afterwards.
+
+Commands, in order:
+
+```
+bash tools/install-blood.sh --verify-only --toolchain-file <copy with one digit changed>
+bash tools/install-blood.sh --verify-only
+bash tools/install-blood.sh
+```
+
+The installer's own output:
+
+```
+installer fingerprint: 274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3
+Installed blood 0.0.26 to /Users/robertandrosz/.blood/toolchains/v0.0.26
+Set default toolchain to 0.0.26 (/Users/robertandrosz/.blood/bin/blood)
+installed Blood 0.0.26 under /Users/robertandrosz/.blood
+```
+
+It ran with a bare environment and its temporary folder under `build/download/`,
+which the script removes on exit. In the home folder the only new entry right
+after the install was `.blood`; the shell profiles had the same fingerprints
+before and after. No profile was edited and no `curl … | sh` or `blood update`
+was run. `gh` and Homebrew keep their own download caches.
+
+`cat ~/.blood/toolchains/v0.0.26/.archive-sha256` prints the fingerprint above.
+
+### The Homebrew three
+
+With `HOMEBREW_NO_AUTO_UPDATE=1`, `HOMEBREW_NO_INSTALL_UPGRADE=1`,
+`HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1` and `HOMEBREW_NO_INSTALL_CLEANUP=1`,
+`brew install --dry-run llvm lld` offered the three approved versions and one
+upgrade that the approvals file did not cover:
+
+```
+==> Would install 2 formulae:
+llvm  23.1.8  (422.1MB)
+lld   23.1.8  (1.9MB)
+==> Would install 1 dependency for llvm:
+z3 5.5.0
+==> Would upgrade 1 dependency for llvm:
+lz4 1.11.1 -> 1.12.0
+```
+
+The first run stopped there and installed nothing. **On 28 December 2026 the
+person approved the `lz4` upgrade** (answer "A, yes" to the question on the
+card). The dry run was repeated, listed the same, and then these ran, with the
+same four settings:
+
+```
+brew install llvm lld
+brew pin llvm lld z3
+```
+
+**`lz4` was not upgraded after all: 1.11.1 before, 1.11.1 after.** Homebrew
+announced the upgrade and then poured only `z3`, `llvm` and `lld`. llvm and lld
+record 1.12.0 as the version their package was built with, and
+`brew linkage --test llvm lld z3` passed with 1.11.1. It was not upgraded by hand
+and is not pinned. After the install `node --version` gave v26.14.0, and `zstd`
+1.6.0 packed and unpacked a line.
+
+`brew linkage` switches Homebrew's developer mode on by itself. It was switched
+back off (`brew developer off`) right after.
+
+### `brew list --versions` before and after
+
+Before: the 71 lines below. After: the same, plus `lld 23.1.8`, `llvm 23.1.8` and
+`z3 5.5.0`. Pinned before: nothing. Pinned after: `lld`, `llvm`, `z3`.
+
+```
+abseil 20260817.0
+ada-url 4.1.1_1
+autoconf 2.73
+brotli 1.2.1
+c-ares 1.34.9
+ca-certificates 2026-12-03
+certifi 2026.11.20
+cffi 2.1.1_1
+cmake 4.5.2
+curl-impersonate 2.4.2
+dav1d 1.5.5
+deno 2.9.9
+ffmpeg 9.1_1
+flyctl 0.5.27
+fmt 12.2.1
+gettext 1.0
+gh 2.108.0
+giflib 6.1.3
+git 2.56.1
+hdrhistogram_c 0.12.1
+icu4c@79 79.1
+jpeg-turbo 3.2.2
+json-c 0.19
+lame 4.1
+libffi 3.8.3
+libnghttp2 1.71.0
+libpng 1.6.59
+libtiff 4.7.2
+libunistring 1.5
+libuv 1.53.0
+libvmaf 3.2.1
+libvpx 1.17.0
+little-cms2 2.20
+llhttp 9.5.0
+lz4 1.11.1
+m4 1.4.21
+merve 1.2.2_6
+mlx 0.33.0
+mlx-c 0.8.0_3
+mpdecimal 4.0.1
+mpg123 1.34.1
+nbytes 0.1.5
+node 26.14.0_2
+ollama 0.40.25
+openssl@3 3.5.10
+openssl@4 4.1.1
+opus 1.6.1
+pcre2 10.49
+pkgconf 3.0.11
+pnpm 12.29.0
+pycparser 3.12
+pyenv 2.8.15
+pyenv-virtualenv 1.4.1
+python@3.12 3.12.16
+python@3.15 3.15.3
+readline 8.3.6
+sdl2-compat 2.32.76
+sdl3 3.4.22
+simdjson 5.4.1
+simdutf 9.5.1
+sqlite 3.54.1 3.55.0
+svt-av1 4.3.0
+trafilatura 2.4.0
+uvwasi 0.0.23
+webp 1.6.0
+x264 r3222
+x265 4.4
+xz 5.8.5
+yt-dlp 2026.12.12
+zstd 1.6.0
+claude-code 2.1.352
+```
+
+### Removing what was installed
+
+```
+chmod -R u+w ~/.blood && rm -rf ~/.blood ~/.cache/blood
+brew unpin llvm lld z3
+brew uninstall lld
+brew uninstall llvm
+brew uninstall z3
+```
+
+## Fault 4424
+
+`bash tools/fault-4424.sh`, Blood 0.0.26. **The fault is still there**, and
+`BLOOD_CPU=no-simd128` avoids it.
+
+| Build | Answer | Verdict |
+|---|---|---|
+| native | `out[0]=6 out[1]=2 out[31]=2` | right |
+| browser, default | `out[0]=14558 out[1]=14558 out[31]=14558` | fault shown |
+| browser, no-simd128 | `out[0]=6 out[1]=2 out[31]=2` | right |
+
+The default browser file holds 21 lines with `v128` in its disassembly, the
+`no-simd128` one none, so the check in `tools/build.sh` can tell them apart. The
+script's fallback (the program exactly as reported, built for `wasm32-wasip1`)
+was forced once in a throwaway copy and also printed 14558.
+
+## The browser build
+
+`build/web/game.wasm` is 3,371 bytes, needs no imports, and exports `probe`,
+`game_root`, `memory`, `__wasm_call_ctors`, `blood_alloc`, `blood_free` and
+`__blood_last_trap_ptr`. `node tools/parity.mjs`: 9 of 9 the same. With the rule
+changed by one line (31 to 33) and rebuilt, it reported 6 of 9 different and
+exited 1.
+
+## Build times
+
+`/usr/bin/time -p` on a throwaway copy of the project with an empty Blood cache
+(`XDG_CACHE_HOME` pointed into a build folder), Homebrew clang 23.1.8. The build
+is the whole of `tools/build.sh`, including the `v128` check.
+
+| Run | `tools/build.sh`, real | `blood test` (5 tests when measured, 8 now), real |
+|---|---|---|
+| first, empty cache | 3.10 s | 1.03 s |
+| repeat | 0.16 s | 0.00 s (5 from cache) |
+| after a one-line change to the rule | 0.23 s | 0.31 s (3 red, as they should be) |
+
+The two columns come from separate copies, each with its own empty cache.

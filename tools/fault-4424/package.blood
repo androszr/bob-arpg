@@ -1,0 +1,9 @@
+// The program reported as anomalyco/blood issue 4424, kept apart from the game
+// (it is not a workspace member). The narrow shift in it is the point.
+Package {
+    name: "repro"
+    src: "."
+    entry: "repro.main"
+    caps: [.Stdio]
+    ffi: Ffi { symbols: ["fault_item"] }
+}

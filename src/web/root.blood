@@ -1,0 +1,15 @@
+namespace game
+
+/// The page's and the answer check's way into `rules.probe`.
+@export("probe")
+pub fn probe(seed: u64, draws: u32) -> u64 {
+    rules.probe(seed, draws)
+}
+
+/// The build entry. It names every export, so that none is dropped from the
+/// browser file. The page never calls it.
+@export("game_root")
+pub fn root(flag: u32) -> u64 {
+    if flag == 0x47414d45u32 { return probe(1, 1) }
+    0
+}

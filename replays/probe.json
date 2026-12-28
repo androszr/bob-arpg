@@ -1,0 +1,13 @@
+{
+  "cases": [
+    {"name":"no draws","seed":"1","draws":0,"answer":"0"},
+    {"name":"one draw","seed":"1","draws":1,"answer":"10451216379200822465"},
+    {"name":"a thousand draws","seed":"1","draws":1000,"answer":"17657130997694041658"},
+    {"name":"largest seed","seed":"18446744073709551615","draws":1000,"answer":"10526178756947442950"},
+    {"name":"nearby seed 42","seed":"42","draws":100,"answer":"9427342222980960665"},
+    {"name":"nearby seed 43","seed":"43","draws":100,"answer":"17264404244140001975"},
+    {"name":"seed zero","seed":"0","draws":1,"answer":"16294208416658607535"},
+    {"name":"past 32 bits","seed":"4294967296","draws":7,"answer":"1473648778472918750"},
+    {"name":"long run","seed":"123456789","draws":100000,"answer":"18160766226692840475"}
+  ]
+}
