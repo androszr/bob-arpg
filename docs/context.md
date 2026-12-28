@@ -29,7 +29,7 @@ alone, whatever the marker line above says.
 | Manual checks | `manual-check/<YYYY-MM-DD>-<slug>/check.md` |
 | Taste canvas | `taste/<slug>/index.html` (committed; `source.*` git-ignored) |
 | Security audits | `security-audit/run-<N>/` (git-ignored) |
-| Reference docs | `docs/proof.md`, `docs/architecture.md`, `docs/look.md`, `docs/fight.md` (the last two are written by the next two steps) |
+| Reference docs | `docs/proof.md`, `docs/architecture.md`, `docs/look.md`, `docs/fight.md` (the last is written by the next step) |
 
 **Every gate must pass before any handoff.** Run them in the order listed —
 the fast ones fail first. Agents read the commands from this table; none of
