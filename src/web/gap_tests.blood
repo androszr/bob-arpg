@@ -1,0 +1,53 @@
+namespace game
+
+priv fn same(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+test "each order has the exact bytes the browser side reads" {
+    let g = Gap.new()
+    g.scene_target(1, 640, 400, 4)
+    g.plain_target(2, 320, 200)
+    g.bind(1)
+    g.depth(true, false)
+    g.resolve(1, 2)
+    g.texture(2, 5)
+    let want: [u8; 62] = [
+        1, 1,0,0,0, 128,2,0,0, 144,1,0,0, 4,0,0,0,
+        2, 2,0,0,0, 64,1,0,0, 200,0,0,0,
+        3, 1,0,0,0,
+        5, 1,0,0,0, 0,0,0,0,
+        6, 1,0,0,0, 2,0,0,0,
+        7, 2,0,0,0, 5,0,0,0,
+    ]
+    assert same(g.bytes.view_of(), want)
+}
+
+test "clear carries the grey as a 32-bit float" {
+    let g = Gap.new()
+    g.clear(1.0)
+    // 1.0 is 0x3f800000; alpha is always 1.
+    let want: [u8; 17] = [4, 0,0,128,63, 0,0,128,63, 0,0,128,63, 0,0,128,63]
+    assert same(g.bytes.view_of(), want)
+}
+
+test "a frame is parts with a kind and a length" {
+    let g = Gap.new()
+    g.bind(0)
+    let f = Frame.new()
+    f.add_gap(g)
+    let k = web.GpuBuf.new()
+    k.draw_fullscreen()
+    f.add_kit(k)
+    let got = f.out.view_of()
+    let gap_part: [u8; 10] = [1, 5,0,0,0, 3, 0,0,0,0]
+    assert same(got[0..10], gap_part)
+    // Kind 0, length 17: the kit's 16-byte header and one order.
+    let kit_head: [u8; 9] = [0, 17,0,0,0, 66,87,71,76]
+    assert same(got[10..19], kit_head)
+    assert got.len() == 10 + 5 + 17
+}

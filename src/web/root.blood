@@ -74,5 +74,44 @@ pub fn root(flag: u32) -> u64 {
         let ticked = crowd_tick(handle, 0, 0)
         if crowd_drop(handle) { return played.to_u64() + ticked.to_u64() }
     }
+    if flag == 0x53434e45u32 {
+        let out: [u8; 16] = [0; 16]
+        let handle = scene_open(1, 0, -1, 0)
+        let written = scene_frame(handle, 0.0, 1.0, 1.0, 1.0, mut out)
+        if scene_close(handle) { return written.to_u64() }
+    }
     0
+}
+
+/// The page's scene. `freeze` of 0 or more stops it at that tick; bit 1 of
+/// `flags` draws the bodies in the opposite order, bit 2 leaves out the glow.
+/// Answers a handle, or 0.
+@export("scene_open")
+pub fn scene_open(seed: u64, bodies: u32, freeze: i32, flags: u32) -> u64 {
+    let scene = open_scene(seed, bodies, freeze, flags & 1 != 0, flags & 2 == 0)
+    if std.hot.try_box_new(move scene) is .Ok(handle) { return handle }
+    0
+}
+
+/// Writes the next picture into `out` and answers its length; -1 for a bad
+/// handle; -100 when `out` is too small.
+@export("scene_frame")
+pub fn scene_frame(handle: u64, now_ms: f64, css_w: f32, css_h: f32, dpr: f32, mut out: [u8]) -> i64 {
+    let taken = std.hot.try_box_take<Scene>(handle)
+    if move taken is .Some(held) {
+        let scene = held
+        let bytes = scene.picture(now_ms, css_w, css_h, dpr)
+        if std.hot.try_box_put(handle, move scene).is_some() { return -1 }
+        if bytes.len() > out.len() { return -100 }
+        for i in 0..bytes.len() {
+            out[i] = bytes[i]
+        }
+        return bytes.len().to_i64()
+    }
+    -1
+}
+
+@export("scene_close")
+pub fn scene_close(handle: u64) -> bool {
+    std.hot.try_box_drop<Scene>(handle)
 }

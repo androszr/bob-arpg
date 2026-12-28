@@ -1,0 +1,131 @@
+namespace game
+
+// The camera and the few 4x4 matrix functions it needs. Matrices are stored by
+// column, as WebGL reads them: the number in row r of column c is at[c * 4 + r].
+// The world is in metres with the arena's middle at the origin: x to the right,
+// z toward the camera (the rules' y), y up.
+
+@derive(Copy)
+pub struct Mat4 {
+    pub at: [f32; 16]
+}
+
+@derive(Copy)
+pub struct Seen {
+    /// -1 is the left or bottom edge of the picture, 1 the right or top.
+    pub x: f32
+    pub y: f32
+    /// Smaller is nearer.
+    pub depth: f32
+}
+
+/// The camera looks down at the middle of the arena from this angle.
+pub const PITCH: f32 = 0.96
+pub const FAR_AWAY: f32 = 30.0
+priv const FIELD: f32 = 0.60
+
+pub fn Mat4.identity() -> Mat4 {
+    let m = Mat4 { at: [0.0; 16] }
+    m.at[0] = 1.0
+    m.at[5] = 1.0
+    m.at[10] = 1.0
+    m.at[15] = 1.0
+    m
+}
+
+pub fn mul(a: Mat4, b: Mat4) -> Mat4 {
+    let out = Mat4 { at: [0.0; 16] }
+    for col in 0..4u64 {
+        for row in 0..4u64 {
+            let sum: f32 = 0.0
+            for k in 0..4u64 {
+                sum += a.at[k * 4 + row] * b.at[col * 4 + k]
+            }
+            out.at[col * 4 + row] = sum
+        }
+    }
+    out
+}
+
+pub fn perspective(field: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
+    let f = 1.0 / std.f32.tan(field / 2.0)
+    let m = Mat4 { at: [0.0; 16] }
+    m.at[0] = f / aspect
+    m.at[5] = f
+    m.at[10] = (far + near) / (near - far)
+    m.at[11] = -1.0
+    m.at[14] = 2.0 * far * near / (near - far)
+    m
+}
+
+/// Where the eye stands: back and up from the origin.
+pub fn eye_y() -> f32 { FAR_AWAY * std.f32.sin(PITCH) }
+
+pub fn eye_z() -> f32 { FAR_AWAY * std.f32.cos(PITCH) }
+
+// The view from that eye toward the origin. There is no roll, so the camera's
+// right is the world's x.
+priv fn look() -> Mat4 {
+    let s = std.f32.sin(PITCH)
+    let c = std.f32.cos(PITCH)
+    let m = Mat4.identity()
+    m.at[5] = c
+    m.at[6] = s
+    m.at[9] = -s
+    m.at[10] = c
+    m.at[14] = -FAR_AWAY
+    m
+}
+
+/// From the world to the screen, for a picture of this width over height.
+pub fn view_proj(aspect: f32) -> Mat4 {
+    mul(perspective(FIELD, aspect, 1.0, 100.0), look())
+}
+
+/// Gauss-Jordan with the largest pivot. None when there is no inverse.
+priv fn inverse(m: Mat4) -> Option<Mat4> {
+    let a = m
+    let out = Mat4.identity()
+    for col in 0..4u64 {
+        let best = col
+        for row in (col + 1)..4u64 {
+            if std.f32.abs(a.at[col * 4 + row]) > std.f32.abs(a.at[col * 4 + best]) { best = row }
+        }
+        if std.f32.abs(a.at[col * 4 + best]) < 0.000001 { return .None }
+        for c in 0..4u64 {
+            let x = a.at[c * 4 + col]
+            let y = a.at[c * 4 + best]
+            a.at[c * 4 + col] = y
+            a.at[c * 4 + best] = x
+            let p = out.at[c * 4 + col]
+            let q = out.at[c * 4 + best]
+            out.at[c * 4 + col] = q
+            out.at[c * 4 + best] = p
+        }
+        let pivot = a.at[col * 4 + col]
+        for c in 0..4u64 {
+            a.at[c * 4 + col] = a.at[c * 4 + col] / pivot
+            out.at[c * 4 + col] = out.at[c * 4 + col] / pivot
+        }
+        for row in 0..4u64 {
+            if row == col { continue }
+            let by = a.at[col * 4 + row]
+            for c in 0..4u64 {
+                let from_a = a.at[c * 4 + col]
+                let from_out = out.at[c * 4 + col]
+                a.at[c * 4 + row] = a.at[c * 4 + row] - by * from_a
+                out.at[c * 4 + row] = out.at[c * 4 + row] - by * from_out
+            }
+        }
+    }
+    .Some(out)
+}
+
+/// Where a point of the world lands on the screen.
+priv fn project(m: Mat4, x: f32, y: f32, z: f32) -> Seen {
+    let px = m.at[0] * x + m.at[4] * y + m.at[8] * z + m.at[12]
+    let py = m.at[1] * x + m.at[5] * y + m.at[9] * z + m.at[13]
+    let pz = m.at[2] * x + m.at[6] * y + m.at[10] * z + m.at[14]
+    let pw = m.at[3] * x + m.at[7] * y + m.at[11] * z + m.at[15]
+    Seen { x: px / pw, y: py / pw, depth: pz / pw }
+}

@@ -260,3 +260,110 @@ seed). A goal in a corner packs the crowd tighter than a central one.
 
 On a busy machine (load about 10) the same timing gave medians of up to 0.29 ms
 and a slowest tick of 0.81 ms for 300 bodies, and 1.46 ms and 4.96 ms for 1,200.
+
+## Pull request 15
+
+Read 28 December 2026, before any code of ours for the gaps.
+anomalyco/blood-web pull request 15, "add descriptor-driven WebGPU bridge", by an
+outside contributor: **open, not merged**, in conflict with its base branch, head
+`b93ad67cc4b6ab832416916ba49a63f9c455246c`. Read: `pkg/web/webgpu.blood` and
+`js/blood-webgpu.js`.
+
+- **Reach.** It calls any WebGPU method by name, so depth, edge smoothing
+  (multisampling) and high-range colour targets (`rgba16float`) would all be
+  reachable. It is a second drawing API beside the kit's WebGL2 writer: shaders
+  would be WGSL and `web.GpuBuf` would not be used.
+- **Crowd data each picture.** Every argument of every call is JSON text, numeric
+  arrays included (`{"$f32": [...]}`). The crowd's numbers would be written as
+  decimal text in Blood and parsed with `JSON.parse` in the browser for each
+  picture. Each call is awaited, and the canvas is set up asynchronously, so a
+  picture cannot be read back in the task that asked for it. It reports no
+  drawing speed.
+- **Choice.** Not copied in: it is unreviewed code that may still change. Our own
+  few orders (`src/web/gap.blood`, `web/gap.js`) fill the gaps.
+- **Removal rule.** The gap code goes once the kit itself has depth, edge
+  smoothing and high-range colour and the scene passes `tools/draw-check.mjs` and
+  `tools/measure.mjs` on it.
+
+## Drawing
+
+Step 03, 28 December 2026, Blood 0.0.26, Chrome on this Mac. **Blood draws the
+crowd**: blood-web's order writer (vendored, unchanged) plus our own few gap
+orders, and no outside drawing package.
+
+One picture holds: the ground, the ants (264 triangles each, one instanced call)
+and the lamp in a 4-sample 16-bit float target with 24-bit depth, a resolve, six
+small glow passes at half and quarter size and the final pass. Hatching is fixed
+to the ground and to each body and is worked out in the scene shader; the final
+pass adds the glow and turns paper amounts into greys.
+
+The kit under 0.0.26 (its makers check 0.0.23): it compiles and works unchanged.
+`blood lint` gives one advice line about it (`bool_param_flag` on
+`create_texture_rgba`).
+
+### Picture check
+
+`node tools/draw-check.mjs`, headless Chrome, 1280 by 800, frozen pictures of
+300 bodies:
+
+| Check | Result |
+|---|---|
+| depth | passed: bodies drawn in reverse order differ in 0.0001% of pixels (limit 0.1%) |
+| lamp | passed: ground by the lamp 224 grey, corners 9 |
+| glow | passed: around 2,924 eye pixels 92.1 with glow, 75.5 without |
+| movement | passed: 60 ticks later 13.9% of pixels differ |
+| recordings | passed: 4 recordings, 88 checkpoints and 9 probe cases inside Chrome |
+| errors | passed: no shader, WebGL or page error |
+
+With depth testing switched off in a throwaway edit, the depth check failed
+(5.96% of pixels differed), so it does test near and far.
+
+### Sizes
+
+| File in `build/web/` | Bytes |
+|---|---|
+| `game.wasm` | 322,345 |
+| `blood-gpu.js` (the kit, unchanged) | 16,833 |
+| `gap.js` (ours) | 4,948 |
+| `main.js` (ours) | 3,379 |
+| `index.html` | 764 |
+
+Our own JavaScript in the page is 229 lines (`web/gap.js` 127, `web/main.js`
+102). The wasm grew from a few kB with the drawing code and `std` maths; the
+page needs no package and loads nothing from the network.
+
+`math`, Blood's own vector and matrix package, is not used: it would need a
+download that is not on the approved list. `src/web/view.blood` holds the few
+functions needed; step 04 may look again.
+
+## Pictures a second
+
+`node tools/measure.mjs`, 28 December 2026, Apple M5 Max, on AC power, display
+at 120 Hz, density 2, canvas 3,200 by 2,000 pixels (1600 by 1000 CSS; the
+window itself showed 1600 by 977, as the screen is smaller than the canvas).
+5 s of warm-up, 20 s counted. Graphics: `ANGLE (Apple, ANGLE Metal Renderer:
+Apple M5 Max)`. Other programs were running (load average about 7).
+
+Run A is a visible window at the display's rate. Run B is no window, no rate
+limit, one tick of the rules in every picture and one pixel read back. Run A is
+"not measured" only for a locked or sleeping display or a hidden window (Run B
+alone must then reach 90); pictures that stop otherwise fail the run.
+
+| Bodies | Run A a second | Run A 99th gap ms | Run A gaps over 20 ms | Run B a second | Run B 99th gap ms | Blood ms (A / B) | Browser side ms |
+|---|---|---|---|---|---|---|---|
+| 100 | 120.0 | 10.3 | 0 | 219.3 | 8.2 | 0.2 / 0.2 | 0.1 |
+| 300 | 120.0 | 10.3 | 0 | 170.3 | 9.5 | 0.3 / 0.5 | 0.1 |
+| 600 | 120.0 | 10.4 | 0 | 174.8 | 9.3 | 0.6 / 1.0 | 0.1 |
+| 1,200 | 120.0 | 10.3 | 0 | 132.2 | 12.9 | 1.8 / 2.2 | 0.1 |
+
+Times are medians; Chrome rounds its clock to 0.1 ms. "Browser side" is the time
+to hand the orders over, not the time the graphics chip works.
+
+**300 bodies pass** (at least 59.5 a second with a 99th gap of at most 20 ms in
+Run A, at least 60 in Run B), as do 1,200. Nothing had to be made smaller, and
+three.js is not needed for this.
+
+A second run of 300 bodies the same evening, on the final code: Run A 120.0 a
+second (99th gap 10.2 ms, none over 20 ms), Run B 380.8 a second (99th gap
+4.1 ms). Run B moves a lot with what else the Mac is doing, so read it as room
+to spare, not as a fixed figure.

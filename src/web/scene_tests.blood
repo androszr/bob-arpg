@@ -1,0 +1,86 @@
+namespace game
+
+// The bytes of one kit order as they stand inside a frame.
+priv fn found(frame: [u8], order: web.GpuBuf) -> bool {
+    let bytes = order.to_vec()
+    let want = bytes.view_of()[16..bytes.len()]
+    if want.len() > frame.len() { return false }
+    for at in 0..(frame.len() - want.len() + 1) {
+        let i: u64 = 0
+        while i < want.len() && frame[at + i] == want[i] { i += 1 }
+        if i == want.len() { return true }
+    }
+    false
+}
+
+priv fn crowd_draw(count: u32) -> web.GpuBuf {
+    let k = web.GpuBuf.new()
+    k.draw_arrays_instanced(web.GPU_TRIANGLES, 0, vertices(ant()), count)
+    k
+}
+
+priv fn opened(bodies: u32) -> Scene {
+    open_scene(1, bodies, -1, false, true)
+}
+
+test "a frame begins with the kit's resize" {
+    let s = opened(1)
+    let frame = s.picture(0.0, 800.0, 600.0, 2.0)
+    // Part kind 0, then "BWGL" at 5 and the first order at 5 + 16.
+    assert frame[0] == 0
+    assert frame[5] == 66 && frame[8] == 76
+    assert frame[21] == web.GPU_OP_RESIZE
+    let next = s.picture(17.0, 800.0, 600.0, 2.0)
+    assert next[0] == 0 && next[21] == web.GPU_OP_RESIZE
+    // Meshes and shaders travel only once.
+    assert next.len() < frame.len() / 4
+}
+
+test "a frame draws as many ants as there are bodies" {
+    for count in [0u32, 1, 300] {
+        let s = opened(count)
+        let frame = s.picture(0.0, 800.0, 600.0, 1.0)
+        assert found(frame.view_of(), crowd_draw(count))
+        assert !found(frame.view_of(), crowd_draw(count + 1))
+    }
+}
+
+test "each body gets six numbers, between its last two places" {
+    let s = opened(2)
+    let _ = s.picture(0.0, 800.0, 600.0, 1.0)
+    let _ = s.picture(100.0, 800.0, 600.0, 1.0)
+    let b = s.world.bodies[0]
+    let half = places(s.world, 0.5, false)
+    assert half.len() == 12
+    let want = (b.prev_x + b.x).to_f32() / 2.0 / 1024.0 - 20.0
+    assert half[0] - want < 0.001 && want - half[0] < 0.001
+}
+
+test "reversing draws the same bodies in the opposite order" {
+    let s = opened(3)
+    let ahead = places(s.world, 1.0, false)
+    let back = places(s.world, 1.0, true)
+    for i in 0..6u64 {
+        assert ahead[i] == back[12 + i]
+        assert ahead[12 + i] == back[i]
+    }
+}
+
+test "a frozen scene stands at its tick" {
+    let s = open_scene(1, 10, 90, false, true)
+    assert s.world.tick == 90
+    let _ = s.picture(0.0, 800.0, 600.0, 1.0)
+    let _ = s.picture(5000.0, 800.0, 600.0, 1.0)
+    assert s.world.tick == 90
+}
+
+test "the counts and the sizes are held to safe ranges" {
+    // Apart, because the most bodies for the longest time is slow to work out.
+    let full = open_scene(1, 4000000000, -1, false, true)
+    assert full.world.bodies.len() == MAX_CROWD.to_u64()
+    let late = open_scene(1, 1, 2000000000, false, true)
+    assert late.world.tick == MAX_FREEZE
+    assert pixels(800.0, 2.0) == 1600
+    assert pixels(0.0, 2.0) == 1
+    assert pixels(1000000.0, 9.0) == MAX_PIXELS
+}

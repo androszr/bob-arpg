@@ -1,0 +1,133 @@
+namespace game
+
+// The shaders. Each starts with its version on the first line, as WebGL asks.
+//
+// The scene is drawn as how much paper shows: 0 is solid ink, 1 is bare paper,
+// more than 1 glows. The hatching is worked out here, from the place on the
+// ground or on the body, so it stays put when the picture moves.
+
+pub const SCENE_VERT: str = r"#version 300 es
+layout(location = 0) in vec3 a_pos;
+layout(location = 1) in vec3 a_normal;
+layout(location = 2) in float a_kind;
+layout(location = 3) in vec4 a_place;   // x, z, facing x, facing z
+layout(location = 4) in vec2 a_form;    // size, height above the ground
+uniform mat4 u_view_proj;
+out vec3 v_world;
+out vec3 v_local;
+out vec3 v_normal;
+flat out float v_kind;
+void main() {
+  vec2 f = a_place.zw;
+  mat3 turn = mat3(vec3(f.x, 0.0, f.y), vec3(0.0, 1.0, 0.0), vec3(-f.y, 0.0, f.x));
+  v_world = turn * (a_pos * a_form.x) + vec3(a_place.x, a_form.y, a_place.y);
+  v_local = a_pos;
+  v_normal = turn * a_normal;
+  v_kind = a_kind;
+  gl_Position = u_view_proj * vec4(v_world, 1.0);
+}
+"
+
+pub const SCENE_FRAG: str = r"#version 300 es
+precision highp float;
+in vec3 v_world;
+in vec3 v_local;
+in vec3 v_normal;
+flat in float v_kind;
+uniform vec3 u_lamp;
+uniform vec3 u_eye;
+out vec4 out_light;
+
+// The share of this spot that a set of pen lines of the given width covers.
+float pen(float c, float width) {
+  float s = abs(fract(c) - 0.5) * 2.0;
+  float soft = clamp(fwidth(c) * 2.0, 0.001, 1.0);
+  // A line of no width draws nothing.
+  float line = (1.0 - smoothstep(width - soft, width + soft, s)) * clamp(width / soft, 0.0, 1.0);
+  // Lines too fine to draw become their own average.
+  return mix(line, width, smoothstep(0.5, 1.0, soft));
+}
+
+void main() {
+  if (v_kind > 0.5 && v_kind < 1.5) {
+    out_light = vec4(4.0, 4.0, 4.0, 1.0);
+    return;
+  }
+  bool ground = v_kind > 1.5;
+  vec3 n = normalize(v_normal);
+  vec3 to_lamp = u_lamp - v_world;
+  float d = length(to_lamp);
+  vec3 l = to_lamp / d;
+  vec3 view = normalize(u_eye - v_world);
+  float falloff = 1.0 / (1.0 + d * d / 40.0);
+  float reach = 1.0 - smoothstep(8.0, 15.0, length(v_world.xz - u_lamp.xz));
+  float diffuse = max(dot(n, l), 0.0) * falloff * 2.0;
+  float fill = max(dot(n, normalize(vec3(-0.4, 0.8, 0.5))), 0.0) * 0.04;
+  float light;
+  if (ground) {
+    light = (diffuse + fill) * reach;
+  } else {
+    float spec = pow(max(dot(n, normalize(l + view)), 0.0), 24.0) * falloff * 1.6;
+    float rim = pow(1.0 - max(dot(n, view), 0.0), 3.0) * (0.25 + 0.3 * falloff);
+    light = (diffuse * 0.16 + fill * 0.3 + spec) * reach + rim;
+  }
+
+  // Darkness becomes pen lines, then crossed lines, then solid ink. Coverage
+  // follows darkness, so the tone holds at any distance.
+  float dark = 1.0 - smoothstep(0.04, 0.62, light);
+  vec2 q = ground ? v_world.xz * 3.2 : vec2(v_local.x + v_local.y, v_local.z - v_local.y) * 13.0;
+  float cover = pen(q.x + q.y, min(dark * 1.25, 1.0));
+  float crossed = pen(q.x - q.y, clamp((dark - 0.6) * 2.5, 0.0, 1.0));
+  cover = max(cover, crossed);
+  cover = mix(cover, 1.0, smoothstep(0.86, 0.98, dark));
+  float paper = 1.0 - cover;
+  out_light = vec4(paper, paper, paper, 1.0);
+}
+"
+
+/// Keeps only what is brighter than paper.
+pub const BRIGHT_FRAG: str = r"#version 300 es
+precision highp float;
+in vec2 v_uv;
+uniform sampler2D u_src;
+out vec4 o;
+void main() {
+  o = vec4(max(texture(u_src, v_uv).rgb - 1.0, 0.0), 1.0);
+}
+"
+
+/// One direction of a blur; a step of 0 copies.
+pub const BLUR_FRAG: str = r"#version 300 es
+precision highp float;
+in vec2 v_uv;
+uniform sampler2D u_src;
+uniform vec2 u_step;
+out vec4 o;
+void main() {
+  vec3 sum = texture(u_src, v_uv).rgb * 0.227027;
+  sum += (texture(u_src, v_uv + u_step * 1.384615).rgb + texture(u_src, v_uv - u_step * 1.384615).rgb) * 0.316216;
+  sum += (texture(u_src, v_uv + u_step * 3.230769).rgb + texture(u_src, v_uv - u_step * 3.230769).rgb) * 0.070270;
+  o = vec4(sum, 1.0);
+}
+"
+
+/// Adds the glow and turns paper amounts into the screen's colours.
+pub const FINAL_FRAG: str = r"#version 300 es
+precision highp float;
+in vec2 v_uv;
+uniform sampler2D u_scene;
+uniform sampler2D u_near;
+uniform sampler2D u_wide;
+uniform float u_glow;
+uniform vec3 u_ink;
+uniform vec3 u_paper;
+uniform vec3 u_white;
+out vec4 o;
+void main() {
+  float shows = texture(u_scene, v_uv).r;
+  float glow = (texture(u_near, v_uv).r * 0.75 + texture(u_wide, v_uv).r * 0.9) * u_glow;
+  float v = shows + glow;
+  vec3 c = mix(u_ink, u_paper, clamp(v, 0.0, 1.0));
+  o = vec4(mix(c, u_white, clamp(v - 1.0, 0.0, 1.0)), 1.0);
+}
+"

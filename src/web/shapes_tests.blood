@@ -1,0 +1,73 @@
+namespace game
+
+// Whether every triangle of the mesh faces away from the middle of its part.
+priv fn faces_out(m: Mesh) -> bool {
+    for part in m.parts {
+        let v: u64 = part.first.to_u64()
+        let end: u64 = v + part.count.to_u64()
+        while v < end {
+            let a = v * STRIDE
+            let b = a + STRIDE
+            let c = b + STRIDE
+            let ux = m.data[b] - m.data[a]
+            let uy = m.data[b + 1] - m.data[a + 1]
+            let uz = m.data[b + 2] - m.data[a + 2]
+            let wx = m.data[c] - m.data[a]
+            let wy = m.data[c + 1] - m.data[a + 1]
+            let wz = m.data[c + 2] - m.data[a + 2]
+            let nx = uy * wz - uz * wy
+            let ny = uz * wx - ux * wz
+            let nz = ux * wy - uy * wx
+            let ox = (m.data[a] + m.data[b] + m.data[c]) / 3.0 - part.x
+            let oy = (m.data[a + 1] + m.data[b + 1] + m.data[c + 1]) / 3.0 - part.y
+            let oz = (m.data[a + 2] + m.data[b + 2] + m.data[c + 2]) / 3.0 - part.z
+            if nx * ox + ny * oy + nz * oz <= 0.0 { return false }
+            v += 3
+        }
+    }
+    true
+}
+
+priv fn covered(m: Mesh) -> u64 {
+    let n: u64 = 0
+    for part in m.parts { n += part.count.to_u64() }
+    n
+}
+
+test "no mesh is empty and every vertex belongs to a part" {
+    let ants = ant()
+    let lamps = lamp()
+    assert vertices(ants) > 0 && covered(ants) == vertices(ants).to_u64()
+    assert vertices(lamps) > 0 && covered(lamps) == vertices(lamps).to_u64()
+    assert vertices(ground()) == 6
+}
+
+test "an ant has 100 to 300 triangles" {
+    let triangles = vertices(ant()) / 3
+    assert triangles >= 100 && triangles <= 300
+}
+
+test "every triangle faces outwards" {
+    assert faces_out(ant())
+    assert faces_out(lamp())
+}
+
+test "the ground faces up" {
+    let g = ground()
+    let ux = g.data[STRIDE] - g.data[0]
+    let uz = g.data[STRIDE + 2] - g.data[2]
+    let wx = g.data[STRIDE * 2] - g.data[0]
+    let wz = g.data[STRIDE * 2 + 2] - g.data[2]
+    assert uz * wx - ux * wz > 0.0
+}
+
+test "an ant has eyes that glow" {
+    let m = ant()
+    let glowing: u32 = 0
+    let v: u64 = 0
+    while v < vertices(m).to_u64() {
+        if m.data[v * STRIDE + 6] == KIND_GLOW { glowing += 1 }
+        v += 1
+    }
+    assert glowing >= 12
+}

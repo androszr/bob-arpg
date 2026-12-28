@@ -1,0 +1,212 @@
+namespace game
+
+// The meshes, made here from simple shapes. A vertex is seven numbers: place,
+// direction out of the surface, and what it is made of. The front of an ant
+// looks along +x and it stands on y = 0.
+
+pub const STRIDE: u64 = 7
+pub const KIND_BODY: f32 = 0.0
+pub const KIND_GLOW: f32 = 1.0
+pub const KIND_GROUND: f32 = 2.0
+/// Half the width of the ground plane.
+pub const GROUND_HALF: f32 = 34.0
+
+/// One convex piece of a mesh: its vertices and its middle.
+@derive(Copy)
+pub struct Part {
+    pub first: u32
+    pub count: u32
+    pub x: f32
+    pub y: f32
+    pub z: f32
+}
+
+pub struct Mesh {
+    pub data: Vec<f32>
+    pub parts: Vec<Part>
+}
+
+@derive(Copy)
+priv struct V3 {
+    x: f32
+    y: f32
+    z: f32
+}
+
+priv fn at(x: f32, y: f32, z: f32) -> V3 { V3 { x: x, y: y, z: z } }
+
+priv fn add(a: V3, b: V3) -> V3 { at(a.x + b.x, a.y + b.y, a.z + b.z) }
+
+priv fn sub(a: V3, b: V3) -> V3 { at(a.x - b.x, a.y - b.y, a.z - b.z) }
+
+priv fn cross(a: V3, b: V3) -> V3 {
+    at(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+
+priv fn unit(a: V3) -> V3 {
+    let long = std.f32.sqrt(a.x * a.x + a.y * a.y + a.z * a.z)
+    if long == 0.0 { return at(0.0, 1.0, 0.0) }
+    at(a.x / long, a.y / long, a.z / long)
+}
+
+pub fn vertices(m: Mesh) -> u32 {
+    (m.data.len() / STRIDE).to_u32()
+}
+
+priv fn Mesh.empty() -> Mesh {
+    Mesh { data: [], parts: [] }
+}
+
+priv fn vertex(mut m: Mesh, p: V3, n: V3, kind: f32) {
+    m.data.push(p.x)
+    m.data.push(p.y)
+    m.data.push(p.z)
+    m.data.push(n.x)
+    m.data.push(n.y)
+    m.data.push(n.z)
+    m.data.push(kind)
+}
+
+priv fn close_part(mut m: Mesh, first: u32, middle: V3) {
+    let count = vertices(m) - first
+    m.parts.push(Part { first: first, count: count, x: middle.x, y: middle.y, z: middle.z })
+}
+
+// A triangle with one direction for all three corners. Seen from outside, the
+// corners run anticlockwise.
+priv fn flat(mut m: Mesh, a: V3, b: V3, c: V3, kind: f32) {
+    let n = unit(cross(sub(b, a), sub(c, a)))
+    vertex(mut m, a, n, kind)
+    vertex(mut m, b, n, kind)
+    vertex(mut m, c, n, kind)
+}
+
+// A point of an ellipsoid: `ring` of `rings` down from the top, `side` of
+// `sides` around.
+priv fn on_ball(c: V3, r: V3, rings: u32, sides: u32, ring: u32, side: u32) -> V3 {
+    let down = std.f32.PI * ring.to_f32() / rings.to_f32()
+    let round = std.f32.TAU * (side % sides).to_f32() / sides.to_f32()
+    let flat_part = std.f32.sin(down)
+    at(c.x + r.x * flat_part * std.f32.cos(round), c.y + r.y * std.f32.cos(down), c.z + r.z * flat_part * std.f32.sin(round))
+}
+
+priv fn ball_vertex(mut m: Mesh, p: V3, c: V3, r: V3, kind: f32) {
+    let n = unit(at((p.x - c.x) / (r.x * r.x), (p.y - c.y) / (r.y * r.y), (p.z - c.z) / (r.z * r.z)))
+    vertex(mut m, p, n, kind)
+}
+
+// 2 * sides * (rings - 1) triangles.
+priv fn ball(mut m: Mesh, c: V3, r: V3, rings: u32, sides: u32, kind: f32) {
+    let first = vertices(m)
+    for ring in 0..rings {
+        for side in 0..sides {
+            let a = on_ball(c, r, rings, sides, ring, side)
+            let b = on_ball(c, r, rings, sides, ring + 1, side)
+            let d = on_ball(c, r, rings, sides, ring, side + 1)
+            let e = on_ball(c, r, rings, sides, ring + 1, side + 1)
+            if ring > 0 {
+                ball_vertex(mut m, a, c, r, kind)
+                ball_vertex(mut m, d, c, r, kind)
+                ball_vertex(mut m, e, c, r, kind)
+            }
+            if ring + 1 < rings {
+                ball_vertex(mut m, a, c, r, kind)
+                ball_vertex(mut m, e, c, r, kind)
+                ball_vertex(mut m, b, c, r, kind)
+            }
+        }
+    }
+    close_part(mut m, first, c)
+}
+
+// A three-sided rod from a to b with closed ends: 8 triangles.
+priv fn rod(mut m: Mesh, a: V3, b: V3, thick: f32, kind: f32) {
+    let first = vertices(m)
+    let along = unit(sub(b, a))
+    let helper = if std.f32.abs(along.y) > 0.9 { at(1.0, 0.0, 0.0) } else { at(0.0, 1.0, 0.0) }
+    let u = unit(cross(along, helper))
+    let v = cross(along, u)
+    let around: [V3; 3] = [at(0.0, 0.0, 0.0); 3]
+    for k in 0..3u32 {
+        let angle = std.f32.TAU * k.to_f32() / 3.0
+        let c = thick * std.f32.cos(angle)
+        let s = thick * std.f32.sin(angle)
+        around[k.to_u64()] = at(u.x * c + v.x * s, u.y * c + v.y * s, u.z * c + v.z * s)
+    }
+    for k in 0..3u64 {
+        let here = around[k]
+        let next = around[(k + 1) % 3]
+        flat(mut m, add(a, here), add(a, next), add(b, next), kind)
+        flat(mut m, add(a, here), add(b, next), add(b, here), kind)
+    }
+    flat(mut m, add(b, around[0]), add(b, around[1]), add(b, around[2]), kind)
+    flat(mut m, add(a, around[0]), add(a, around[2]), add(a, around[1]), kind)
+    close_part(mut m, first, at((a.x + b.x) / 2.0, (a.y + b.y) / 2.0, (a.z + b.z) / 2.0))
+}
+
+// Eight triangles around c.
+priv fn gem(mut m: Mesh, c: V3, r: f32, kind: f32) {
+    let first = vertices(m)
+    for corner in 0..8u32 {
+        let sx: f32 = if corner % 2 == 0 { 1.0 } else { -1.0 }
+        let sy: f32 = if corner / 2 % 2 == 0 { 1.0 } else { -1.0 }
+        let sz: f32 = if corner / 4 == 0 { 1.0 } else { -1.0 }
+        let x = at(c.x + sx * r, c.y, c.z)
+        let y = at(c.x, c.y + sy * r, c.z)
+        let z = at(c.x, c.y, c.z + sz * r)
+        if sx * sy * sz > 0.0 {
+            flat(mut m, x, y, z, kind)
+        } else {
+            flat(mut m, x, z, y, kind)
+        }
+    }
+    close_part(mut m, first, c)
+}
+
+/// An ant about a metre long: 264 triangles, two of its parts glowing eyes.
+pub fn ant() -> Mesh {
+    let m = Mesh.empty()
+    ball(mut m, at(-0.28, 0.27, 0.0), at(0.24, 0.17, 0.18), 5, 8, KIND_BODY)
+    ball(mut m, at(0.02, 0.24, 0.0), at(0.15, 0.10, 0.10), 4, 6, KIND_BODY)
+    ball(mut m, at(0.24, 0.27, 0.0), at(0.13, 0.11, 0.13), 4, 6, KIND_BODY)
+    for pair in 0..3u32 {
+        let from_x = 0.10 - 0.09 * pair.to_f32()
+        let reach = 0.22 - 0.24 * pair.to_f32()
+        for flank in 0..2u32 {
+            let side: f32 = if flank == 0 { 1.0 } else { -1.0 }
+            let hip = at(from_x, 0.22, side * 0.07)
+            let knee = at(from_x + reach * 0.6, 0.36, side * 0.27)
+            let foot = at(from_x + reach, 0.0, side * 0.40)
+            rod(mut m, hip, knee, 0.028, KIND_BODY)
+            rod(mut m, knee, foot, 0.022, KIND_BODY)
+        }
+    }
+    for flank in 0..2u32 {
+        let side: f32 = if flank == 0 { 1.0 } else { -1.0 }
+        rod(mut m, at(0.31, 0.35, side * 0.05), at(0.54, 0.44, side * 0.19), 0.016, KIND_BODY)
+        gem(mut m, at(0.335, 0.33, side * 0.085), 0.055, KIND_GLOW)
+    }
+    m
+}
+
+/// The lamp itself, a small glowing ball around its own middle.
+pub fn lamp() -> Mesh {
+    let m = Mesh.empty()
+    ball(mut m, at(0.0, 0.0, 0.0), at(0.22, 0.22, 0.22), 6, 10, KIND_GLOW)
+    m
+}
+
+/// One flat square facing up.
+pub fn ground() -> Mesh {
+    let m = Mesh.empty()
+    let h = GROUND_HALF
+    let up = at(0.0, 1.0, 0.0)
+    vertex(mut m, at(-h, 0.0, -h), up, KIND_GROUND)
+    vertex(mut m, at(-h, 0.0, h), up, KIND_GROUND)
+    vertex(mut m, at(h, 0.0, h), up, KIND_GROUND)
+    vertex(mut m, at(-h, 0.0, -h), up, KIND_GROUND)
+    vertex(mut m, at(h, 0.0, h), up, KIND_GROUND)
+    vertex(mut m, at(h, 0.0, -h), up, KIND_GROUND)
+    close_part(mut m, 0, at(0.0, -1.0, 0.0))
+    m
+}
