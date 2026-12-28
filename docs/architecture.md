@@ -1,0 +1,342 @@
+# Architecture: how Bob: Total Debug is put together
+
+Written 28 December 2026 from what the first three steps measured on this Mac
+(`docs/proof.md`). It says which part decides the fight, which part draws it, how
+they talk and how much time each may use. The last sections are the rules later
+code follows and the answers to the seven architecture questions.
+
+Where this differs from the code, the difference is named under "Who does what"
+with the step that closes it. A number marked `target` has not been measured.
+
+## What was measured
+
+Mac: Apple M5 Max, macOS 27.2.1, display at 120 Hz. Blood 0.0.26.
+
+| What | Value | How measured | Step |
+|---|---|---|---|
+| Browser build, empty Blood cache | 4.3 s | `bash tools/build.sh` with its cache pointed at an empty folder, load average about 8.5 | 04 |
+| Browser build, repeated | 0.6 s | the same command again | 04 |
+| Size of the browser file, `game.wasm` | 322,465 bytes | `bash tools/build.sh` | 03, again in 04 |
+| Fault 4424, default browser build | still there: answers 14558 where 6 and 2 are right | `bash tools/fault-4424.sh` | 01 |
+| Fault 4424, with `BLOOD_CPU=no-simd128` | gone | `bash tools/fault-4424.sh` | 01 |
+| Replays agreeing: tests, optimised tests, native program, browser file | 4 recordings, 88 checkpoints, all the same | `bash tools/test.sh` | 02 |
+| The same recordings inside Chrome | 88 checkpoints and 9 probe cases passed | `node tools/draw-check.mjs` | 03 |
+| Pictures a second, 300 bodies, visible window | 120.0 (the screen's limit) | `node tools/measure.mjs`, run A | 03 |
+| Gap between pictures, slowest 1 in 100, 300 bodies | 10.3 ms; no gap over 20 ms | `node tools/measure.mjs`, run A | 03 |
+| Pictures a second, 300 bodies, no rate limit | 170.3, then 380.8 the same evening | `node tools/measure.mjs`, run B | 03 |
+| Processor time in Blood for one picture, 300 bodies, median | 0.3 ms (run A), 0.5 ms (run B) | `node tools/measure.mjs` | 03 |
+| Processor time to hand the drawing orders to Chrome, median | 0.1 ms | `node tools/measure.mjs` | 03 |
+| One rules tick, 300 moving bodies, under Node | 0.169 ms median, 0.377 ms slowest | `node tools/parity.mjs --timing` | 02 |
+| One rules tick, 1,200 moving bodies, under Node | 0.959 ms median, 1.313 ms slowest | `node tools/parity.mjs --timing` | 02 |
+| Pictures a second, 1,200 bodies | 120.0 visible, 132.2 with no rate limit | `node tools/measure.mjs` | 03 |
+| Graphics chip time for one picture | target: not read | no tool reads it yet | 10 |
+
+The rules measured so far only move bodies and push them apart. Nothing fights,
+takes input, makes a sound or saves, so every share below leaves room for that.
+
+## Browser or Mac app
+
+| Option | What it gives | What it costs now | What it costs later |
+|---|---|---|---|
+| Browser, desktop Chrome | plays on this Mac with what is already here | built and measured | a Mac app needs our own link to the Mac's graphics |
+| Mac app | its own window, the Mac's graphics directly | our own drawing link before anything shows | a browser version is a second drawing layer |
+| A web page inside an app shell | an icon to click | an outside package, not approved | two things to keep current |
+
+**Chosen:** browser first, because it is built and draws 300 bodies at 120 pictures a second. A Mac app later moves the rules package over unchanged. This is desktop Chrome only; there is no mobile behaviour.
+
+## Drawing
+
+| Option | What it gives | Licence | What it costs now | What it costs later |
+|---|---|---|---|---|
+| blood-web plus our own small gap code | Blood writes the WebGL2 orders | blood-web: MIT, copyright 2026 Anomaly (`vendor/blood-web/LICENSE`); gap code is our own | built: depth, edge smoothing and glow in `src/web/gap.blood` and `web/gap.js` | blood-web is marked experimental; the gap code goes when the kit catches up |
+| Our own WebGPU layer from nothing | full control of the graphics chip | our own code, no outside licence; WebGPU is part of Chrome | a whole drawing layer before anything shows | ours to maintain for good |
+| three.js on WebGPU | a mature drawing package | MIT, copyright 2010-2025 three.js authors (the LICENSE file of release r181, read 28 December 2026; nothing installed or copied) | an outside package that needs approval, and drawing moves out of Blood | keeping it current |
+
+**Chosen:** blood-web plus our own gap code. It passed the picture check and the frame count, so the three.js fallback has no measured reason.
+
+blood-web is pinned to commit `3f1b2592314d5529a44578bd515bc5dcc8f164f1`
+(`vendor/blood-web/VENDOR.md`). blood-web's pull request 15, a WebGPU bridge, was
+read on 28 December 2026: open, not merged and not copied in. The gap code goes
+once the kit itself has depth, edge smoothing and high-range colour and the scene
+passes `tools/draw-check.mjs` and `tools/measure.mjs` on it.
+
+One picture today: the ground, the ants (264 triangles each, one instanced call)
+and the lamp in a 4-sample 16-bit float target with depth, a resolve, glow at
+half and quarter size, and the final picture. Meshes and shaders travel only in
+the first picture. The page takes `?bodies=`, `?freeze=<tick>`, `?reverse=1` and
+`?glow=0`. `bash tools/play.sh` builds, serves on 127.0.0.1 and opens Chrome with
+a new profile. `tools/draw-check.mjs` and `tools/measure.mjs` are not gates; both
+start Chrome only through `tools/chrome.mjs`.
+
+Bob is green: his pictures carry their own colours. Today's picture cannot show
+them, because the final pass in `src/web/shaders.blood` reads one grey channel
+and maps it between ink, paper and white. Step 05 decides how Bob's colour reaches
+the screen and step 08 builds it. Nothing else on screen is green.
+
+## Who does what
+
+| Option | What it gives | What it costs now | What it costs later |
+|---|---|---|---|
+| Blood rules, Blood drawing and app, a small JavaScript loader | the game is Blood; the rules are provable without a picture | two packages and a few messages to keep clean | the loader grows a little with sound, input and saving |
+| Blood rules, everything else in TypeScript | mature browser tools | a second language for most of the game | two sides to keep in step |
+| One Blood package for everything | no boundary to design | nothing | drawing could change the fight; the rules could not move elsewhere |
+
+**Chosen:** three parts, because the charter asks for Blood first and replays need rules that nothing else can touch. An older report put drawing, input, sound, menus and saving in TypeScript; that split no longer holds.
+
+| Part | Where | Decides | Never does |
+|---|---|---|---|
+| Rules | `src/rules/`, package `rules` | movement, enemies, hits, loot, the dungeon | read a clock, a file or the network; draw |
+| Drawing and app | `src/web/`, package `game` | picture, choice of sound, on-picture text, menus, storage, turning a pointer position into a place on the ground | change the rules' state except by handing inputs to a tick |
+| Loader | `web/` | starts the browser file; carries graphics, sound, input, storage and counting calls | make any game decision |
+
+The rules package's public surface is five kinds of call:
+
+| Kind | Today |
+|---|---|
+| start | `rules.start`, and `rules.start_heap` for one test case |
+| step | `rules.step` with a list of `rules.Order` |
+| view | reading the public fields of `rules.World` without changing them |
+| save and load | not built |
+| fingerprint | `rules.fingerprint`; `rules.play` runs a recording and returns fingerprints |
+
+`rules` makes more public today than those five kinds: `probe` (the answer
+check), `read` and the recording types with `ReplayError` (checking a recording),
+`hex16` (printing a fingerprint), the number helpers `root`, `length`, `toward`
+and `clamp_i32` with `Vec2`, and the constants `ARENA`, `UNIT`, `MAX_BODIES`,
+`TICKS_PER_SECOND` and `EVERY`. Drawing and app code should not come to depend on
+more than the five kinds and those constants; step 07 sorts the rest.
+
+Every `@export` lives in `src/web/root.blood`, because an export can only be
+called from its own package. A new export goes into `ffi.symbols` in
+`src/web/package.blood` and into `game.root`, so that it is not dropped. Export
+only what the page or a check calls.
+
+Where today's code differs:
+
+- `src/web/scene.blood` chooses the point the crowd chases (a circle). That is a
+  trial of step 03. Step 08 replaces it with the player's inputs.
+- `probe`, `replay`, `crowd_new`, `crowd_tick` and `crowd_drop` are exports for
+  the checks and timing, not for play. Step 07 sorts what stays.
+- There is no input, event, sound, save or counting code yet.
+
+## What crosses between the parts
+
+Inputs, events, saves and replays are flat, versioned data that we define, never
+Blood's memory layout. Rules take and give whole numbers. Positions are in
+1/1024 m, in a square arena of 40 m.
+
+| Message | From | To | How often | Shape |
+|---|---|---|---|---|
+| Raw pointer and keys | loader | drawing and app | as they happen | numbers: kind, window position or key |
+| Player inputs for a tick: move target, held, dash, skill, aim, turned number | drawing and app | rules | every tick they change | flat list stamped with tick and player number; today `rules.Order` holds only the target |
+| Tick call | drawing and app | rules | 60 a second | `rules.step` with the tick's orders |
+| Read-only view of the state | rules | drawing and app | every picture | the public fields of `rules.World` |
+| Events of the tick: hit, death, drop, pick-up, dash | rules | drawing and app | every tick | flat list: kind and whole numbers |
+| Fingerprint | rules | checks | every 300 ticks of a recording and at listed ticks | one 64-bit number, stored as 16 hexadecimal digits |
+| Recording | file in `replays/` | rules | in checks | plain JSON with a version: seed, inputs by tick, expected fingerprints |
+| Save bytes | rules and app | loader, browser storage | between places | our own versioned bytes |
+| Settings | drawing and app | loader, browser storage | when changed | kept apart from the save |
+| Drawing orders | drawing and app | loader | every picture | `scene_frame` writes parts, each a kind and a length: kit orders (`web.GpuBuf`) or gap orders |
+| Sound orders | drawing and app | loader | when something sounds | flat list: which sound, how loud, where |
+| Counts of use | drawing and app | loader | when something happens | a code and whole numbers; counted on this Mac only |
+
+Recordings are read only by `src/rules/replay.blood`: the Blood tests, the native
+program in `tools/replay/` and the browser export `replay` all use it, and
+`tools/parity.mjs` compares. `replays/probe.json` holds answers worked out outside
+Blood. Seeds and fingerprints are text, because JavaScript numbers lose digits.
+The rules' tests may read files (`test_caps: [.Fs]`); the rules themselves may
+not. Expected answers are rewritten only by `tools/replay-update.sh`, which no
+gate calls, and only with a stated reason. `fingerprint` folds in the whole state,
+so a new field of `World` or `Body` goes into it.
+
+### Where the game's numbers live
+
+The numbers for skills, enemies, waves and finds are compiled into package
+`rules`, as constants and tables in `src/rules/content.blood` (step 08 starts it, with the movement and dash numbers;
+split it into more `content` files beside it if it grows). They are not read from
+files and not passed to start: the rules have `caps: []`. A number turned while
+playing arrives as an input to a tick, so it is part of the recording. From step
+07 on, a recording will name the set of numbers it was made with.
+
+## The game loop and the time budget
+
+- The rules run in fixed ticks, 60 a second (`rules.TICKS_PER_SECOND`,
+  `src/web/clock.blood`). Pictures run as fast as the screen asks, each drawn
+  between the last two finished ticks. Positions become `f32` only for drawing.
+- One picture catches up by at most 5 ticks. The rest is let go, so a slow moment
+  slows the game instead of freezing it.
+- The game pauses in a hidden tab: Chrome stops asking for pictures, and on return
+  the missed time beyond 5 ticks is let go.
+- Each input is stamped with the tick that will use it.
+- A short hold on a heavy hit delays ticks in real time. It never changes what a
+  tick computes.
+
+At 120 pictures a second one picture has 8.3 ms. The processor and the graphics
+chip work side by side, so each has that time. The hard floor is 60 pictures a
+second with at least 100 enemies on the picture; 120 is the aim.
+
+| Part | Where | Milliseconds | How known |
+|---|---|---|---|
+| Rules | processor | 2.0 | target; step 03's run used step 02's rules, 0.169 ms median for 300 moving bodies, with no fighting |
+| Preparing the picture | processor | 1.0 | target; step 03 measured 0.3 ms median for all Blood work of a picture at 300 bodies |
+| Drawing orders | processor | 1.0 | target; step 03 measured 0.1 ms median to hand them over |
+| Sound and input | processor | 0.5 | target; not built |
+| Left free for the browser | processor | 3.8 | target; what the other shares leave |
+| Graphics chip, whole picture | graphics chip | 6.5 | target; the chip's time was not read; step 03 finished whole pictures of today's scene at 170.3 to 380.8 a second with no rate limit, at 3,200 by 2,000 pixels |
+
+Step 05 divides the graphics chip's share in `docs/look.md`.
+
+## How many at once
+
+| Thing | Number | How known | Measured with | Step |
+|---|---|---|---|---|
+| Enemies alive | 300 | 300 moving bodies measured; 300 fighting enemies is a target | `node tools/measure.mjs`, `node tools/parity.mjs --timing` | 09, 10 |
+| Enemies on the picture | at least 100 | target | the frame check step 10 writes | 09, 10 |
+| Shots | 200 | target | the frame check step 10 writes | 10 |
+| Drops on the ground | 64 | target | the loot checks and the frame check | 11 |
+| Effect marks | 2,000 | target | the frame check step 10 writes | 10 |
+| Lights | 1 lamp that casts shadow, 16 small ones | target; 1 lamp measured | the frame check step 10 writes | 10 |
+
+The rules hold at most 5,000 bodies (`rules.MAX_BODIES`).
+
+When time runs short, effects give way first: marks and sparks, then small
+lights, then glow, then the lamp's shadow. Enemies, rules ticks and what keeps
+Bob readable never give way.
+
+## One thread
+
+The browser file runs on one processor thread. This rules out:
+
+- rules on a thread of their own;
+- long work inside one picture: making a dungeon or sounds happens between places
+  or is cut into slices;
+- calls that wait.
+
+Outside that thread are the graphics chip and the browser's own sound thread.
+Large data goes in `Vec`, not in arrays on the small stack.
+
+## Folders
+
+| Path | What it holds | There now |
+|---|---|---|
+| `src/rules/` | the rules and their tests | yes |
+| `src/web/` | drawing and app, the exports, their tests | yes |
+| `src/web/bob/` | Bob's pictures, the one art not made by our own code | no (step 08) |
+| `web/` | the page and the loader | yes |
+| `replays/` | recordings and expected answers | yes |
+| `tools/` | gates, checks, the native replay program, the program of fault 4424 | yes |
+| `vendor/blood-web/` | four unchanged files of blood-web and their fingerprints | yes |
+| `docs/` | this document and the others | yes |
+| `design/web/` | Dark Army's design kit; the game does not use it | yes |
+| `analytics/events.md` | the list of counted events | no (step 07) |
+
+`src/web/` uses `src/rules/`, never the other way round. `src/rules/` uses nothing
+but Blood's own standard library. `web/` talks to the browser file only through
+its exports. `tools/` may use all of them; nothing uses `tools/`.
+
+`workspace.blood` at the root lists the packages and pins the compiler. Build
+output goes into `build/`, which is not committed. `tools/env.sh` holds the paths
+and settings every script sources. `tools/fault-4424/` is not a workspace member,
+and its narrow shift is on purpose. Before writing any `.blood` file, read
+`~/.blood/toolchains/v0.0.26/share/skill/SKILL.md` and ask `blood guide <topic>`.
+
+## Saves and settings
+
+- A save is our own versioned bytes. A reader ignores a field it does not know,
+  and gives a missing field its default.
+- Settings are kept apart from the save, so a broken or removed save does not
+  reset them.
+- Both live in the browser's storage on this Mac. Nothing is sent anywhere.
+- The proof keeps settings only. `docs/fight.md` (step 06) lists what a save holds.
+- Not built yet: if the program stops on an error in the browser, the page starts
+  again, and resumes from a save once saves exist. The proof has no save to resume
+  from. The game logs the seed and inputs so the run can be repeated natively.
+
+## Playing together later
+
+No network code is written now. Three things keep it possible:
+
+- every input carries a player number;
+- the state holds a list of players, with one entry;
+- results come only from the seed and the inputs.
+
+The first two arrive with the player in step 08. They change fingerprints, which
+is a stated reason to rewrite expected answers.
+
+## The way out
+
+The rules sit behind start, step, view, save and load, and fingerprint. Messages
+are our own flat, versioned data. Recordings are plain JSON, so rules rewritten in
+another language are proved by the same files. Numbers that describe skills,
+enemies and finds are kept in tables of their own, apart from the code that reads
+them.
+
+- If Blood cannot draw smoothly, drawing alone moves to three.js, after a measured
+  failure and the person's approval.
+- If the rules must leave Blood, they are rewritten behind the same five calls.
+  The rules use only Blood's standard library, so no packages need replacing.
+
+Three reasons to switch: a silent wrong result cannot be avoided; a Blood upgrade
+costs more than a day twice; Blood stops being released.
+
+## Rules the code follows
+
+`tools/skeleton.test.mjs` does not exist yet. Step 07 writes it and calls it from
+`tools/test.sh`. Its planned cases cover R1, R12 and, for the counting code only,
+R13. It has no case yet for R4, R5, R6, R7, R10, R11, R14 or the rest of R13, nor
+for the clock gap in R2: step 07 still has to add one for each, and until then no
+command checks them.
+
+| Id | Rule | Check | Wired in by |
+|---|---|---|---|
+| R1 | The rules package declares `caps: []` | `node --test tools/skeleton.test.mjs` | step 07 |
+| R2 | In the rules, time is only a count of ticks; no clock is read | `bash tools/typecheck.sh` | in part: `caps: []` refuses `std.sys.Clock` but not `std.perf.now_ns`; step 07 must add a case for that |
+| R3 | Randomness is only the seeded generator, never `std.rand.below` | `bash tools/lint.sh` | exists |
+| R4 | Drawing never changes rules state; it reads the state and hands inputs to a tick | `node --test tools/skeleton.test.mjs` | step 07 must add a case; none is planned yet |
+| R5 | No shifts on 8 or 16 bit numbers: the check refuses any shift in `src/` that is not marked as a masked 32-bit one | `node --test tools/skeleton.test.mjs` | step 07 must add a case; none is planned yet |
+| R6 | No `?` inside a closure | `node --test tools/skeleton.test.mjs` | step 07 must add a case; none is planned yet |
+| R7 | No value is changed inside another call's arguments; the check finds a `mut` argument written there, review covers methods that change their receiver | `node --test tools/skeleton.test.mjs` | step 07 must add a case; none is planned yet |
+| R8 | One command builds for the browser, with 128-bit SIMD off set inside it; a file with vector instructions is refused | `bash tools/build.sh` | exists |
+| R9 | Every recording gives the same fingerprints in the tests, the native program and the browser file | `bash tools/test.sh` | exists |
+| R10 | No game decision is made in `web/` | `node --test tools/skeleton.test.mjs` | step 07 must add a case; none is planned yet |
+| R11 | No game decision is made in `src/web/`; the trial circle of step 03 is the one exception until step 08 | `node --test tools/skeleton.test.mjs` | step 07 must add a case; none is planned yet. Step 08 tightens it |
+| R12 | Every outside package has a written reason why Blood cannot do its job | `node --test tools/skeleton.test.mjs` | step 07 (`docs/dependencies.md`) |
+| R13 | Nothing is sent over the network | `node --test tools/skeleton.test.mjs` | step 07's planned case covers only the counting code, and it must add one for the rest; the page's content policy already allows only its own origin |
+| R14 | The picture's colours are set only in `src/web/palette.blood` and the shaders write amounts of light; Bob's pictures, those we draw in his grid and his tongue effect are exempt and carry their own colours | `node --test tools/skeleton.test.mjs` | step 07 must add a case; none is planned yet |
+| R15 | No `std.ffi`, `std.hot.with_box` or `std.hot.try_with_box` | `bash tools/lint.sh` | exists |
+| R16 | Vendored files stay unchanged | `bash tools/lint.sh` | exists |
+
+A clock read through `std.perf.now_ns` passes the typecheck, lint and build
+gates today. The replay tests catch it only when what it reads changes the rules'
+state.
+
+The page's own black background and white error text in `web/index.html` are not
+part of the picture that R14 covers. The other rules around open Blood faults are
+under Conventions in `docs/context.md`.
+
+## Every question answered
+
+| No | Question | Section |
+|---|---|---|
+| 1 | Browser or desktop app? | Browser or Mac app |
+| 2 | How is the picture drawn, and under which licences? | Drawing |
+| 3 | How is the game split, and what crosses between the parts? (also "What crosses between the parts") | Who does what |
+| 4 | What are the loop and the time budget? | The game loop and the time budget |
+| 5 | How many things at once, and how is that measured? | How many at once |
+| 6 | What does one thread mean for the game? | One thread |
+| 7 | Where does everything live, what are saves and settings, and can people play together later? (also "Saves and settings", "Playing together later") | Folders |
+
+## Decisions and what was turned down
+
+| Decision | Picked | Turned down |
+|---|---|---|
+| Blood version | 0.0.26, pinned in `workspace.blood`; a new one is its own card | following the newest release |
+| Where it runs | desktop Chrome | Mac app, app shell |
+| Drawing | blood-web plus our gap code, on WebGL2 | own WebGPU layer, three.js, the unmerged pull request 15 |
+| Vector and matrix maths | our own few functions in `src/web/view.blood` | Blood's `math` package, which needs a download that is not approved |
+| 128-bit SIMD | off, inside `tools/build.sh` only | the default build, which shows fault 4424 |
+| Checks | the four gate scripts, run on this Mac | an online build: the goal forbids publishing, so workflow files are removed if they return |
+| Counts of use | kept on this Mac | any sending |
+| Processor shares | rules 2.0, picture 1.0, orders 1.0, sound and input 0.5, free 3.8 | the first sketch of 1.5 each for picture and orders, five and fifteen times what was measured |
+| Small lights | 16, as a target | no stated number |
+| Skill, enemy, wave and find numbers | compiled into `rules`, in `src/rules/content.blood` | files read by the page and passed to start, which needs a format and a reader before the first fight |
