@@ -1,0 +1,629 @@
+# Fight: how Bob: Total Debug plays
+
+Written 29 December 2026. The later steps build and tune the fight from this file.
+[`architecture.md`](architecture.md) wins where the two differ. This file decides
+when something happens and how long it lasts; [`look.md`](look.md) decides how it
+appears inside that time. Nothing here is built yet, and none of our own figures
+is measured: they are starting targets. Desktop Chrome only; there is no mobile
+behaviour.
+
+Time is counted in ticks, 60 a second. Places and distances are whole numbers in
+1/1024 m. "Number" of an enemy means the number it gets when it appears; it is
+never used twice in one run. The hero is Bob.
+
+## Faster than Diablo 2, in numbers
+
+"Clearly faster" means at least 1.5 times for `Move speed` and at least 2 times
+for the other three. For `Move speed`, `Times faster` is ours over Diablo 2; for
+the three times it is Diablo 2 over ours. A target may be made faster; a factor is
+never lowered.
+
+| Measure | Unit | Diablo 2 | Ours | Times faster | Source |
+|---|---|---|---|---|---|
+| Move speed | metres a second | 5.49 | 9.0 | 1.64 | https://tommigustafsson.narod.ru/movementspeed.html |
+| Time between attacks | seconds | 0.60 | 0.25 | 2.40 | https://maxroll.gg/d2/resources/attack-speed |
+| Time to clear a pack | seconds | 6.6 | 3.0 | 2.20 | https://www.purediablo.com/items/hand-axe |
+| Death back to play | seconds | 2.22 | 1.0 | 2.22 | https://tommigustafsson.narod.ru/movementspeed.html |
+
+The last two Diablo 2 figures are worked out, not published. The link in their row
+holds published parts of the sum; all parts and the sums are in the next section.
+
+How ours are measured, each from a recording and never from the numbers in a
+table:
+
+- **`Move speed`**, `replays/fight-run.json`, scene `run`: Bob runs straight, no
+  dash, no strike. Read: the distance covered from tick 60 to tick 180, divided
+  by 2 seconds.
+- **`Time between attacks`**, `replays/fight-swing.json`, scene `swing`: the sweep
+  is held for 5 seconds. Read: the mean ticks between the starts of two sweeps,
+  divided by 60.
+- **`Time to clear a pack`**, `replays/fight-pack.json`, scene `pack`: Bob attacks
+  twelve ants. Read: from the first hit on one of them to the twelfth fall.
+- **`Death back to play`**, `replays/fight-fall.json`, scene `fall`: Bob's life
+  reaches 0 while the left button is held. Read: from that tick to the first tick
+  he moves again.
+
+**Trial scenes.** A recording names its scene in a key, `scene`. A scene is the
+40 m square with no walls, no arriving packs, no champions, no finds, the tide
+empty, and only what is listed here. Places are in metres, east then south.
+
+| Scene | Bob starts | What else is placed | What the recording holds |
+|---|---|---|---|
+| `run` | 5, 20 | nothing | left held on the spot 35, 20 |
+| `swing` | 20, 20 | nothing | Shift and left held, pointer to the east |
+| `pack` | 17.75, 20 | twelve awake ants, at every pairing of east 25.75, 27.25, 28.75, 30.25 with south 18.5, 20, 21.5 | left held on the ant at 25.75, 20; the pointer stays at that place |
+| `fall` | 20, 20 | a lit lamp at 10, 20; at tick 30 the scene sets Bob's life to 0 | left held on the spot 30, 20 |
+
+In `pack` every ant gets its turn: when the held one falls Bob takes the next
+and faces it. By the numbers below, not measured: the first hit comes near tick
+20, all twelve are within reach by about tick 70, and at most six more sweeps
+(90 ticks) fell the rest, about 140 ticks from the first hit, under the 180 that
+`Time to clear a pack` allows.
+
+A fall in a scene goes as in a dungeon: Bob stands up at the scene's lamp.
+
+## How each figure was found
+
+All pages were read on 29 December 2026. One Diablo 2 yard is taken as 0.9144 m.
+The sums are our own arithmetic.
+
+### Move speed
+
+- **Situation:** any character (basic speeds are the same for all), running, level
+  1, no speed gear, no armour penalty.
+- **Sources:** [a movement page for patch 1.09d](https://tommigustafsson.narod.ru/movementspeed.html):
+  walk 4, run 6 yards a second.
+  [mannm.org](https://www.mannm.org/d2library/faqtoids/run_eng.html): the game's
+  character file holds 6 walking and 9 running, and its formula counts in tile
+  units of about 2/3 yard, which makes 4 and 6 yards a second.
+- **Sum:** 6 x 0.9144 = 5.49 m a second. Ours 9.0 / 5.49 = 1.64.
+- **How sure:** fairly. **One source disagrees.**
+  [maxroll.gg](https://maxroll.gg/d2/resources/run-walk-mechanics) (updated
+  10 February 2026) says walking is 6 and running 9 yards a second. We think it
+  gives the file's tile units as yards, because its 6 and 9 are the file's two
+  numbers; that is our reading, not something a page says. If maxroll is right,
+  Diablo 2 runs at 8.23 m a second, ours is only 1.09 times faster, and our run
+  speed would have to be 12.4 m a second.
+- **The quick extreme:** maxroll gives the most faster-running gear on a
+  Barbarian as 102% more in effect. On 6 yards that is about 12.1 yards, 11.1 m a
+  second: a late, geared character outruns our plain Bob. A Paladin's charge is
+  9 yards a second on the first page (22.5 on maxroll).
+- **In body heights:** Bob is 1.5 m high and covers 6.0 of his heights a second.
+  No height in yards or pixels was found for a Diablo 2 character. As an
+  **estimate**, taken short so that Diablo 2 looks faster, 1.6 m gives 3.4
+  heights a second, so ours is about 1.75 times faster on the picture too.
+
+### Time between attacks
+
+- **Situation:** Barbarian, level 1, one-handed swing with the starting Hand Axe
+  (weapon speed 0), no attack speed from gear or skills.
+- **Sources:** [maxroll.gg](https://maxroll.gg/d2/resources/attack-speed): the
+  game runs 25 frames a second, and gives the length formula.
+  [mannm.org, the formula](https://www.mannm.org/d2library/faqtoids/ias_eng.html)
+  and [its table](https://www.mannm.org/d2library/faqtoids/animspeed.html): the
+  Barbarian's one-handed swing is 16 frames at animation speed 256.
+  [Hand Axe](https://d2emu.com/db/base/hand-axe): weapon speed 0.
+- **Sum:** 16 x 256 / (256 x 100 / 100) - 1 = 15 frames; 15 / 25 = 0.60 s. Ours
+  0.60 / 0.25 = 2.40.
+- **How sure:** high.
+- **The quick extreme:** attack speed from gear and skills is a term of the same
+  formula. If those terms added 100, a swing would take 7 frames, 0.28 s, and
+  ours would be only 1.1 times quicker. That is an illustration of the formula; no
+  highest value was read.
+
+### Time to clear a pack (worked out)
+
+- **Situation:** the same Barbarian against twelve Fallen of the first area
+  (level 1, Normal).
+- **Published parts:** Hand Axe damage 3 to 6
+  ([purediablo](https://www.purediablo.com/items/hand-axe)); starting strength 30
+  ([Barbarian](https://diablo2.wiki.fextralife.com/Barbarian)), each point adding
+  1% damage ([Strength](https://diablo2.wiki.fextralife.com/Strength)); Fallen
+  life 1 to 4 ([Fallen](https://diablo2.wiki.fextralife.com/Fallen)); chance to
+  hit never above 95%
+  ([hit chance](https://maxroll.gg/d2/resources/hit-chance-mechanics)); the swing
+  above, 0.60 s.
+- **Assumptions, each in Diablo 2's favour:** one hit is assumed to fell a Fallen,
+  although the lowest roll would not fell the toughest (3 plus 30% is 3.9,
+  against 4 life); every swing hits, above the 95% cap; no walking between them;
+  none runs away; the twelfth hit lands the moment its swing starts. A normal
+  swing strikes one enemy.
+- **Sum:** from the first hit to the twelfth, 11 x 0.60 = 6.6 s. Ours 6.6 / 3.0 =
+  2.20.
+- **How sure:** fairly, as a lowest value: real play is slower. A Fallen group is
+  [2 to 3](https://d2runewizard.com/monsters/Fallen), so twelve is our situation,
+  not a group of that game.
+- **The quick extreme:** later characters with area attacks clear a pack far
+  quicker. No figure for that was read, so none is given.
+
+### Death back to play (worked out)
+
+- **Situation:** the same level 1 Barbarian falls, starts in town and runs back to
+  the body.
+- **Published parts:** you start in the act's town, stated only by
+  [mein-mmo](https://mein-mmo.de/en/diablo-ii-resurrected-what-happens-when-you-die,763177)
+  (a page in German); your body and gear stay at the place of death
+  ([gamepressure](https://gamepressure.com/diablo-ii-resurrected/death-can-i-get-my-equipment-back/zeebeb),
+  [maxroll](https://maxroll.gg/d2/resources/death)); run speed 6 yards a second
+  and a visible area 13.3 yards wide by 18 high at 640 x 480
+  ([movement page](https://tommigustafsson.narod.ru/movementspeed.html)).
+- **Quit and start again:** gamepressure also says that after quitting and loading
+  again the body lies in the camp of the town. That removes the walk and puts
+  quitting and loading in its place, for which no time was found. The figure here
+  covers only running back. If quit and reload took under 2.0 s, we would not be
+  twice as fast as that way.
+- **Assumptions, each in Diablo 2's favour:** dying and restarting take no time;
+  no menu or click; the body lies only one screen from where he starts, the
+  shorter side, 13.3 yards. The real distance and the length of the death movement
+  were not found.
+- **Sum:** 13.3 / 6 = 2.22 s. Ours 2.22 / 1.0 = 2.22.
+- **How sure:** low for the true value. In our judgement ordinary play is slower,
+  so it serves as a lowest value. With maxroll's 9 yards a second the figure would
+  be 1.48 s and ours only 1.48 times quicker, which misses the factor of 2: the
+  target would have to be 0.74 s (44 ticks) or less.
+
+### Today's fast games
+
+For orientation only; nothing is judged by it.
+
+| Game | Running | Gap between attacks | A pack cleared | Fall to play | Dash | Opened |
+|---|---|---|---|---|---|---|
+| Path of Exile 2 | not found | not found | not found | not found | not found | no page with a figure could be read |
+| Hades and Hades 2 | not found | not found | not found | not found | not found | [Zagreus](https://hades.wiki.fextralife.com/Zagreus) and [Hades 2 combat](https://hades2.wiki.fextralife.com/Combat): a dash exists, no figure |
+
+## Steering
+
+Click or hold to move. Every input goes to the next tick. Bob runs 154 a tick,
+9.0 m a second.
+
+| Press | What happens | Details |
+|---|---|---|
+| Left click on ground | Bob runs there | full speed at once; he stops when what is left is one tick of movement or less |
+| Left held, begun on ground | Bob keeps running toward the pointer | the target follows the pointer; while an enemy is within sweep reach and in the arc toward the pointer, he sweeps toward it as he runs |
+| Left click or hold on an enemy | Bob sweeps it | out of reach he runs into reach first, then stands and sweeps facing that enemy, wherever the pointer is; held, he keeps to it, then takes the nearest to the pointer, on any side of him |
+| Left click on a find | Bob runs to it and takes it | swaps it with the worn find of that place |
+| Shift held with left | Bob sweeps toward the pointer where he stands | he does not walk |
+| Right button | the flare | centred on Bob; he turns to the pointer; held, it goes again when ready |
+| Space | dash toward the pointer | always the full length; with the pointer on Bob, the way he faces |
+
+- **With the pointer on Bob** (within his radius), a sweep from held ground or
+  Shift faces the way he last faced.
+- **While sweeping** Bob runs at half speed for the first 10 ticks of each sweep
+  and at full speed for the last 5, about 6 m a second on the whole. The same
+  half speed holds during the flare.
+- **Enemy bodies never block or move Bob.** An enemy that overlaps him is pushed
+  out by the whole overlap, so he runs through a crowd at full speed and parts
+  it. A dash passes through and pushes nothing. A charging beetle is not pushed.
+- **A dash may cut** running, a sweep at any tick (a hit not yet dealt is lost,
+  and the sweep's wait, counted from its first tick, is still spent) and a flare. A flare cut in its wind-up does not fire, and its wait and the tide
+  are not spent. A dash itself cannot be cut. A flare may cut a sweep.
+- **A press that is too early** is remembered for 6 ticks (0.10 s) and used as
+  soon as it can be. Only the last such press is kept.
+- **At a wall** Bob slides along it, running or dashing; a dash ends on time. A
+  movement longer than 0.5 m in a tick is made in parts, so nothing passes through
+  a wall. When a wall lies between him and the target, he takes the way through
+  the passages. A click on a wall means the nearest floor.
+- The browser's menu on the right button is switched off over the game.
+- A controller comes after the proof.
+
+## Skills
+
+A skill is a row of data, not code. All lengths in time are ticks. The wait is
+counted from the first tick of one use to the first tick of the next, so it holds
+the recovery: wind-up, active and recovery together are never longer than the
+wait of the sweep, and four sweeps a second really are four.
+
+| Field | Unit | Range | Sweep | Flare | Dash |
+|---|---|---|---|---|---|
+| Shape | name | arc, circle, line | arc | circle | line |
+| Reach, from Bob's middle to the enemy's edge | 1/1024 m | 0 to 20480 | 3430 (3.35 m) | 6349 (6.2 m) | 7480 (7.3 m, the way covered) |
+| Width | degrees | 0 to 360 | 200 | 360 | 0 |
+| Wind-up | ticks | 0 to 60 | 3 | 6 | 0 |
+| Active | ticks | 1 to 60 | 2 | 1 | 10 |
+| Recovery | ticks | 0 to 60 | 8 | 14 | 0 |
+| Wait before the next use | ticks | 1 to 600 | 15 | 240 | 25 |
+| Tide, gain or cost | of 1000 | -1000 to 1000 | +12 for each enemy it fells | -1000 when full, then +12 for each it fells | 0 |
+| Lowest damage | life | 0 to 999 | 14 | 26 | 0 |
+| Highest damage | life | 0 to 999 | 20 | 36 | 0 |
+| Push | 1/1024 m | 0 to 5120 | 358 (0.35 m) | 2048 (2.0 m) | 0 |
+| Which enemies | rule | in the shape, none | all in the arc | all in the circle | none |
+| How often one is struck by one use | times | 0 or 1 | 1 | 1 | 0 |
+
+- **Arc without angles.** The rules hold the width as the cosine of its half, in
+  1/1024: -178 for 200 degrees. An enemy is in the arc when the dot product of
+  Bob's facing and the way to it is at least that times the distance.
+- **Sweep.** It hits on its active ticks. Its direction is fixed on its first
+  tick.
+- **Flare.** A ring of sound; it hits on its one active tick. With a full tide
+  its reach is half as much again (9.3 m) and the tide is emptied. It can be used
+  with any tide once its wait is over.
+- **Dash.** It moves 748 a tick (about 44 m a second) for 10 ticks, 0.17 s. Bob passes
+  through enemies and cannot be hurt. Its wait of 25 ticks starts with it, so
+  held or mashed it goes about every half second.
+- **Tide.** A store from 0 to 1000 that falls fill. It raises run speed by up to
+  20% when full, does not drain, and is lost in a fall. Every fall of an enemy
+  adds 12, whatever struck it. Run speed is 154 x (100 + percentages) / 100,
+  rounded down; a full tide is 20 percentage points, a part of it its share.
+
+## Hits and damage
+
+Whole numbers only. The order is fixed:
+
+1. **Base roll:** from the lowest to the highest damage, both included.
+2. **Added amounts** (from finds) are added.
+3. **Percentages** are summed once, then applied: amount x (100 + sum) / 100,
+   rounded down.
+4. **Heavy hit:** a chance of 15 in 100; the amount doubles.
+5. **Armour** of the struck is taken off.
+6. **At least 1.**
+
+Each strike on each enemy draws two numbers from the fights stream, the base roll
+and then the heavy roll, enemies taken by number, lowest first.
+
+**Worked example, to become a test.** A sweep rolls 17. A find adds 3, making 20.
+Two percentages, 20 and 15, sum to 35: 20 x 135 / 100 = 27. The hit is heavy:
+54. A beetle's armour is 4: **50**.
+
+**Order within a tick:** inputs; Bob's movement; Bob's skills and their hits,
+enemies by number; falls; enemies move and strike, by number; finds. An enemy that
+fell in this tick never strikes. One use of a skill has its own count, and an
+enemy remembers the last one that struck it, so one swing strikes one enemy once.
+
+**Push** moves the struck enemy straight away from Bob by the skill's push; a
+beetle takes 40% of it. It stops at walls. **Stagger:** a struck ant or wasp does
+not walk for 5 ticks. Stagger does not stop a warning or a strike that has begun;
+only falling does. A beetle does not stagger.
+
+**Bob** has 100 life and no armour, and his radius is 430 (0.42 m). Enemy damage is fixed, not rolled. He is hurt
+at most once in 24 ticks (0.40 s), and never during a dash. Each enemy that falls
+gives him back 1 life, up to his most; lighting a lamp fills it.
+
+**Events** a tick gives to the picture and the sound, as a flat list of a kind and
+whole numbers: hit (enemy, damage, heavy, place), fall of an enemy (enemy, kind,
+place), warning (enemy, kind), sweep, flare (radius), dash, Bob hurt (damage,
+life left), Bob down, Bob up, drop (find, rank, place), pick-up (find). They are
+not part of the fingerprint and nothing in the rules reads them.
+
+## Enemies
+
+A wasp moves on the ground plane like the rest; its height is picture only. If
+time runs short, the wasps are dropped first.
+
+| | Ant | Beetle | Wasp |
+|---|---|---|---|
+| Job | the swarm: surrounds | heavy: forces a dash aside | the flyer: keeps the pressure on |
+| Life | 26 | 65 | 40 |
+| Armour | 0 | 4 | 0 |
+| Radius | 369 (0.36 m) | 512 (0.50 m) | 430 (0.42 m) |
+| Speed, a tick | 102 (6.0 m/s) | 63 (3.7 m/s) | 85 (5.0 m/s) |
+| Warning | 18 ticks (0.30 s) | charge 36 (0.60 s), butt 24 (0.40 s) | 21 ticks (0.35 s) |
+| Strike | 9 ticks | charge 42, butt 9 | 11 ticks |
+| Reach, to Bob's edge | 0.8 m | charge: touch; butt: 1.0 m | 1.0 m |
+| Damage | 6 | charge 18, butt 10 | 8 |
+| Rest after a strike | 60 ticks | charge 180, butt 90 | 72 ticks |
+
+- **Ant:** walks at Bob. In reach it warns; when the warning ends the blow lands
+  only if he is still in reach.
+- **Wasp:** walks at Bob, swinging from side to side by the tick and its number.
+  Strikes as the ant does.
+- **Beetle:** walks at Bob. With him 3 to 9 m away, centre to centre, it warns,
+  fixes the direction at the first tick of the warning, then charges at 171 a tick
+  (10 m/s) for 42 ticks, 7.0 m. It hurts him once if their circles meet and stops
+  at a wall. With him within 1.0 m of its edge it butts instead, as the ant
+  strikes. The two have rests of their own, so a resting charge does not stop a
+  butt.
+- **Walls:** an enemy with a wall between follows the way through the passages,
+  from one search outward from Bob that all enemies share.
+- **Packs** are 5 to 15, usually 10. A pack is all ants, ants with wasps (about 1
+  in 3 are wasps) or ants with beetles (about 1 in 5). A sleeping pack does not
+  move. It wakes, all of it, when Bob is within 10 m of one of them, centre to
+  centre, or one is struck, and stays awake.
+- **Champions:** 1 pack in 5 has one stronger enemy, its first, with one of three
+  changes, equally likely: **Hard shell** (life x3, armour +4), **Quick** (speed
+  x 130 / 100; warnings x 3 / 4, rounded down, never under 12 ticks) or
+  **Bursting** (where it fell, a mark bursts 36 ticks later and does 20 to Bob
+  within 2 m, unless he is dashing). Champions come if time allows.
+- **The arena** (the trial ground with no walls): a pack arrives, awake, at
+  least 14 m from Bob every 45 ticks while fewer than 150 are alive, so 100 are
+  alive within 10 s if none fall. Never more than 300.
+- **Boss:** the heron, an animal that eats frogs. After the proof; no rules are
+  written now.
+
+**Cheap enough for hundreds.** Neighbours are found through a grid. An enemy makes
+a new decision only every sixth tick, spread by number (number and tick leave the
+same remainder by 6). It keeps apart from at most 6 neighbours, those in the
+lowest cells and numbers first. At most 8 enemies are warning or striking at once.
+Of the rules' 2.0 ms a tick (architecture, a target), enemies may take 1.5 ms with
+300 alive; Bob, hits and finds have the other 0.5 ms.
+
+## The dungeon
+
+A dungeon's place and packs are made from one number, 1 to 999,999, and nothing
+else. A number outside that is clamped into it.
+
+- **Ground:** the 40 m square of the architecture, as 4 x 4 cells of 10 m. Walls
+  are 1 m, passages 3 m wide.
+- **Rooms:** 5 to 7. One great hall of 2 x 2 cells at one of the four corners is
+  the end. A walk that never crosses itself leads from it through 2 to 4 rooms to
+  the start room, one cell each. One side room, richer, hangs off a middle room.
+  The walk is tried at most 32 times, then a fixed one is used.
+- **Pieces:** every one-cell room is one of eight hand-shaped pieces (open, four
+  pillars, two stones, a bar, a ring of stones, a narrow waist, corner blocks, a
+  scatter), turned one of four ways. The hall is one of two large pieces. No
+  piece closes off a passage.
+- **Packs by room:** one in each middle room, two in the side room, and in the
+  hall as many as it takes to hold 100 enemies or more. None in the start room.
+  Bob starts in the middle of the start room, and a pack stands in the part of
+  its room at least 12 m from that spot. At most 300 alive.
+- **Lamps:** each stands in the middle of its room. One at the start, lit. One in
+  the last middle room, which lights when Bob comes within 2 m and no enemy of
+  that room is alive. One in the hall under the same rule; lighting it finishes
+  the dungeon.
+
+**Separate chance streams**, so that a change in one does not move the others.
+A **run** is one dungeon, or one arena, from its start until it is finished or
+left; falls do not end it. When a run starts, the drawing and app part chooses
+the run's seed (it may read a clock; the rules never do) and hands it to start.
+The seed is written into the recording and the save.
+
+| Stream | k | Seeded from, in a dungeon | Seeded from, in the arena |
+|---|---|---|---|
+| place | 0 | the dungeon number | not used |
+| packs | 1 | the dungeon number | the run's seed |
+| fights | 2 | the run's seed and the number | the run's seed |
+| finds | 3 | the run's seed and the number | the run's seed |
+
+With `mix` for `std.rand.splitmix_mix`, each stream is `std.rand.seeded` of:
+`mix(number x 4 + k)` from the number; `mix(seed ^ mix(number x 4 + k))` from the
+seed and the number; `mix(seed ^ mix(k))` from the seed alone. So the same number
+is always the same place with the same packs, and its damage and finds differ
+from run to run. An arena that starts again after a fall keeps its seed. In a
+dungeon, place and packs are used only while it is made.
+
+**Proved over the numbers 1 to 1,000:** the end is reachable from the start; the
+same number gives the same fingerprint of the place; neighbouring numbers give
+different places; no enemy starts within 12 m of the start spot; the room and
+enemy counts are in range.
+
+**Making one** happens between places, in one go, never inside a tick, with
+bounded tries. It should take no more than the rules' share of a picture, 2.0 ms
+(a target, to be timed in step 12).
+
+## Finds
+
+Three ranks with our own names: **Pebble** (lowest), **Shell** (middle),
+**Pearl** (highest). Bob has three places to wear them: **Blade**, **Band** and
+**Charm**. Twelve finds, six of which change a move. A range is rolled once, when
+the find drops.
+
+| No | Find | Rank | Place | What it does | Changes a move |
+|---|---|---|---|---|---|
+| 1 | Ink Wake | Pearl | Band | A dash leaves a line that strikes each enemy touching it in the next 30 ticks once for 10 to 14. | yes |
+| 2 | Twin Cut | Pearl | Blade | Every third sweep strikes all the way round. | yes |
+| 3 | Long Reed | Shell | Blade | The sweep reaches 1.2 m farther and is 120 degrees wide. | yes |
+| 4 | Echo Throat | Pearl | Charm | The flare sounds again 30 ticks later with half its damage. | yes |
+| 5 | Spring Leg | Shell | Band | A dash that passes through 3 or more enemies is ready again as it ends, but not twice in a row. | yes |
+| 6 | Undertow | Pearl | Charm | The flare pulls enemies 2.0 m toward Bob instead of pushing them away. | yes |
+| 7 | Whetstone | Pebble | Blade | Adds 2 to 4 to sweep damage. | no |
+| 8 | Nicked Edge | Shell | Blade | Adds 8 to 12 in 100 to the chance of a heavy hit. | no |
+| 9 | Reed Cord | Pebble | Band | Adds 6 to 10% run speed. | no |
+| 10 | Old Hide | Pebble | Band | Adds 15 to 30 to most life. | no |
+| 11 | Deep Breath | Pebble | Charm | Takes 10 to 20% off the flare's wait. | no |
+| 12 | High Water | Shell | Charm | Adds 30 to 60% to the tide that falls give. | no |
+
+**Loot table**, in chances of 1,000 for each fall; each row adds up to 1,000.
+
+| Who falls | Nothing | Pebble | Shell | Pearl |
+|---|---|---|---|---|
+| Ant | 970 | 24 | 5 | 1 |
+| Wasp | 950 | 40 | 8 | 2 |
+| Beetle | 850 | 110 | 32 | 8 |
+| Champion | 0 | 500 | 350 | 150 |
+| Last enemy of the side room | 0 | 0 | 700 | 300 |
+
+Within a rank the four finds are equally likely.
+
+- **Promises**, each counted per run, the forced find picked from the finds
+  stream, every find of the named set equally likely, one find at most per fall:
+  - If the 30th fall comes with no find dropped yet and its table gives nothing,
+    it drops a Pebble (one of the four).
+  - If neither of the first two finds dropped changes a move, the third dropped is
+    one of the six that do, whatever rank its table rolled.
+  - If no Shell or Pearl has dropped when the last enemy of the hall falls, that
+    fall drops a Shell (one of the four). If the previous promise applies to the
+    same fall, it wins: all six moving finds are Shell or Pearl.
+- **Taking:** Bob's tongue takes, from 3.0 m and without a click, a find for an
+  empty place, a find of a higher rank than the worn one, or the same find with a
+  better roll. It is worn at once and the old one is gone. Another find of the
+  same or a lower rank stays; its name shows, and a click on it swaps.
+- **What makes the next one worth it:** a move changes in a way you feel at once;
+  better or worse is clear at pick-up; and at most 6 finds lie on the ground. A
+  seventh removes the oldest of the lowest rank.
+- **Stash:** 24 places to keep finds between dungeons. After the proof.
+
+All names and rules here are our own. That they are not taken from Diablo or
+another game was checked from memory only, not by a search.
+
+## Falling and coming back
+
+From the fall to control again takes 60 ticks, 1.0 s.
+
+| Ticks after life reaches 0 | What happens |
+|---|---|
+| 0 to 35 | Bob falls; inputs do nothing |
+| 36 | he is at the last lit lamp with full life |
+| 36 to 59 | he stands up |
+| 60 | full control; a button still held counts at once |
+
+- **Kept:** worn finds, the dungeon and its number, fallen enemies (they stay
+  fallen), finds on the ground, the run's clock.
+- **Lost:** the tide.
+- **Enemies:** at tick 36 every living enemy, awake or not, is put back asleep,
+  keeping the damage it took. Each goes to its starting place; if that is within
+  12 m of the lamp Bob stands at, it goes to the nearest floor of its own room
+  that is at least 12 m from it. That is farther than the 10 m at which a pack
+  wakes. Every other room has such floor, and the lamp's own room is empty, since
+  a lamp lights only when it is. No new place is made, so making a dungeon is
+  never blocked by this.
+- **Unharmed** for 60 ticks from tick 60, ended early by his own sweep or flare.
+- **In the arena** there are no lamps: at tick 36 the arena starts again as new,
+  built by the same function, with the same seed, as a first start.
+
+## What a save holds
+
+The form belongs to the [architecture](architecture.md): our own versioned bytes;
+unknown fields are ignored and missing ones get a default.
+
+| Field | Meaning | Default when missing |
+|---|---|---|
+| version | of the save's form | 1 |
+| seed | the run's seed, for fights and finds | 1 |
+| dungeon number | where Bob is | 1 |
+| hero | most life; later, more heroes | 100 |
+| worn finds | for each of Blade, Band and Charm: find number and its roll | nothing worn |
+| stash | up to 24 finds, each a number and a roll | empty |
+| best time | ticks of the quickest finished dungeon | none |
+
+The proof keeps settings only, apart from the save; no save of a run is written.
+
+## Every rule and its test
+
+| Id | Rule | Test without a picture | Step |
+|---|---|---|---|
+| F1 | Run speed | replay `fight-run`: a straight run of 3 s in; 9.0 m a second within 1% out, from ticks 60 to 180 | 08 |
+| F2 | Click and hold | an order to a spot in; Bob stops within one tick of movement of it; a moved held order changes the target on the next tick | 08 |
+| F3 | Dash | Space with the pointer 1 m away in; 7480 covered in 10 ticks out, and a second press is refused until tick 25 | 08 |
+| F4 | Too-early press | a dash press 6 ticks before it is ready goes out when ready; 7 ticks before does nothing | 08 |
+| F5 | Walls | 5,000 seeded dashes at walls in; Bob never inside a wall, and he slides along | 12 |
+| F6 | Sweep pace | replay `fight-swing`: sweep held 5 s in; starts exactly 15 ticks apart, 0.25 s | 09 |
+| F7 | One swing, one hit | an enemy standing in the arc for both active ticks in; one hit event out | 09 |
+| F8 | Arc and reach | enemies at 99 and 101 degrees and just inside and outside 3430 plus their radius; only the inner ones struck | 09 |
+| F9 | Dash cuts | a dash on tick 2 of a sweep and in a flare's wind-up in; no damage, the sweep's wait still spent, flare wait and tide unspent | 09 |
+| F10 | Flare and tide | a flare with tide 1000 and with 999; radius 9.3 m and tide 0 for the first, 6.2 m and tide kept for the second | 09 |
+| F11 | Damage order | roll 17, added 3, percentages 20 and 15, heavy, armour 4 in; 50 out; an amount under 1 gives 1 | 09 |
+| F12 | Order in a tick | a lethal hit on an enemy whose strike lands this tick; Bob unhurt | 09 |
+| F13 | Hurt limit | 8 blows in one tick and one on tick 23 and 24; hurt at ticks 0 and 24 only, never in a dash | 09 |
+| F14 | Push and stagger | a struck ant and beetle; ant pushed 358 and still for 5 ticks, beetle pushed 40% and not staggered | 09 |
+| F15 | Beetle charge | Bob steps aside after the warning starts; the beetle runs the fixed line 7.0 m and misses | 09 |
+| F16 | Strike needs reach | Bob leaves reach during an ant's warning; no damage | 09 |
+| F17 | Crowd limits | 300 enemies on one spot; at most 8 warning or striking, at most 6 neighbours used, decisions only on their sixth tick | 09 |
+| F18 | Clearing a pack | replay `fight-pack`: twelve ants in; from first hit to twelfth fall at most 180 ticks, 3.0 s | 09 |
+| F19 | Arena crowd | no input, Bob kept unhurt; at least 100 alive by tick 600, never over 300 | 09 |
+| F20 | Loot table | every row of the table; each adds to 1,000, and 1,000,000 seeded ant falls give each share within a tenth of itself | 11 |
+| F21 | Find promises | 1,000 seeded runs; a find by fall 30, a move-changing one by the third drop, one Shell or Pearl per finished dungeon, counts starting again each run | 11 |
+| F22 | Taking finds | a higher, equal and lower find at 3.0 m; only the higher is taken without a click; a seventh on the ground removes one | 11 |
+| F23 | Finds change moves | each of the twelve worn in turn; the move differs exactly as its sentence says | 11 |
+| F24 | A place from its number | numbers 1 to 1,000; end reachable, same number same fingerprint, neighbours differ, 5 to 7 rooms | 12 |
+| F25 | Packs in a place | numbers 1 to 1,000; no enemy within 12 m of the start, 100 or more in the hall, at most 300 | 12 |
+| F26 | Separate streams | one number with two seeds; same place and packs, different damage rolls and drops; same seed twice, the same | 12 |
+| F27 | Coming back | replay `fight-fall`: life to 0 at tick 30 with the button held; Bob first moves again at tick 90, 60 ticks or 1.0 s later, from the lamp | 12 |
+| F28 | What a fall keeps | numbers 1 to 1,000, a fall at each lamp; finds and fallen kept, tide 0, every living enemy asleep, 12 m or more from the lamp, in its own room | 12 |
+| F29 | Proof keeps settings | a finished run; the only thing written is the settings, and no save of the run | 12 |
+| F30 | Turned numbers | a replay with a number turned at tick 300; same fingerprints in tests and browser, and different ones without the turn | 07 |
+| F31 | Compared with Diablo 2 | the four replays in; each measure meets its factor against the table at the top | 13 |
+| F32 | Beetle up close | Bob touching a beetle and standing still; a butt warning, then 10 damage 24 ticks later, also while the charge is resting | 09 |
+| F33 | Pack waking | Bob 1 unit beyond 10 m, then at 10 m; asleep and still, then the whole pack awake; a hit on one wakes all | 09 |
+| F34 | Champion changes | one champion of each change; life and armour, speed and warnings as written, a burst of 20 after 36 ticks within 2 m and none in a dash | 09 |
+| F35 | How many champions | 1,000 dungeon numbers; 18 to 22 in 100 packs have one, never more than one | 12 |
+| F36 | Half speed | left held through a sweep and a flare; 77 a tick for the sweep's first 10 ticks and the flare's 21, else 154 | 09 |
+| F37 | Tide speed | tide 500 and 1000; 169 and 184 a tick; after a fall tide 0 and 154 | 09 |
+| F38 | Healing | three falls with Bob at 50 life give 53; at full life none is added | 09 |
+| F39 | Lamps and finishing | Bob at a lamp with an enemy of its room alive, then none; unlit, then lit and life full; the hall lamp finishes the run | 12 |
+| F40 | Unharmed after standing | blows on ticks 119 and 120 after a fall; only the second hurts; after a sweep on tick 70 a blow on tick 71 hurts | 12 |
+| F41 | Heavy chance | 100,000 seeded strikes; 15 in 100 heavy within half a point, 25 with a Nicked Edge of 10 | 09 |
+| F42 | Bodies and Bob | Bob runs through 20 ants; 154 a tick throughout, and no ant left overlapping him | 09 |
+
+## Numbers to turn while playing
+
+Each turn is an input to a tick, recorded with the other inputs, so a replay stays
+exact. A turned run speed or pack size can break a factor above; the four
+measuring recordings always use the start values.
+
+| Number | Start | Lowest | Highest | Changes at once |
+|---|---|---|---|---|
+| Run speed (metres a second) | 9.0 | 5.0 | 14.0 | yes |
+| Dash length (ticks) | 10 | 6 | 16 | at the next dash |
+| Dash wait (ticks) | 25 | 10 | 90 | at the next dash |
+| Sweep wait (ticks) | 15 | 13 | 40 | at the next sweep |
+| Sweep reach (metres) | 3.35 | 1.5 | 6.0 | at the next sweep |
+| Flare radius (metres) | 6.2 | 3.0 | 10.0 | at the next flare |
+| Enemy speed (percent) | 100 | 50 | 150 | yes |
+| Pack size, usual (enemies) | 10 | 5 | 15 | for the next dungeon or arena pack |
+| Enemy life (percent) | 100 | 50 | 300 | for enemies made afterwards |
+| Hold on a heavy hit (milliseconds) | 40 | 0 | 50 | yes |
+
+A turned number is recorded as a whole number. Run speed is recorded in 1/1024 m
+a tick (9.0 m/s is 154, 5.0 is 85, 14.0 is 239); reach and radius in 1/1024 m
+(3.35 m is 3430, 6.2 m is 6349); lengths and waits in ticks; percents, enemies
+and milliseconds as they stand. The drawing and app part converts to the nearest
+whole number, and the rules clamp it between lowest and highest.
+
+The hold only delays ticks in real time and never changes what a tick computes.
+A pack's size is drawn from the usual size minus 5 to plus 5, kept within 5 to 15.
+
+## In the proof, and after it
+
+**In the proof:**
+
+- click or hold to move, the dash, the sweep and the flare;
+- ants and beetles, then wasps; packs; champions if time allows;
+- one dungeon by number, with lamps and walls;
+- finds of three ranks, twelve of them;
+- a quick return after a fall;
+- settings kept, and the numbers above turned while playing.
+
+**After the proof:**
+
+- the heron and other bosses;
+- the stash;
+- saves between sessions;
+- a controller;
+- more heroes;
+- a town.
+
+## Every question answered
+
+| No | Question | Section |
+|---|---|---|
+| 1 | What does much faster than Diablo 2 mean? (also "How each figure was found") | Faster than Diablo 2, in numbers |
+| 2 | How is Bob controlled? | Steering |
+| 3 | Skills as data, how damage is worked out and how a hit is told? (also "Hits and damage") | Skills |
+| 4 | Which enemies, and how do they behave? | Enemies |
+| 5 | How does one number give a dungeon? | The dungeon |
+| 6 | What is found, and where is it kept? | Finds |
+| 7 | What does a save hold? | What a save holds |
+| 8 | Which tests need no picture, and which numbers can be turned? (also "Numbers to turn while playing") | Every rule and its test |
+
+## Decisions and wishes
+
+Decisions made without the person, each cheap to change:
+
+- Diablo 2's run speed is taken as 6 yards a second, not maxroll's 9.
+- Body height of a Diablo 2 character: an estimate of 1.6 m.
+- Back in play in 1.0 s, not 2 s: the worked-out Diablo 2 figure is 2.22 s, so
+  2 s would be hardly faster. The look's fall (0.60 s) and stand-up (0.60 s,
+  input cuts its last third) give exactly 60 ticks.
+- A great hall of 2 x 2 cells, so that 100 enemies fit in one room of a place
+  that is otherwise small.
+- Life comes back 1 for each fall and in full at a lamp.
+- A better find is taken without a click; another of the same rank needs one.
+- A wasp's life 40 and speed 5.0 m/s; beetle radius 0.50 m.
+- Champion changes, find names, loot shares and what each promise forces.
+- Fights and finds differ from run to run; a dungeon number fixes only the place
+  and packs.
+- A beetle butts up close. Enemy bodies never block Bob. A lamp stands in the
+  middle of its room, and enemies are put back at least 12 m from it.
+
+Wishes for other documents and later steps (nothing there was changed here):
+
+- The look: run speed is 9.0 m a second, not 7.4, so the warning from the path
+  ahead is about 1.3 s up the picture, 1.2 s sideways and 0.8 s down it. Check in
+  play; pulling the camera back is one number. Dash 10 ticks, sweep wait 15, dash
+  wait 25, the warning times and three ranks are confirmed.
+- The look: the beetle's butt needs a warning of its own, such as a short dip of
+  the horn and a ring on the ground.
+- Step 07: recordings need the keys for the scene, the seed and turned numbers.
+- The architecture: if the dungeon feels cramped in play, a square larger than
+  40 m.
+- Step 09: keeping apart from at most 6 neighbours changes the fingerprints of the
+  recordings, which is a stated reason to rewrite their answers.
