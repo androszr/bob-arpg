@@ -1,0 +1,37 @@
+namespace rules
+
+// The same answers stand in replays/probe.json, worked out outside Blood.
+
+test "no draws give zero" {
+    assert probe(1, 0) == 0
+}
+
+test "one draw is the generator's first value" {
+    assert probe(1, 1) == 10451216379200822465
+}
+
+test "a thousand draws" {
+    assert probe(1, 1000) == 17657130997694041658
+}
+
+test "the largest seed" {
+    assert probe(std.u64.MAX, 1000) == 10526178756947442950
+}
+
+test "two nearby seeds give different sums" {
+    assert probe(42, 100) == 9427342222980960665
+    assert probe(43, 100) == 17264404244140001975
+    assert probe(42, 100) != probe(43, 100)
+}
+
+test "seed zero" {
+    assert probe(0, 1) == 16294208416658607535
+}
+
+test "a seed past 32 bits" {
+    assert probe(4294967296, 7) == 1473648778472918750
+}
+
+test "a long run" {
+    assert probe(123456789, 100000) == 18160766226692840475
+}

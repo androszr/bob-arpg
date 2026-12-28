@@ -1,0 +1,14 @@
+namespace rules
+
+/// A seeded sum over Blood's own generator: `draws` values from the stream that
+/// starts at `seed`, folded in order. The multiply and add wrap on purpose.
+/// The same fold is written in JavaScript in tools/parity.test.mjs.
+@overflow(wrap)
+pub fn probe(seed: u64, draws: u32) -> u64 {
+    let rng = std.rand.seeded(seed)
+    let total: u64 = 0
+    for _ in 0..draws {
+        total = total * 31 + rng.next()
+    }
+    total
+}

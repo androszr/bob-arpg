@@ -10,28 +10,26 @@ shape: the **Identity** table (gates), the **Reviewers** table (which domain
 reviewer fires on which paths) and the **Conventions** list (what the
 preflight, the verifier and the reviewers enforce).
 
-Fill this file in. Dark Army keeps it in step with its agent pack only until
-the project edits it: from the first edit on, a resync leaves the whole file
-alone, whatever the marker line above says. To take a newer template later,
-delete the file and resync.
+This file has been filled in for the project, so a Dark Army resync leaves it
+alone, whatever the marker line above says.
 
 ## Identity
 
 | Field | Value |
 |---|---|
 | `src_dir` | `src/` |
-| Framework | <one line: what this is built with and where it runs> |
-| Package manager | <e.g. pnpm 11 (Node 22) / Swift Package Manager / none> |
-| `lint_gate` | `pnpm lint` |
-| `typecheck_gate` | `pnpm typecheck` |
-| `test_gate` | `pnpm test` |
-| `build_gate` | `pnpm build` |
+| Framework | a fast action game written in Blood, built to WebAssembly, played in desktop Chrome on this Mac |
+| Package manager | none |
+| `lint_gate` | `bash tools/lint.sh` |
+| `typecheck_gate` | `bash tools/typecheck.sh` |
+| `test_gate` | `bash tools/test.sh` |
+| `build_gate` | `bash tools/build.sh` |
 | Plans | `plans/<YYYY-MM-DD>-<slug>.md` |
 | Scout reports | `scout/<YYYY-MM-DD>-<slug>/report.md` |
 | Manual checks | `manual-check/<YYYY-MM-DD>-<slug>/check.md` |
 | Taste canvas | `taste/<slug>/index.html` (committed; `source.*` git-ignored) |
 | Security audits | `security-audit/run-<N>/` (git-ignored) |
-| Reference docs | <the docs a planner should read after this one> |
+| Reference docs | `docs/proof.md` |
 
 **Every gate must pass before any handoff.** Run them in the order listed —
 the fast ones fail first. Agents read the commands from this table; none of
@@ -46,15 +44,44 @@ spawned on judgment when the diff touches its domain through other files.
 
 | Agent | Fires when a changed path matches |
 |---|---|
-| `ab-security-reviewer` | `auth|proxy|middleware|/api/|next\.config|\.env|env\.ts|package\.json|drizzle/|schema\.ts` |
-| `ab-integration-reviewer` | `package\.json|pnpm-lock\.yaml|next\.config|vercel\.json|\.github/workflows/|drizzle/|migrations/|schema\.ts|env\.ts|instrumentation` |
+| `ab-security-reviewer` | `^vendor/|^tools/(install-blood|toolchain|env)|workspace\.blood|package\.lock|^\.github/` |
 
 ## Architecture
 
-<Replace this section with the real thing: the entry chain, the data layer,
-auth, the external services, the background work. Cite real paths and
-symbols. Record decisions with their date and the plan that made them, and
-record what was tried and reverted — that is the expensive half.>
+The full architecture is a later step (`docs/architecture.md`). What exists now:
+
+- **Toolchain.** Blood, pinned once, in `workspace.blood`. It is installed by
+  `tools/install-blood.sh` under `~/.blood`, from the official release, after
+  two fingerprint checks against `tools/toolchain.txt`. Browser builds also need
+  clang from Homebrew's llvm and `wasm-ld` from Homebrew's lld. Read
+  `~/.blood/toolchains/v<pin>/share/skill/SKILL.md` before writing any `.blood`
+  file, and ask `blood guide <topic>`.
+- **Layout.** A root `workspace.blood` with small packages below it (decided
+  28 December 2026, step 01), not one `package.blood` at the root: `caps` is set
+  per package and the workspace pins the compiler.
+  - `src/rules/` (package `rules`): the game's rules, `caps: []`, no outside
+    packages. Tests sit beside the code in `*_tests.blood`.
+  - `src/web/` (package `game`): the browser side. Every `@export` lives here,
+    because an export can only be called from its own package, and calls plain
+    functions of `rules`. `game.root` is the build entry and names each export
+    so that none is dropped. A new export goes into `ffi.symbols` and `root`.
+- **Build.** `tools/build.sh` writes `build/web/game.wasm` with 128-bit SIMD off
+  and refuses a file that still holds vector instructions. `tools/env.sh` holds
+  the paths and settings every script sources.
+- **Answer check.** `replays/probe.json` holds seeds, draw counts and expected
+  answers worked out outside Blood (the JavaScript copy in
+  `tools/parity.test.mjs`). The Blood tests assert the same values and
+  `tools/parity.mjs` asks the browser file. 64-bit numbers are stored as text.
+  `tools/wasm.mjs` is the small loader.
+- **Known fault.** `tools/fault-4424/` is the program of Blood issue 4424, built
+  three ways by `tools/fault-4424.sh`. It is not a workspace member, and its
+  narrow shift is on purpose.
+- **No online build, on purpose.** The template's two workflows were removed: the
+  goal forbids publishing. If a Dark Army resync brings `.github/workflows/`
+  back, remove it again.
+- **Planning check.** The preflight still holds template checks about money and
+  sign-in, so a plan that uses those words makes it react. They are not rules of
+  this game.
 
 ## Conventions
 
@@ -63,45 +90,56 @@ verifier grep or a domain reviewer; a plan that breaks one is a plan that will
 not pass. The planner reads these before writing, the implementer before
 coding.
 
-1. **No float money math.** Database `numeric` → string → a decimal library
-   through one money module. `parseFloat`/`Number()` on a price, quantity, fee
-   or rate is a bug. *(preflight BLOCK, verifier grep)*
-2. **No hardcoded colors.** One tokens file is the only file allowed a color
-   literal; everything else uses the generated utilities. *(preflight WARN,
-   verifier grep)*
-3. **Both shells, same pass.** Any UI change handles mobile and desktop
-   together, branching in code — never CSS-hiding a duplicate tree.
-   *(preflight BLOCK)*
-4. **Third-party data is server-mediated.** A client component never calls a
-   vendor API directly. *(preflight BLOCK, verifier grep)*
-5. **Auth gates stay intact.** Every allowlist or role check in the auth module
-   survives every change; a new sign-in method passes the same gates.
-   *(security reviewer)*
-6. **`server-only` on anything reading `process.env`** or the database.
-   *(verifier grep, security reviewer)*
-7. **Migrations are additive.** They run before the new code deploys, so a
-   destructive change is split across two deploys. *(preflight BLOCK)*
-8. **Never commit or push** unless explicitly asked. A run inside its card
-   worktree commits to that card's own branch; that is asked for.
+1. **Blood first.** Use what Blood and its own packages offer. An outside
+   package needs a written reason why Blood cannot do it.
+2. **The Blood version changes only in its own card**, with nothing else in it.
+   Never run `blood update` or set `BLOOD_TOOLCHAIN_AUTO=1` outside it.
+3. **The browser file comes only from `tools/build.sh`**, with 128-bit SIMD off.
+4. **Rules are repeatable.** `caps: []`, whole numbers, fixed ticks passed in,
+   and the seeded generator (`std.rand.seeded`). Never `std.rand.below`.
+5. **Rules around open Blood bugs:**
+   - No shifts on `u8`, `u16`, `i8` or `i16` in game code; use `u32` and mask
+     after shifting left (4424).
+   - Never change a value inside another call's arguments (917).
+   - No `?` in closures (5652); no returned `Result` in rules, use `fails` and
+     `catch` (5452).
+   - No custom `Eq` or `Ord` on a range-limited type (5180).
+   - No `std.ffi` in game code (3706).
+   - Keep the rules in one package, and pass no failing closure to an `@inline`
+     function (9078, 8515).
+   - No `std.hot.with_box` or `try_with_box`; use `try_box_take` and
+     `try_box_put` (5102).
+   - Large data goes in `Vec`, not in arrays on the stack (7101).
+   - Log the replay seed and inputs, because a crash in the browser says little
+     (4421, 2316).
+   - Export only what the page calls (8224).
+6. **Blood 0.0.26's silent pattern change:** a constant's name inside a struct
+   pattern binds a new local, so write `{ CONST: CONST }`.
+7. **Number conversions wrap silently**, so clamp before converting.
+8. **Expected replay answers change only with a stated reason.**
+9. **Desktop Chrome only.** There is no mobile behaviour.
+10. **Nothing leaves this Mac.** No push, no deploy, no publishing.
+11. **Nothing is installed beyond the approved list** (the goal's
+    `approvals.md`). Anything else is the person's to decide.
+12. **The world is our own:** no names, characters or art from Diablo, and
+    nothing downloaded for art or sound.
+13. **Never commit or push** unless explicitly asked. A run inside its card
+    worktree commits to that card's own branch; that is asked for.
 
 
 ## What the tests cannot see
 
-The suite is hermetic. Green proves nothing about these surfaces, which is why
-the domain reviewers and the audit skill exist:
+Green proves nothing about these surfaces:
 
-- **The deployed environment.** Env-schema validation runs at build time on
-  Vercel with the project's real variables; CI builds with placeholders. A
-  variable missing from Vercel fails the deploy, never the tests.
-- **The client bundle.** Nothing in the suite greps `.next/static/` for a
-  secret that leaked through a missing `server-only`.
-- **Security headers and cookies.** CSP, HSTS, cookie flags are set by config
-  and only observable on a live URL.
-- **The migration order.** Tests run against a schema that already matches
-  the code; production runs the migration first against the still-live old
-  code.
-- **A third-party response that changes shape.** Fixtures are frozen; the
-  vendor is not.
+- **Chrome itself.** The answer check runs the browser file under Node, not in
+  Chrome, and nothing yet draws or takes input.
+- **Frame rate and feel.** Only a real screen on this Mac shows them.
+- **A fresh install.** No test installs Blood or the Homebrew tools again;
+  `tools/install-blood.sh --verify-only` repeats the two download checks.
+- **A tool that moved.** A Homebrew upgrade can change clang or `wasm-ld` under
+  the same paths.
+- **Other open Blood bugs.** The answer check asks only the questions in
+  `replays/`; a fault in code no case reaches goes unseen.
 
 
 ## Interview branches

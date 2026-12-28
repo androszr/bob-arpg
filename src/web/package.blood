@@ -1,0 +1,11 @@
+// The browser side. Every `@export` lives in this package (an export can only
+// be called from its own package) and calls plain functions of `rules`.
+Package {
+    name: "game"
+    src: "."
+    entry: "game.root"
+    caps: []
+    test_caps: []
+    deps: [Dep { name: "rules", caps: [] }]
+    ffi: Ffi { symbols: ["probe", "game_root"] }
+}
