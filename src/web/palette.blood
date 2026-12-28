@@ -1,0 +1,11 @@
+namespace game
+
+// Every colour of the picture. The look is Black ink: greys only, so each is one
+// number for red, green and blue alike.
+
+/// Black ink, where no light reaches.
+pub const INK: f32 = 0.035
+/// Pale paper, where the lamp is.
+pub const PAPER: f32 = 0.88
+/// What glows.
+pub const GLOW_WHITE: f32 = 1.0

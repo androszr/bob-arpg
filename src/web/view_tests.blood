@@ -1,0 +1,37 @@
+namespace game
+
+priv fn near(a: f32, b: f32, within: f32) -> bool {
+    a - b <= within && b - a <= within
+}
+
+test "a matrix times its inverse is the identity" {
+    let m = view_proj(1.6)
+    let back = inverse(m)
+    assert back is .Some(_)
+    if back is .Some(inv) {
+        let one = mul(m, inv)
+        for i in 0..16u64 {
+            let want: f32 = if i % 5 == 0 { 1.0 } else { 0.0 }
+            assert near(one.at[i], want, 0.001)
+        }
+    }
+}
+
+test "a matrix with no inverse says so" {
+    let flat = Mat4 { at: [0.0; 16] }
+    assert inverse(flat) is .None
+}
+
+test "the point the camera looks at lands in the middle of the screen" {
+    let p = project(view_proj(1.6), 0.0, 0.0, 0.0)
+    assert near(p.x, 0.0, 0.001)
+    assert near(p.y, 0.0, 0.001)
+    assert p.depth > -1.0 && p.depth < 1.0
+}
+
+test "right is right, up the arena is up the screen, and nearer is nearer" {
+    let vp = view_proj(1.6)
+    assert project(vp, 5.0, 0.0, 0.0).x > 0.1
+    assert project(vp, 0.0, 0.0, -5.0).y > 0.1
+    assert project(vp, 0.0, 0.0, 5.0).depth < project(vp, 0.0, 0.0, -5.0).depth
+}

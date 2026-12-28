@@ -6,6 +6,6 @@ Package {
     entry: "game.root"
     caps: []
     test_caps: []
-    deps: [Dep { name: "rules", caps: [] }]
-    ffi: Ffi { symbols: ["probe", "replay", "crowd_new", "crowd_tick", "crowd_drop", "game_root"] }
+    deps: [Dep { name: "rules", caps: [] }, Dep { name: "web", caps: [] }]
+    ffi: Ffi { symbols: ["probe", "replay", "crowd_new", "crowd_tick", "crowd_drop", "scene_open", "scene_frame", "scene_close", "game_root"] }
 }

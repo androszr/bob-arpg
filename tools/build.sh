@@ -1,5 +1,6 @@
 #!/bin/bash
-# The one command that builds the game for the browser: build/web/game.wasm.
+# The one command that builds the game for the browser: build/web/, holding
+# game.wasm and the page that draws it.
 #
 # 128-bit SIMD is off, because of the fault shown by tools/fault-4424.sh. It is
 # set here, over anything the caller has, and nowhere else.
@@ -25,6 +26,9 @@ if [ "$vectors" -gt 0 ]; then
   echo "build.sh: $vectors lines use 128-bit SIMD, which must be off. Removed $out." >&2
   exit 1
 fi
+
+cp web/index.html web/main.js web/gap.js vendor/blood-web/js/blood-gpu.js build/web/
+cp vendor/blood-web/LICENSE build/web/blood-web.LICENSE
 
 took=$(( $(now) - started ))
 printf '%s: %s bytes, built in %d.%03d s\n' "$out" "$(wc -c < "$out" | tr -d ' ')" $((took / 1000)) $((took % 1000))

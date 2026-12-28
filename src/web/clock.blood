@@ -1,0 +1,52 @@
+namespace game
+
+// Page time into the rules' fixed ticks, and how far the picture lies between
+// the last two of them.
+
+pub const TICK_MS: f64 = 16.666666666666668
+/// A slow picture catches up by at most this; the rest is dropped.
+pub const MAX_CATCH_UP: u32 = 5
+
+@derive(Copy)
+pub struct Clock {
+    pub started: bool
+    pub last_ms: f64
+    pub held_ms: f64
+}
+
+@derive(Copy)
+pub struct Elapsed {
+    pub ticks: u32
+    /// 0 is the tick before, 1 the newest.
+    pub blend: f32
+}
+
+pub fn Clock.new() -> Clock {
+    Clock { started: false, last_ms: 0.0, held_ms: 0.0 }
+}
+
+pub fn Clock.advance(mut c: Clock, now_ms: f64) -> Elapsed {
+    let ticks: u32 = 0
+    if std.f64.is_finite(now_ms) {
+        if !c.started {
+            c.started = true
+            c.last_ms = now_ms
+        }
+        if now_ms > c.last_ms {
+            c.held_ms += now_ms - c.last_ms
+            c.last_ms = now_ms
+        }
+        // A thousandth of a millisecond of slack, so that rounding does not
+        // turn one tick a picture into none and then two.
+        while c.held_ms >= TICK_MS - 0.001 {
+            if ticks == MAX_CATCH_UP {
+                c.held_ms = 0.0
+                break
+            }
+            c.held_ms -= TICK_MS
+            ticks += 1
+        }
+        if c.held_ms < 0.0 { c.held_ms = 0.0 }
+    }
+    Elapsed { ticks: ticks, blend: (c.held_ms / TICK_MS).to_f32() }
+}

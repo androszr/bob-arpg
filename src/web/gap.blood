@@ -1,0 +1,107 @@
+namespace game
+
+// Our own orders for what blood-web's kit lacks: a scene target with 16-bit
+// float colour, depth and several samples, plain float targets for the glow,
+// depth testing and resolving. web/gap.js carries them out. Each order is one
+// byte and then 32-bit little-endian numbers. Remove this once the kit has its
+// own (docs/proof.md, "Pull request 15").
+
+pub const GAP_SCENE_TARGET: u8 = 1
+pub const GAP_PLAIN_TARGET: u8 = 2
+pub const GAP_BIND: u8 = 3
+pub const GAP_CLEAR: u8 = 4
+pub const GAP_DEPTH: u8 = 5
+pub const GAP_RESOLVE: u8 = 6
+pub const GAP_TEXTURE: u8 = 7
+
+/// The kinds of part in a frame.
+pub const PART_KIT: u8 = 0
+pub const PART_GAP: u8 = 1
+
+pub struct Gap {
+    pub bytes: std.bytes.Bytes
+}
+
+pub fn Gap.new() -> Gap {
+    Gap { bytes: std.bytes.Bytes.new() }
+}
+
+priv fn Gap.order(mut g: Gap, op: u8, a: u32) {
+    g.bytes.push_byte(op)
+    g.bytes.push_u32_le(a)
+}
+
+/// Target `id`: float colour and depth with `samples` samples. 0 is the canvas.
+pub fn Gap.scene_target(mut g: Gap, id: u32, width: u32, height: u32, samples: u32) {
+    g.order(GAP_SCENE_TARGET, id)
+    g.bytes.push_u32_le(width)
+    g.bytes.push_u32_le(height)
+    g.bytes.push_u32_le(samples)
+}
+
+/// Target `id`: a float texture that can be drawn into.
+pub fn Gap.plain_target(mut g: Gap, id: u32, width: u32, height: u32) {
+    g.order(GAP_PLAIN_TARGET, id)
+    g.bytes.push_u32_le(width)
+    g.bytes.push_u32_le(height)
+}
+
+pub fn Gap.bind(mut g: Gap, id: u32) {
+    g.order(GAP_BIND, id)
+}
+
+/// Clears colour to a grey and depth to the far end.
+pub fn Gap.clear(mut g: Gap, grey: f32) {
+    let bits = std.f32.to_bits(grey)
+    g.order(GAP_CLEAR, bits)
+    g.bytes.push_u32_le(bits)
+    g.bytes.push_u32_le(bits)
+    g.bytes.push_u32_le(std.f32.to_bits(1.0))
+}
+
+pub fn Gap.depth(mut g: Gap, test_it: bool, write_it: bool) {
+    g.order(GAP_DEPTH, if test_it { 1 } else { 0 })
+    g.bytes.push_u32_le(if write_it { 1 } else { 0 })
+}
+
+/// Averages the samples of `from` into the plain target `to`.
+pub fn Gap.resolve(mut g: Gap, from: u32, to: u32) {
+    g.order(GAP_RESOLVE, from)
+    g.bytes.push_u32_le(to)
+}
+
+/// Binds the texture of a plain target to a texture unit.
+pub fn Gap.texture(mut g: Gap, unit: u32, id: u32) {
+    g.order(GAP_TEXTURE, unit)
+    g.bytes.push_u32_le(id)
+}
+
+/// A picture: parts carried out in order, each a kind, a length and its bytes.
+pub struct Frame {
+    pub out: std.bytes.Bytes
+}
+
+pub fn Frame.new() -> Frame {
+    Frame { out: std.bytes.Bytes.new() }
+}
+
+priv fn Frame.part(mut f: Frame, kind: u8, bytes: [u8]) {
+    f.out.push_byte(kind)
+    f.out.push_u32_le(bytes.len().to_u32())
+    f.out.push_bytes(bytes)
+}
+
+pub fn Frame.add_kit(mut f: Frame, k: web.GpuBuf) {
+    let bytes = k.to_vec()
+    f.part(PART_KIT, bytes.view_of())
+}
+
+pub fn Frame.add_gap(mut f: Frame, g: Gap) {
+    f.part(PART_GAP, g.bytes.view_of())
+}
+
+pub fn Frame.into_vec(move f: Frame) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for b in f.out.view_of() { out.push(b) }
+    out
+}

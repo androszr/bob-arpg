@@ -61,13 +61,37 @@ The full architecture is a later step (`docs/architecture.md`). What exists now:
   per package and the workspace pins the compiler.
   - `src/rules/` (package `rules`): the game's rules, `caps: []`, no outside
     packages. Tests sit beside the code in `*_tests.blood`.
-  - `src/web/` (package `game`): the browser side. Every `@export` lives here,
-    because an export can only be called from its own package, and calls plain
-    functions of `rules`. `game.root` is the build entry and names each export
+  - `src/web/` (package `game`): the browser side, the drawing included. Every
+    `@export` lives here, because an export can only be called from its own
+    package, and calls plain functions of `rules`. `game.root` is the build entry and names each export
     so that none is dropped. A new export goes into `ffi.symbols` and `root`.
-- **Build.** `tools/build.sh` writes `build/web/game.wasm` with 128-bit SIMD off
-  and refuses a file that still holds vector instructions. `tools/env.sh` holds
+- **Build.** `tools/build.sh` writes `build/web/`: `game.wasm` with 128-bit SIMD
+  off (a file that still holds vector instructions is refused), the page from
+  `web/` and the vendored `blood-gpu.js`. `tools/env.sh` holds
   the paths and settings every script sources.
+- **Frame path, rules to picture.** Each picture `web/main.js` calls the export
+  `scene_frame` with page time and window size. `src/web/clock.blood` turns the
+  time into at most 5 fixed ticks and a blend amount; `scene.blood` steps
+  `rules.World`, places each body between its last two positions (whole numbers
+  become `f32` only there) and writes a frame: parts, each a kind (kit or gap)
+  and a length. Kit parts are blood-web's `web.GpuBuf` orders (`applyGpu`); gap
+  parts are our own (`gap.blood`, `web/gap.js`). The first part is always the
+  kit's resize, so the kit creates the WebGL2 context. Order of a picture: scene
+  into a 4-sample 16-bit float target with depth (ground, ants in one instanced
+  call, lamp), resolve, glow at half and quarter size, final picture. Meshes and
+  shaders travel only in the first frame. Colours are in `palette.blood`. The
+  page takes `?bodies=`, `?freeze=<tick>`, `?reverse=1` and `?glow=0`.
+- **Vendored kit.** `vendor/blood-web/` holds four unchanged files of blood-web
+  at commit `3f1b2592314d5529a44578bd515bc5dcc8f164f1` (`VENDOR.md`);
+  `tools/lint.sh` checks their fingerprints.
+- **Removal rule for the gap code.** `src/web/gap.blood` and `web/gap.js` go once
+  the kit itself has depth, edge smoothing and high-range colour and the scene
+  passes `tools/draw-check.mjs` and `tools/measure.mjs` on it.
+- **Running and checking the picture.** `bash tools/play.sh` builds, serves on
+  127.0.0.1 and opens Chrome with a new profile. `node tools/draw-check.mjs`
+  reads pixels in headless Chrome; `node tools/measure.mjs` counts pictures a
+  second (it opens visible windows). Neither is a gate. Both start Chrome only
+  through `tools/chrome.mjs`. Numbers are in `docs/proof.md`.
 - **The crowd.** `src/rules/crowd.blood` is a `World` that moves one tick at a
   time, 60 a second, in a square arena of 40 m. Positions are whole numbers of
   1/1024 m (`src/rules/fixed.blood`). `fingerprint` folds the whole state into
@@ -142,8 +166,9 @@ coding.
 
 Green proves nothing about these surfaces:
 
-- **Chrome itself.** The answer check runs the browser file under Node, not in
-  Chrome, and nothing yet draws or takes input.
+- **Chrome itself.** The gates run the browser file under Node. Only
+  `tools/draw-check.mjs`, run by hand, draws it in Chrome. Nothing takes input
+  yet.
 - **Frame rate and feel.** Only a real screen on this Mac shows them.
 - **A fresh install.** No test installs Blood or the Homebrew tools again;
   `tools/install-blood.sh --verify-only` repeats the two download checks.
