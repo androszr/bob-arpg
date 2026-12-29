@@ -9,6 +9,8 @@ export const FACT = 2;
 export const RECORD = 3;
 // The sounds that start with this picture (web/sound.js).
 export const SOUND = 4;
+// Words to show over the picture (web/words.js).
+export const TEXT = 5;
 // How many 32-bit numbers follow each order's byte.
 const OPERANDS = { 1: 4, 2: 3, 3: 1, 4: 4, 5: 2, 6: 2, 7: 2 };
 
@@ -20,7 +22,7 @@ export function splitFrame(bytes) {
     if (at + 5 > bytes.length) throw new Error('frame: a part is cut off');
     const kind = bytes[at];
     const length = view.getUint32(at + 1, true);
-    if (kind !== KIT && kind !== GAP && kind !== FACT && kind !== RECORD && kind !== SOUND) throw new Error(`frame: unknown part ${kind}`);
+    if (kind !== KIT && kind !== GAP && kind !== FACT && kind !== RECORD && kind !== SOUND && kind !== TEXT) throw new Error(`frame: unknown part ${kind}`);
     if (at + 5 + length > bytes.length) throw new Error('frame: a part is cut off');
     parts.push({ kind, bytes: bytes.subarray(at + 5, at + 5 + length) });
     at += 5 + length;
@@ -54,6 +56,12 @@ export function readSounds(bytes) {
 export function readRecord(bytes) {
   if (bytes.length < 1) throw new Error('frame: a record is cut off');
   return { stream: bytes[0], text: new TextDecoder().decode(bytes.slice(1)) };
+}
+
+// A text part is the slot's byte and then the words.
+export function readText(bytes) {
+  if (bytes.length < 1) throw new Error('frame: a text is cut off');
+  return { slot: bytes[0], text: new TextDecoder().decode(bytes.slice(1)) };
 }
 
 export const newRecord = () => ({ head: '', inputs: [], marks: [], end: '', until: 0 });

@@ -416,7 +416,11 @@ const RULES_NAMES = new Set(['start', 'start_heap', 'step', 'Order', 'World', 'f
   'SWEEP_SLOW', 'RISE_AT', 'CONTROL_AT', 'SWEPT', 'FLARED', 'FALL', 'FELL', 'ROSE',
   'DASHED',
   // What the feel and the sound read of a tick, and the measuring arena.
-  'Event', 'HIT', 'HURT', 'start_measure']);
+  'Event', 'HIT', 'HURT', 'start_measure',
+  // Finds: what the picture, the sound and the words read of them.
+  'start_loot', 'start_worn', 'DROPPED', 'PICKED', 'ECHOED', 'WAKED', 'Lying', 'Worn', 'Wake', 'MOST_LYING',
+  'PEBBLE', 'SHELL', 'PEARL', 'find_rank', 'find_name', 'find_line', 'place_name', 'changes_move', 'most_life',
+  'sweep_shape']);
 
 const reaches = (project) => lines(project, DRAWING, (line) => {
   for (const [, name] of line.matchAll(/\brules\.(\w+)/g)) {

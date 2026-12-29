@@ -149,6 +149,7 @@ Blood's memory layout. Rules take and give whole numbers. Positions are in
 | Settings | drawing and app | loader, browser storage | when changed | kept apart from the save |
 | Drawing orders | drawing and app | loader | every picture | `scene_frame` writes parts, each a kind and a length: kit orders (`web.GpuBuf`), gap orders, or a fact to count |
 | Sound orders | drawing and app | loader | when something sounds | a part of the frame: for each start the sound, its variant, how loud and how fast; the samples are made once at load by the export `sound_bank` (`src/web/sound.blood`, `web/sound.js`) |
+| Words over the picture: the line about a find, what is worn, names near Bob | drawing and app | loader (`web/words.js`) | when they change | a part of the frame: a slot and text |
 | Counts of use | drawing and app | loader | when something happens | a part of the frame: a code and a whole number; counted on this Mac only. An import into the browser file was not used: the linker flag it needs breaks the native test build |
 
 Recordings are read only by `src/rules/replay.blood`: the Blood tests, the native
@@ -162,6 +163,7 @@ so a new field of `World` or `Body` goes into it.
 
 ### Where the game's numbers live
 
+The twelve finds are a table of their own, `src/rules/finds.blood`.
 The numbers for skills, enemies, waves and finds are compiled into package
 `rules`, as constants and tables in `src/rules/content.blood` (step 08 starts it, with the movement and dash numbers;
 split it into more `content` files beside it if it grows). They are not read from

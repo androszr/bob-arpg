@@ -55,8 +55,8 @@ uniform vec3 u_pale;                    // Bob's x and z: where the paper is pal
 uniform vec3 u_spot;                    // the dark spot under him: x, z, radius
 uniform vec3 u_mark;                    // where a click landed: x, z, age 0 to 1
 uniform float u_half;                   // half the arena's width; 0 for none
-uniform vec3 u_bob_full[7];
-uniform vec3 u_bob_dim[7];
+uniform vec3 u_bob_full[8];
+uniform vec3 u_bob_dim[8];
 out vec4 out_light;
 
 // The share of this spot that a set of pen lines of the given width covers.

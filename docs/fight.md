@@ -467,6 +467,20 @@ enemy of the side room uses that row even when it is a champion.
   seventh removes the oldest of the lowest rank.
 - **Stash:** 24 places to keep finds between dungeons. After the proof.
 
+**As built (step 11).** The twelve are data in `src/rules/finds.blood`, the
+drops and the taking in `src/rules/loot.blood`, with their tests in
+`loot_tests.blood`. Finds drop in the arena. There is no champion, side room or
+hall yet: their rows and the hall promise are built and tested, and step 12 says
+which fall is which. The counts behind the promises start again when the arena
+does. Ink Wake's line is at most 12 at a time; neither it nor the echo sets off
+another find.
+
+A find can drop more than once in one run, as the rules above say: the loot
+card's plan asked that the same find never drop twice, and that was not built. A
+click that takes a find leaves the others then lying for the same place to a
+click, so that none of them undoes the choice.
+`node tools/check-loot.mjs play` shows it in Chrome.
+
 All names and rules here are our own. That they are not taken from Diablo or
 another game was checked from memory only, not by a search.
 

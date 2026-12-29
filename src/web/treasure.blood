@@ -1,0 +1,321 @@
+namespace game
+
+// Finds as they are shown: on the ground, the tongue that takes one, the line of
+// ink a dash leaves, and the words. A find is told without any colour
+// (docs/look.md): its outline, the height of its light and the mark under it.
+
+priv const PEBBLE_MESH: u32 = 46
+priv const SHELL_MESH: u32 = 47
+priv const PEARL_MESH: u32 = 48
+priv const PEBBLE_PLACES: u32 = 49
+priv const SHELL_PLACES: u32 = 50
+priv const PEARL_PLACES: u32 = 51
+priv const TONGUE_MESH: u32 = 52
+priv const TONGUE_PLACES: u32 = 53
+priv const WAKE_MESH: u32 = 54
+priv const WAKE_PLACES: u32 = 55
+
+/// The height of each rank's light, in metres.
+pub const COLUMN: [f32; 3] = [1.0, 2.5, 5.0]
+// Where each light begins: just above its outline.
+priv const ABOVE: [f32; 3] = [1.25, 1.55, 1.7]
+/// A find's name shows when Bob is this near, in metres, and no more than the
+/// nearest two are named: more would cover what is about to strike.
+pub const NAMED_WITHIN: f32 = 4.0
+pub const MOST_NAMED: u32 = 2
+/// How long the line about a taken find shows, and the tongue is out.
+pub const LINE_SECONDS: f32 = 2.0
+pub const TONGUE_SECONDS: f32 = 0.15
+
+priv const TONGUE_BEADS: u32 = 12
+priv const WAKE_DASHES: u64 = 240
+// The outline's middle above the ground, and the thickness of its strokes.
+priv const HIGH: f32 = 0.95
+// The outlines are written at this share of their size.
+priv const LARGE: f32 = 1.4
+priv const STROKE: f32 = 0.1
+
+/// How many corners each mesh here has.
+@derive(Copy)
+pub struct FindCorners {
+    pub pebble: u32
+    pub shell: u32
+    pub pearl: u32
+    pub tongue: u32
+    pub wake: u32
+}
+
+pub fn FindCorners.none() -> FindCorners {
+    FindCorners { pebble: 0, shell: 0, pearl: 0, tongue: 0, wake: 0 }
+}
+
+// A stroke of the outline, in the upright plane, seen from both sides.
+priv fn stroke(mut m: Mesh, x0: f32, y0: f32, x1: f32, y1: f32) {
+    let dx = (x1 - x0) * LARGE
+    let dy = (y1 - y0) * LARGE
+    let long = std.f32.sqrt(dx * dx + dy * dy)
+    if long <= 0.0 { return }
+    let ox = -dy / long * STROKE / 2.0
+    let oy = dx / long * STROKE / 2.0
+    let a = at(x0 * LARGE - ox, HIGH + y0 * LARGE - oy, 0.0)
+    let b = at(x1 * LARGE - ox, HIGH + y1 * LARGE - oy, 0.0)
+    let c = at(x1 * LARGE + ox, HIGH + y1 * LARGE + oy, 0.0)
+    let d = at(x0 * LARGE + ox, HIGH + y0 * LARGE + oy, 0.0)
+    quad(mut m, a, b, c, d, KIND_INK)
+    quad(mut m, d, c, b, a, KIND_INK)
+}
+
+// An upright strip from x0 to x1, seen from both sides.
+priv fn sheet(mut m: Mesh, x0: f32, x1: f32, foot: f32, top: f32, kind: f32) {
+    let a = at(x0, foot, 0.0)
+    let b = at(x1, foot, 0.0)
+    let c = at(x1, top, 0.0)
+    let d = at(x0, top, 0.0)
+    quad(mut m, a, b, c, d, kind)
+    quad(mut m, d, c, b, a, kind)
+}
+
+// The light above a find: white, between two ink lines, so that it shows on the
+// pale paper as well as on ink.
+priv fn column(mut m: Mesh, foot: f32, tall: f32) {
+    sheet(mut m, -0.04, 0.04, foot, foot + tall, KIND_GLOW)
+    sheet(mut m, -0.065, -0.04, foot, foot + tall, KIND_INK)
+    sheet(mut m, 0.04, 0.065, foot, foot + tall, KIND_INK)
+}
+
+priv fn on_ground(angle: f32, far: f32, y: f32) -> V3 {
+    at(far * std.f32.cos(angle), y, far * std.f32.sin(angle))
+}
+
+priv fn ring_of(mut m: Mesh, inner: f32, outer: f32, y: f32, kind: f32) {
+    for i in 0..16u32 {
+        let from = std.f32.TAU * i.to_f32() / 16.0
+        let to = std.f32.TAU * (i + 1).to_f32() / 16.0
+        let a = on_ground(from, inner, y)
+        let b = on_ground(to, inner, y)
+        let c = on_ground(to, outer, y)
+        let d = on_ground(from, outer, y)
+        quad(mut m, a, b, c, d, kind)
+    }
+}
+
+// Bare paper, one or two rings, and for the highest four spikes.
+priv fn ground_mark(mut m: Mesh, rank: u32) {
+    let wide: f32 = if rank == rules.PEBBLE { 0.42 } else { 0.58 }
+    ring_of(mut m, 0.0, wide, 0.01, KIND_PAPER)
+    ring_of(mut m, 0.29, 0.36, 0.012, KIND_INK)
+    if rank == rules.PEBBLE { return }
+    ring_of(mut m, 0.46, 0.53, 0.012, KIND_INK)
+    if rank != rules.PEARL { return }
+    for k in 0..4u32 {
+        let turn = std.f32.TAU * k.to_f32() / 4.0
+        let tip = on_ground(turn, 0.95, 0.012)
+        let left = on_ground(turn - 0.22, 0.53, 0.012)
+        let right = on_ground(turn + 0.22, 0.53, 0.012)
+        flat(mut m, left, tip, right, KIND_INK)
+        flat(mut m, right, tip, left, KIND_INK)
+    }
+}
+
+/// One find of a rank: a small diamond, a tall diamond with a crossbar, or a
+/// star with four points, with its light and its mark.
+pub fn find_mesh(rank: u32) -> Mesh {
+    let m = Mesh.empty()
+    if rank == rules.PEBBLE {
+        stroke(mut m, 0.0, -0.2, 0.2, 0.0)
+        stroke(mut m, 0.2, 0.0, 0.0, 0.2)
+        stroke(mut m, 0.0, 0.2, -0.2, 0.0)
+        stroke(mut m, -0.2, 0.0, 0.0, -0.2)
+    } else if rank == rules.SHELL {
+        stroke(mut m, 0.0, -0.42, 0.2, 0.0)
+        stroke(mut m, 0.2, 0.0, 0.0, 0.42)
+        stroke(mut m, 0.0, 0.42, -0.2, 0.0)
+        stroke(mut m, -0.2, 0.0, 0.0, -0.42)
+        stroke(mut m, -0.36, 0.0, 0.36, 0.0)
+    } else {
+        let xs: [f32; 8] = [0.0, 0.12, 0.5, 0.12, 0.0, -0.12, -0.5, -0.12]
+        let ys: [f32; 8] = [0.5, 0.12, 0.0, -0.12, -0.5, -0.12, 0.0, 0.12]
+        for k in 0..8u64 {
+            stroke(mut m, xs[k], ys[k], xs[(k + 1) % 8], ys[(k + 1) % 8])
+        }
+    }
+    column(mut m, ABOVE[rank.to_u64()], COLUMN[rank.to_u64()])
+    ground_mark(mut m, rank)
+    m
+}
+
+// A small bead of his tongue.
+priv fn bead() -> Mesh {
+    let m = Mesh.empty()
+    slab(mut m, -0.06, -0.05, -0.06, 0.06, 0.05, 0.06, KIND_BOB + TONGUE.to_f32())
+    m
+}
+
+priv fn send_find(mut k: web.GpuBuf, id: u32, m: Mesh) -> u32 {
+    let bytes = bytes_of(m.data.view_of())
+    k.create_buffer(id, bytes.view_of(), false)
+    vertices(m)
+}
+
+priv fn places_for(mut k: web.GpuBuf, id: u32, places: u64) {
+    let room: Vec<f32> = Vec.filled(places * 6, 0.0f32)
+    let bytes = bytes_of(room.view_of())
+    k.create_buffer(id, bytes.view_of(), true)
+}
+
+/// The meshes and buffers, sent once.
+pub fn make_finds(mut k: web.GpuBuf) -> FindCorners {
+    let corners = FindCorners {
+        pebble: send_find(mut k, PEBBLE_MESH, find_mesh(rules.PEBBLE)),
+        shell: send_find(mut k, SHELL_MESH, find_mesh(rules.SHELL)),
+        pearl: send_find(mut k, PEARL_MESH, find_mesh(rules.PEARL)),
+        tongue: send_find(mut k, TONGUE_MESH, bead()),
+        wake: send_find(mut k, WAKE_MESH, strip(1.0, 0.16)),
+    }
+    places_for(mut k, PEBBLE_PLACES, rules.MOST_LYING)
+    places_for(mut k, SHELL_PLACES, rules.MOST_LYING)
+    places_for(mut k, PEARL_PLACES, rules.MOST_LYING)
+    places_for(mut k, TONGUE_PLACES, TONGUE_BEADS.to_u64())
+    places_for(mut k, WAKE_PLACES, WAKE_DASHES)
+    corners
+}
+
+priv fn show(mut k: web.GpuBuf, mesh: u32, buffer: u32, corners: u32, mut spots: Vec<f32>, most: u64) {
+    let count = spots.len() / 6
+    let held = if count > most { most } else { count }
+    if held == 0 { return }
+    let part = spots.slice(0, held * 6)
+    let bytes = bytes_of(part.view_of())
+    k.update_buffer(buffer, 0, bytes.view_of())
+    draw(mut k, mesh, buffer, corners, held.to_u32())
+}
+
+/// The finds of one rank on the ground, turned to the camera.
+pub fn find_places(ground: [rules.Lying], rank: u32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for f in ground {
+        if rules.find_rank(f.no) != rank { continue }
+        put_place(mut out, metres(f.x), metres(f.y), std.f32.cos(YAW), -std.f32.sin(YAW), 1.0, 0.0)
+    }
+    out
+}
+
+/// Each line of ink as short strokes along it.
+pub fn wake_places(wakes: [rules.Wake]) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for w in wakes {
+        let x = metres(w.x0)
+        let z = metres(w.y0)
+        let dx = metres(w.x1) - x
+        let dz = metres(w.y1) - z
+        let long = std.f32.sqrt(dx * dx + dz * dz)
+        if long <= 0.0 { continue }
+        let count = (long / 0.5).to_u32() + 1
+        let step = long / count.to_f32()
+        for i in 0..count {
+            let from = step * i.to_f32()
+            put_place(mut out, x + dx / long * from, z + dz / long * from, dx / long, dz / long, step, 0.05)
+        }
+    }
+    out
+}
+
+/// The finds, the ink lines and, while it is out, the tongue from Bob's mouth.
+pub fn draw_finds(mut k: web.GpuBuf, s: Scene) {
+    let corners = s.find_corners
+    let pebbles = find_places(s.world.loot.ground.view_of(), rules.PEBBLE)
+    show(mut k, PEBBLE_MESH, PEBBLE_PLACES, corners.pebble, mut pebbles, rules.MOST_LYING)
+    let shells = find_places(s.world.loot.ground.view_of(), rules.SHELL)
+    show(mut k, SHELL_MESH, SHELL_PLACES, corners.shell, mut shells, rules.MOST_LYING)
+    let pearls = find_places(s.world.loot.ground.view_of(), rules.PEARL)
+    show(mut k, PEARL_MESH, PEARL_PLACES, corners.pearl, mut pearls, rules.MOST_LYING)
+    let lines = wake_places(s.world.loot.wakes.view_of())
+    show(mut k, WAKE_MESH, WAKE_PLACES, corners.wake, mut lines, WAKE_DASHES)
+    if s.tongue_age >= TONGUE_SECONDS { return }
+    let tongue: Vec<f32> = []
+    // Out and back again.
+    let part = s.tongue_age / TONGUE_SECONDS
+    let out = 1.0 - std.f32.abs(1.0 - 2.0 * part) * 0.5
+    for i in 1..(TONGUE_BEADS + 1) {
+        let along = out * i.to_f32() / TONGUE_BEADS.to_f32()
+        put_place(
+            mut tongue, s.pose.x + (s.tongue_x - s.pose.x) * along, s.pose.z + (s.tongue_z - s.pose.z) * along,
+            1.0, 0.0, 1.0, s.pose.height + 0.75 - 0.2 * along,
+        )
+    }
+    show(mut k, TONGUE_MESH, TONGUE_PLACES, corners.tongue, mut tongue, TONGUE_BEADS.to_u64())
+}
+
+/// The find under a spot of the screen, by its serial; 0 for none.
+pub fn find_at(ground: [rules.Lying], screen: Screen, spot: Spot) -> u32 {
+    if screen.width < 1.0 || screen.height < 1.0 { return 0 }
+    let best: f32 = 1.0
+    let found: u32 = 0
+    for f in ground {
+        let mid = project(screen.vp, metres(f.x), HIGH, metres(f.y))
+        let dx = (mid.x + 1.0) * screen.width / 2.0 - spot.x
+        let dy = (1.0 - mid.y) * screen.height / 2.0 - spot.y
+        let share = std.f32.sqrt(dx * dx + dy * dy) / 34.0
+        if share <= best {
+            best = share
+            found = f.serial
+        }
+    }
+    found
+}
+
+// How far a find lies from (x, z), squared.
+priv fn apart_sq(f: rules.Lying, x: f32, z: f32) -> f32 {
+    let dx = metres(f.x) - x
+    let dz = metres(f.y) - z
+    dx * dx + dz * dz
+}
+
+/// The nearest finds by Bob, a line each: where on the canvas, in CSS pixels,
+/// and the name.
+pub fn name_labels(ground: [rules.Lying], screen: Screen, x: f32, z: f32) -> str {
+    let out: str = ""
+    for i in 0..ground.len() {
+        let f = ground[i]
+        let far = apart_sq(f, x, z)
+        if far > NAMED_WITHIN * NAMED_WITHIN { continue }
+        // How many are nearer; of two as near, the one that lay first.
+        let nearer: u32 = 0
+        for j in 0..ground.len() {
+            let other = apart_sq(ground[j], x, z)
+            if other < far || (other == far && j < i) { nearer += 1 }
+        }
+        if nearer >= MOST_NAMED { continue }
+        let mid = project(screen.vp, metres(f.x), 0.0, metres(f.y))
+        let px = std.f32.clamp((mid.x + 1.0) * screen.width / 2.0, -1000.0, 100000.0).to_i32()
+        let py = std.f32.clamp((1.0 - mid.y) * screen.height / 2.0, -1000.0, 100000.0).to_i32()
+        let name = rules.find_name(f.no)
+        out.push("$px $py $name\n")
+    }
+    out
+}
+
+/// What is worn, a line a place; empty with nothing.
+pub fn worn_list(worn: [rules.Worn]) -> str {
+    let out: str = ""
+    for i in 0..worn.len() {
+        if worn[i].no == 0 { continue }
+        let place = rules.place_name(i)
+        let name = rules.find_name(worn[i].no)
+        out.push("$place: $name\n")
+    }
+    out
+}
+
+pub fn taken_line(no: u32) -> str {
+    let name = rules.find_name(no)
+    let does = rules.find_line(no)
+    "$name - $does"
+}
+
+/// The number of a find's fact (web/facts.js): its number, then 16 for each
+/// rank, 64 when it changes a move and 128 for each find worn.
+pub fn find_fact(no: u32, held: u32) -> u32 {
+    let moves: u32 = if rules.changes_move(no) { 1 } else { 0 }
+    no + 16 * rules.find_rank(no) + 64 * moves + 128 * held
+}

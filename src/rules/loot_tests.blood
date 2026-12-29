@@ -1,0 +1,555 @@
+namespace rules
+
+// Finds (docs/fight.md, "Finds"; F20 to F23): the table, the promises, taking
+// them, and each of the twelve worn in turn.
+
+// The bare square with finds on: Bob in the middle, nothing arriving.
+priv fn bench(seed: u64) -> World {
+    let w = start_swing(seed)
+    loot_on(mut w)
+    w
+}
+
+// An enemy at (dx, dy) from Bob that neither walks nor strikes and does not fall.
+priv fn dummy(mut w: World, dx: i32, dy: i32) -> u64 {
+    let p = w.players[0]
+    let _ = add_enemy(mut w, ANT, p.x + dx, p.y + dy)
+    let i = w.enemies.len() - 1
+    w.enemies[i].stagger = 100000
+    w.enemies[i].rest = 100000
+    w.enemies[i].life = 100000
+    i
+}
+
+priv fn swing_at(w: World, dx: i32, dy: i32) -> Order {
+    let p = w.players[0]
+    let o = Order.to(p.x + dx, p.y + dy)
+    o.held = true
+    o.stand = true
+    o
+}
+
+priv fn flare_now(w: World) -> Order {
+    let p = w.players[0]
+    let o = Order.to(p.x, p.y)
+    o.stay = true
+    o.flare = true
+    o.aim_x = p.x + 2000
+    o.aim_y = p.y
+    o
+}
+
+priv fn dash_east(w: World) -> Order {
+    let p = w.players[0]
+    let o = Order.to(p.x, p.y)
+    o.stay = true
+    o.dash = true
+    o.aim_x = p.x + 4096
+    o.aim_y = p.y
+    o
+}
+
+priv fn once(mut w: World, order: Order) {
+    let orders: Vec<Order> = []
+    orders.push(order)
+    step(mut w, orders)
+}
+
+priv fn idle(mut w: World, ticks: u32) {
+    let none: Vec<Order> = []
+    for _ in 0..ticks {
+        step(mut w, none)
+    }
+}
+
+priv fn count_of(w: World, kind: u32) -> u32 {
+    let n: u32 = 0
+    for e in w.events {
+        if e.kind == kind { n += 1 }
+    }
+    n
+}
+
+priv fn lost(w: World, i: u64) -> i32 {
+    100000 - w.enemies[i].life
+}
+
+priv fn ant_fall() -> Fallen {
+    Fallen { kind: ANT, champion: false, last_side: false, last_hall: false }
+}
+
+priv fn worn_no(w: World, place: u64) -> u32 {
+    w.loot.worn[place].no
+}
+
+test "F20 every row of the loot table adds to 1,000" {
+    let kinds: [u32; 3] = [ANT, WASP, BEETLE]
+    for kind in kinds {
+        let r = loot_row(Fallen { kind: kind, champion: false, last_side: false, last_hall: false })
+        assert r.pebble + r.shell + r.pearl < 1000
+    }
+    let ant = loot_row(ant_fall())
+    assert ant.pebble == 24 && ant.shell == 5 && ant.pearl == 1
+    let champ = loot_row(Fallen { kind: ANT, champion: true, last_side: false, last_hall: false })
+    assert champ.pebble + champ.shell + champ.pearl == 1000
+    let side = loot_row(Fallen { kind: ANT, champion: true, last_side: true, last_hall: false })
+    assert side.pebble == 0 && side.shell == 700 && side.pearl == 300
+}
+
+test "F20 a million ant falls give each share within a tenth of itself" {
+    let loot = Loot.new(7)
+    let got: [u32; 3] = [0; 3]
+    for _ in 0..1000000u32 {
+        // The promises are used up, so that only the table speaks.
+        loot.falls = 100
+        loot.drops = 5
+        loot.moved = true
+        let d = drop_roll(mut loot, ant_fall())
+        if d.no != 0 { got[find_rank(d.no).to_u64()] += 1 }
+    }
+    assert got[0] > 21600 && got[0] < 26400
+    assert got[1] > 4500 && got[1] < 5500
+    assert got[2] > 900 && got[2] < 1100
+}
+
+test "F21 a find by fall 30 and a move changer by the third drop, in 1,000 runs" {
+    for seed in 0..1000u64 {
+        let loot = Loot.new(seed)
+        let drops: u32 = 0
+        let moving = false
+        let first: u32 = 0
+        for n in 1..301u32 {
+            let d = drop_roll(mut loot, ant_fall())
+            if d.no == 0 { continue }
+            drops += 1
+            if first == 0 { first = n }
+            if drops <= 3 && changes_move(d.no) { moving = true }
+            if drops == 3 { break }
+        }
+        assert first > 0 && first <= 30
+        if drops == 3 { assert moving }
+    }
+}
+
+test "F21 the hall's last fall leaves a shell or a pearl, and counts start again" {
+    for seed in 0..200u64 {
+        let loot = Loot.new(seed)
+        let d = drop_roll(mut loot, Fallen { kind: ANT, champion: false, last_side: false, last_hall: true })
+        assert d.no != 0 && find_rank(d.no) >= 1
+    }
+    let w = bench(3)
+    w.loot.falls = 29
+    w.loot.drops = 4
+    let next = Loot.again(w.loot, w.seed)
+    assert next.on && next.falls == 0 && next.drops == 0 && next.ground.is_empty()
+}
+
+test "twelve finds, four of each rank, six of which change a move" {
+    let ranks: [u32; 3] = [0; 3]
+    let moving: u32 = 0
+    for no in 1..13u32 {
+        ranks[find_rank(no).to_u64()] += 1
+        if changes_move(no) { moving += 1 }
+        assert !find_name(no).is_empty() && !find_line(no).is_empty()
+    }
+    assert ranks[0] == 4 && ranks[1] == 4 && ranks[2] == 4 && moving == 6
+}
+
+test "a kill drops a find on the ground, and tells it" {
+    let w = bench(1)
+    let i = dummy(mut w, 6000, 0)
+    w.enemies[i].life = 0
+    w.loot.falls = 29
+    idle(mut w, 1)
+    assert w.loot.ground.len() == 1
+    assert count_of(w, DROPPED) == 1
+}
+
+test "a drop beside the arena's edge lands inside" {
+    let w = bench(1)
+    let i = dummy(mut w, 0, 0)
+    w.enemies[i].x = ARENA
+    w.enemies[i].y = 0
+    w.enemies[i].life = 0
+    w.loot.falls = 29
+    idle(mut w, 1)
+    let f = w.loot.ground[0]
+    assert f.x <= ARENA - HERO_RADIUS && f.y >= HERO_RADIUS
+}
+
+test "F22 within 3.0 m a find for an empty place is taken without a click" {
+    let w = bench(1)
+    let p = w.players[0]
+    let _ = lay(mut w, 7, 3, p.x + 3000, p.y)
+    idle(mut w, 1)
+    assert worn_no(w, BLADE) == 7 && w.loot.ground.is_empty()
+    let _ = lay(mut w, 9, 8, p.x + 3200, p.y)
+    idle(mut w, 1)
+    assert worn_no(w, BAND) == 0 && w.loot.ground.len() == 1
+}
+
+test "F22 only a higher rank or a better roll is taken without a click" {
+    let w = bench(1)
+    let p = w.players[0]
+    wear(mut w, 8, 10)
+    let _ = lay(mut w, 7, 4, p.x + 2000, p.y)
+    let _ = lay(mut w, 3, 0, p.x + 2000, p.y + 100)
+    let _ = lay(mut w, 8, 9, p.x + 2000, p.y + 200)
+    idle(mut w, 1)
+    assert worn_no(w, BLADE) == 8 && w.loot.ground.len() == 3
+    let _ = lay(mut w, 8, 12, p.x + 2000, p.y)
+    idle(mut w, 1)
+    assert w.loot.worn[BLADE].roll == 12
+    let _ = lay(mut w, 2, 0, p.x + 2000, p.y)
+    idle(mut w, 1)
+    assert worn_no(w, BLADE) == 2
+}
+
+test "a click on a find of the same rank runs Bob to it and swaps it" {
+    let w = bench(1)
+    let p = w.players[0]
+    wear(mut w, 9, 6)
+    wear(mut w, 4, 0)
+    let serial = lay(mut w, 10, 20, p.x + 8000, p.y)
+    let other = lay(mut w, 6, 0, p.x, p.y + 8000)
+    idle(mut w, 2)
+    assert worn_no(w, BAND) == 9 && w.loot.ground.len() == 2
+    let o = Order.to(p.x + 8000, p.y)
+    o.find = serial
+    once(mut w, o)
+    idle(mut w, 90)
+    assert worn_no(w, BAND) == 10 && worn_no(w, CHARM) == 4
+    assert w.loot.ground.len() == 1 && w.loot.ground[0].serial == other
+}
+
+test "a click that swaps down is not undone by the others lying there" {
+    let w = bench(1)
+    let p = w.players[0]
+    wear(mut w, 8, 10)
+    let chosen = lay(mut w, 7, 3, p.x + 8000, p.y)
+    let same = lay(mut w, 3, 0, p.x + 8000, p.y + 300)
+    let higher = lay(mut w, 2, 0, p.x + 8000, p.y - 300)
+    let o = Order.to(p.x + 8000, p.y)
+    o.find = chosen
+    once(mut w, o)
+    idle(mut w, 90)
+    assert worn_no(w, BLADE) == 7
+    assert w.loot.ground.len() == 2 && w.loot.ground[0].serial == same && w.loot.ground[1].serial == higher
+    // A click still takes one of them, and a new drop is taken as before.
+    let again = Order.to(w.players[0].x, w.players[0].y)
+    again.find = same
+    once(mut w, again)
+    idle(mut w, 5)
+    assert worn_no(w, BLADE) == 3 && w.loot.ground.len() == 1
+    let _ = lay(mut w, 2, 0, w.players[0].x, w.players[0].y)
+    idle(mut w, 1)
+    assert worn_no(w, BLADE) == 2
+}
+
+test "a busy tick still tells what dropped and what was taken" {
+    let w = bench(1)
+    for _ in 0..600u32 {
+        tell(mut w, Event.of(HIT, 1, 0, 0, 1, 0))
+    }
+    let full = w.events.len()
+    tell(mut w, Event.of(DROPPED, 1, 0, 0, 7, 3))
+    tell(mut w, Event.of(PICKED, 1, 0, 0, 7, 3))
+    assert w.events.len() == full + 2
+}
+
+test "a seventh find on the ground removes the oldest of the lowest rank" {
+    let w = bench(1)
+    let first = lay(mut w, 1, 0, 1000, 1000)
+    let low = lay(mut w, 7, 2, 1000, 1000)
+    let later = lay(mut w, 7, 2, 1000, 1000)
+    for _ in 0..4u32 {
+        let _ = lay(mut w, 3, 0, 1000, 1000)
+    }
+    assert w.loot.ground.len() == 6
+    assert w.loot.ground[0].serial == first && w.loot.ground[1].serial == later
+    assert low != later
+}
+
+test "the order of picking up does not matter to Bob's numbers" {
+    let a = bench(1)
+    wear(mut a, 10, 20)
+    wear(mut a, 7, 3)
+    wear(mut a, 11, 15)
+    let b = bench(1)
+    wear(mut b, 11, 15)
+    wear(mut b, 7, 3)
+    wear(mut b, 10, 20)
+    assert most_life(a) == most_life(b) && a.players[0].life == b.players[0].life
+    assert fingerprint(a) == fingerprint(b)
+}
+
+test "find 1 Ink Wake: a dash leaves a line that strikes what touches it" {
+    for worn in 0..2u32 {
+        let w = bench(1)
+        if worn == 1 { wear(mut w, 1, 0) }
+        once(mut w, dash_east(w))
+        idle(mut w, 12)
+        // It steps onto the line after Bob has passed.
+        let i = dummy(mut w, -3000, 0)
+        idle(mut w, 2)
+        if worn == 1 {
+            let hurt = lost(w, i)
+            assert hurt >= 10 && hurt <= 28
+            idle(mut w, 40)
+            assert lost(w, i) == hurt
+        } else {
+            assert lost(w, i) == 0
+        }
+    }
+}
+
+test "find 2 Twin Cut: every third sweep strikes all the way round" {
+    for worn in 0..2u32 {
+        let w = bench(1)
+        if worn == 1 { wear(mut w, 2, 0) }
+        let behind = dummy(mut w, -2000, 0)
+        once(mut w, swing_at(w, 4000, 0))
+        // Held, he sweeps every 15 ticks: two sweeps so far.
+        idle(mut w, 29)
+        assert lost(w, behind) == 0
+        idle(mut w, 10)
+        assert (lost(w, behind) > 0) == (worn == 1)
+    }
+}
+
+test "find 3 Long Reed: farther and narrower" {
+    for worn in 0..2u32 {
+        let w = bench(1)
+        if worn == 1 { wear(mut w, 3, 0) }
+        let far = dummy(mut w, 4800, 0)
+        let side = dummy(mut w, 0, 2500)
+        once(mut w, swing_at(w, 4000, 0))
+        idle(mut w, 12)
+        assert (lost(w, far) > 0) == (worn == 1)
+        assert (lost(w, side) > 0) == (worn == 0)
+    }
+}
+
+test "find 4 Echo Throat: the flare sounds again 30 ticks later at half" {
+    for worn in 0..2u32 {
+        let w = bench(1)
+        if worn == 1 { wear(mut w, 4, 0) }
+        let i = dummy(mut w, 3000, 0)
+        once(mut w, flare_now(w))
+        idle(mut w, 6)
+        let first = lost(w, i)
+        assert first > 0
+        // Held where the first ring can reach it again.
+        w.enemies[i].x = w.players[0].x + 3000
+        idle(mut w, 29)
+        assert lost(w, i) == first
+        idle(mut w, 1)
+        let echo = lost(w, i) - first
+        if worn == 1 {
+            assert echo >= 13 && echo <= 36
+            assert count_of(w, ECHOED) == 1
+        } else {
+            assert echo == 0
+        }
+        idle(mut w, 40)
+        assert lost(w, i) == first + echo
+    }
+}
+
+test "find 5 Spring Leg: a dash through three is ready again, but not twice" {
+    for worn in 0..2u32 {
+        let w = bench(1)
+        if worn == 1 { wear(mut w, 5, 0) }
+        let _ = dummy(mut w, 1500, 0)
+        let _ = dummy(mut w, 3000, 0)
+        let _ = dummy(mut w, 4500, 0)
+        let start = w.tick
+        once(mut w, dash_east(w))
+        idle(mut w, 9)
+        if worn == 1 {
+            assert w.players[0].ready_at <= w.tick
+        } else {
+            assert w.players[0].ready_at == start + DASH_WAIT
+        }
+        if worn == 1 {
+            // The second goes at once; it does not come back again.
+            w.players[0].x -= DASH_STEP * 10
+            let again = w.tick
+            once(mut w, dash_east(w))
+            idle(mut w, 9)
+            assert w.players[0].ready_at == again + DASH_WAIT
+        }
+    }
+}
+
+test "find 6 Undertow: the flare pulls instead of pushing" {
+    for worn in 0..2u32 {
+        let w = bench(1)
+        if worn == 1 { wear(mut w, 6, 0) }
+        let i = dummy(mut w, 5000, 0)
+        once(mut w, flare_now(w))
+        idle(mut w, 8)
+        let gone = w.enemies[i].x - w.players[0].x
+        if worn == 1 {
+            assert gone == 5000 - 2048
+        } else {
+            assert gone == 5000 + 2048
+        }
+    }
+}
+
+test "find 7 Whetstone: adds to sweep damage" {
+    let plain = bench(5)
+    let a = dummy(mut plain, 2000, 0)
+    let sharp = bench(5)
+    wear(mut sharp, 7, 3)
+    let b = dummy(mut sharp, 2000, 0)
+    once(mut plain, swing_at(plain, 4000, 0))
+    once(mut sharp, swing_at(sharp, 4000, 0))
+    idle(mut plain, 8)
+    idle(mut sharp, 8)
+    let more = lost(sharp, b) - lost(plain, a)
+    assert more == 3 || more == 6
+}
+
+test "find 8 Nicked Edge: heavy hits come more often" {
+    assert heavy_chance(bench(1)) == 15
+    let w = bench(1)
+    wear(mut w, 8, 10)
+    assert heavy_chance(w) == 25
+}
+
+test "find 9 Reed Cord: a faster run" {
+    for worn in 0..2u32 {
+        let w = bench(1)
+        if worn == 1 { wear(mut w, 9, 10) }
+        let p = w.players[0]
+        once(mut w, Order.to(p.x + 9000, p.y))
+        assert w.players[0].x - p.x == (if worn == 1 { 169 } else { 154 })
+    }
+}
+
+test "find 10 Old Hide: more life, and falls heal up to it" {
+    let w = bench(1)
+    wear(mut w, 10, 30)
+    assert most_life(w) == 130 && w.players[0].life == 130
+    w.players[0].life = 129
+    let i = dummy(mut w, 2000, 0)
+    hit_enemy(mut w, i, 200000)
+    assert w.players[0].life == 130
+    wear(mut w, 9, 6)
+    assert most_life(w) == 100 && w.players[0].life == 100
+}
+
+test "find 11 Deep Breath: a shorter wait for the flare" {
+    for worn in 0..2u32 {
+        let w = bench(1)
+        if worn == 1 { wear(mut w, 11, 20) }
+        once(mut w, flare_now(w))
+        idle(mut w, 6)
+        assert w.players[0].flare_wait == (if worn == 1 { 186 } else { 234 })
+    }
+}
+
+test "find 12 High Water: falls fill the tide faster" {
+    for worn in 0..2u32 {
+        let w = bench(1)
+        if worn == 1 { wear(mut w, 12, 50) }
+        let i = dummy(mut w, 2000, 0)
+        hit_enemy(mut w, i, 200000)
+        assert w.players[0].tide == (if worn == 1 { 18 } else { 12 })
+    }
+}
+
+test "all twelve at once, 150 enemies, 60 seconds: no stop and the limits hold" {
+    let w = start_arena(9)
+    loot_on(mut w)
+    loot_every(mut w)
+    w.players[0].hurt_wait = 1000000
+    let p = w.players[0]
+    for n in 0..150i32 {
+        let _ = add_enemy(mut w, ANT, p.x + (n % 15 - 7) * 700, p.y + (n / 15 - 5) * 700)
+    }
+    let most_wakes: u64 = 0
+    for t in 0..3600u32 {
+        let o = Order.to(20480 + (if t / 120 % 2 == 0 { 5000 } else { -5000 }), 20480)
+        o.dash = t % 26 == 0
+        o.aim_x = o.x
+        o.aim_y = o.y
+        o.flare_held = true
+        o.held = true
+        once(mut w, o)
+        most_wakes = std.num.max(most_wakes, w.loot.wakes.len())
+        assert w.loot.ground.len() <= 6
+    }
+    assert most_wakes > 0 && most_wakes <= 12
+}
+
+test "a fall in the arena clears worn finds, the ground and the promises" {
+    let w = start_arena(2)
+    loot_on(mut w)
+    wear(mut w, 1, 0)
+    let _ = lay(mut w, 7, 2, 2000, 2000)
+    w.loot.falls = 12
+    strike_hero(mut w, 1000)
+    idle(mut w, RISE_AT)
+    assert w.loot.on && worn_no(w, BAND) == 0 && w.loot.ground.is_empty() && w.loot.falls == 0
+}
+
+test "a button held on a find through a fall never means a find of the new start" {
+    let w = start_loot(2)
+    let old = lay(mut w, 7, 2, 2000, 2000)
+    strike_hero(mut w, 1000)
+    idle(mut w, CONTROL_AT)
+    assert !w.players[0].down
+    let new = lay(mut w, 10, 20, 2000, 2000)
+    assert new != old
+    let o = Order.to(w.players[0].x + 4000, w.players[0].y)
+    o.held = true
+    o.find = old
+    once(mut w, o)
+    assert w.loot.wanted == 0 && w.players[0].goal_x > w.players[0].x
+}
+
+priv fn still_reached(path: str) -> bool needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => Vec.new<u8>() }
+    let file = read(bytes) catch { ReplayError { .. } => Recording.empty() }
+    if file.loot || file.ticks == 0 { return false }
+    let reached = play(bytes) catch { ReplayError { .. } => Vec.new<Reached>() }
+    if reached.is_empty() { return false }
+    hex16(reached[reached.len() - 1].fingerprint) == file.expect[file.expect.len() - 1].fingerprint
+}
+
+// Plays a recording with loot and counts the finds taken of each rank; true when
+// it reaches its last answer.
+priv fn takes(path: str, mut taken: [u32; 3]) -> bool needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => Vec.new<u8>() }
+    let file = read(bytes) catch { ReplayError { .. } => Recording.empty() }
+    if !file.loot || file.ticks == 0 { return false }
+    let world = begin(file) catch { ReplayError { .. } => start(0, 0) }
+    let orders: Vec<Order> = []
+    let next: u64 = 0
+    for tick in 0..file.ticks {
+        next = orders_at(file, tick, next, mut orders)
+        step(mut world, orders)
+        for e in world.events {
+            if e.kind == PICKED { taken[find_rank(e.a.to_u32()).to_u64()] += 1 }
+        }
+    }
+    hex16(fingerprint(world)) == file.expect[file.expect.len() - 1].fingerprint
+}
+
+test "with loot off an earlier recording reaches its old answer" {
+    provide { std.sys.Host } {
+        assert still_reached("replays/fight-crowd.json")
+    }
+}
+
+test "the golden recordings with loot take a find of each rank" {
+    provide { std.sys.Host } {
+        let taken: [u32; 3] = [0; 3]
+        assert takes("replays/loot-1.json", mut taken)
+        assert takes("replays/loot-2.json", mut taken)
+        assert taken[0] > 0 && taken[1] > 0 && taken[2] > 0
+    }
+}

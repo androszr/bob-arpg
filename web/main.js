@@ -5,9 +5,11 @@ import {
   FACT_SOUND, factFound, loadFailed, pictureHidden, pictureShown, runEnded, runResumed,
 } from './facts.js';
 import {
-  FACT, RECORD, SOUND, joinRecord, keepRecord, newRecord, readFact, readRecord, readSounds, runGap, splitFrame,
+  FACT, RECORD, SOUND, TEXT, joinRecord, keepRecord, newRecord, readFact, readRecord, readSounds, readText, runGap,
+  splitFrame,
 } from './gap.js';
 import { createSound } from './sound.js';
+import { showText } from './words.js';
 
 const ROOM = 2 * 1024 * 1024;
 const canvas = document.getElementById('scene');
@@ -26,7 +28,9 @@ const play = !query.has('bodies') && !query.has('freeze');
 const flags = (held('reverse', 0, 0, 1) === 1 ? 1 : 0) | (held('glow', 1, 0, 1) === 0 ? 2 : 0)
   | (play ? 4 : 0) | (held('quiet', 0, 0, 1) === 1 ? 8 : 0)
   // The full arena that tools/check-feel.mjs measures.
-  | (held('measure', 0, 0, 1) === 1 ? 16 : 0);
+  | (held('measure', 0, 0, 1) === 1 ? 16 : 0)
+  // A find worn from the start, for tools/check-loot.mjs.
+  | (held('worn', 0, 0, 12) * 256);
 
 let running = true;
 // Set when a check takes the drawing over; input is still taken.
@@ -199,6 +203,8 @@ async function start() {
         keepRecord(kept, readRecord(part.bytes));
       } else if (part.kind === SOUND) {
         sound.play(readSounds(part.bytes));
+      } else if (part.kind === TEXT) {
+        showText(readText(part.bytes));
       } else if (part.kind === 0) {
         applyGpu(canvas, part.bytes, contextEvent);
         if (canvas.dataset.bwGpu === 'none') throw because('no_webgl', new Error('This browser has no WebGL2.'));

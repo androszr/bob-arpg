@@ -16,6 +16,19 @@ export const FACT_FELL = 9;
 export const FACT_REVIVED = 10;
 export const FACT_SOUND = 11;
 export const FACT_IN_VIEW = 12;
+export const FACT_FIND_DROPPED = 13;
+export const FACT_FIND_COLLECTED = 14;
+
+const RARITIES = ['pebble', 'shell', 'pearl'];
+// A find's fact as Blood packs it (find_fact, src/web/treasure.blood).
+const find = (value) => ({
+  find_id: value % 16,
+  rarity: RARITIES[Math.floor(value / 16) % 4],
+  changes_move: Math.floor(value / 64) % 2 === 1,
+  held_count: Math.floor(value / 128),
+});
+// Time played in the run, at 60 ticks a second.
+const runMs = () => (run ? Math.round(((run.ticks - run.from.ticks) * 1000) / 60) : 0);
 
 // A picture slower than this, in milliseconds, is counted as slow.
 const SLOW = 18;
@@ -67,6 +80,14 @@ export function factFound(code, value, ms) {
       break;
     case FACT_IN_VIEW:
       if (run) run.pictures.inView = Math.max(run.pictures.inView, value);
+      break;
+    case FACT_FIND_DROPPED: {
+      const { find_id, rarity } = find(value);
+      track("find_dropped", { find_id, rarity, run_ms: runMs() });
+      break;
+    }
+    case FACT_FIND_COLLECTED:
+      track("find_collected", { ...find(value), run_ms: runMs() });
       break;
     case FACT_FELL:
       if (run) {

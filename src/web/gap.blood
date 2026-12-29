@@ -20,6 +20,8 @@ pub const PART_GAP: u8 = 1
 pub const PART_FACT: u8 = 2
 pub const PART_RECORD: u8 = 3
 pub const PART_SOUND: u8 = 4
+/// Words the page shows over the picture: a slot and the text.
+pub const PART_TEXT: u8 = 5
 
 pub struct Gap {
     pub bytes: std.bytes.Bytes
@@ -117,6 +119,15 @@ pub fn Frame.add_record(mut f: Frame, stream: u8, text: str) {
     bytes.push_byte(stream)
     bytes.push_str(text)
     f.part(PART_RECORD, bytes.view_of())
+}
+
+/// Words for the page: slot 0 the line about a taken find, 1 what is worn, 2 the
+/// names of finds near Bob.
+pub fn Frame.add_text(mut f: Frame, slot: u8, text: str) {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_byte(slot)
+    bytes.push_str(text)
+    f.part(PART_TEXT, bytes.view_of())
 }
 
 /// The sounds that start with this picture: for each its kind, variant, loudness

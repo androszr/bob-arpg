@@ -33,6 +33,9 @@ priv const SHARD_MESH: u32 = 42
 priv const MARK_PLACES: u32 = 43
 priv const SPARK_PLACES: u32 = 44
 priv const GHOST_PLACES: u32 = 45
+// The sweep's arc with Long Reed, and all the way round.
+priv const REED_ARC_MESH: u32 = 56
+priv const ROUND_MESH: u32 = 57
 // The pale ring under Bob, which no splash covers.
 priv const CLEAR_AROUND: f32 = 0.6
 // A warning ring's radius as a share of its enemy's, and a charge wedge's size.
@@ -70,12 +73,15 @@ pub struct FoeCorners {
     pub dipped: u32
     pub splash: u32
     pub shard: u32
+    pub reed_arc: u32
+    pub round: u32
 }
 
 pub fn FoeCorners.none() -> FoeCorners {
     FoeCorners {
         ant: 0, wasp: 0, beetle: 0, ring: 0, disc: 0, wedge: 0, arc: 0, ink: 0, paper: 0,
         outline: 0, outline_back: 0, sword_edge: 0, sword_edge_back: 0, dipped: 0, splash: 0, shard: 0,
+        reed_arc: 0, round: 0,
     }
 }
 
@@ -111,6 +117,8 @@ pub fn make_foes(mut k: web.GpuBuf, ant_corners: u32) -> FoeCorners {
         dipped: send_mesh(mut k, DIPPED_MESH, beetle(true)),
         splash: send_mesh(mut k, SPLASH_MESH, splash()),
         shard: send_mesh(mut k, SHARD_MESH, shard()),
+        reed_arc: send_mesh(mut k, REED_ARC_MESH, band(0.86, 1.0, 60.0 * std.f32.PI / 180.0)),
+        round: send_mesh(mut k, ROUND_MESH, band(0.86, 1.0, std.f32.PI)),
     }
     room_for(mut k, MARK_PLACES, MAX_MARKS)
     room_for(mut k, SPARK_PLACES, MAX_SPARKS)
@@ -369,11 +377,15 @@ pub fn draw_foes(mut k: web.GpuBuf, s: Scene, blend: f32, under_pointer: u32) {
     // The arc lingers a quarter of a second.
     if hero.swing_t < rules.SWEEP_SLOW + 4 {
         let arc: Vec<f32> = []
-        let reach = rules.SWEEP_REACH.to_f32() / rules.UNIT.to_f32()
+        let shape = rules.sweep_shape(s.world, true)
+        let reach = shape.reach.to_f32() / rules.UNIT.to_f32()
         let fx = hero.swing_x.to_f32() / rules.UNIT.to_f32()
         let fz = hero.swing_y.to_f32() / rules.UNIT.to_f32()
         put_place(mut arc, s.pose.x, s.pose.z, fx, fz, reach, 0.08)
-        send(mut k, ARC_MESH, ARC_PLACES, corners.arc, mut arc, 1)
+        let narrow = shape.reach > rules.SWEEP_REACH
+        let mesh = if shape.round { ROUND_MESH } else if narrow { REED_ARC_MESH } else { ARC_MESH }
+        let count = if shape.round { corners.round } else if narrow { corners.reed_arc } else { corners.arc }
+        send(mut k, mesh, ARC_PLACES, count, mut arc, 1)
     }
     let time = s.world.tick.to_f32() / 60.0
     let ants = foe_places(s.world.enemies.view_of(), s.feel.bodies.view_of(), s.feel, rules.ANT, blend, time, false)
@@ -442,12 +454,12 @@ priv fn cell(mut h: Hud, x: f32, y: f32, size: f32, full: bool, turned: bool) {
     if full { put_place(mut h.hole, x, y, f, g, size - 4.0, 0.0) }
 }
 
-/// Life in twenty squares of 5, the tide in ten of 100, and a diamond that is
+/// Life in squares of 5 (twenty, or more with Old Hide), the tide in ten of 100, and a diamond that is
 /// filled when the flare is ready. It swells for a moment when a press came too
 /// early.
-pub fn hud(hero: rules.Player, height: f32, refused: bool) -> Hud {
+pub fn hud(hero: rules.Player, most: i32, height: f32, refused: bool) -> Hud {
     let h = Hud { under: [], over: [], hole: [] }
-    for i in 0..20i32 {
+    for i in 0..((most + 4) / 5) {
         cell(mut h, 24.0 + 16.0 * i.to_f32(), height - 24.0, 12.0, hero.life > i * 5, false)
     }
     for i in 0..10i32 {

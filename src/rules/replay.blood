@@ -42,6 +42,8 @@ pub struct Asked {
     pub flare_held: bool
     @std.Json(default)
     pub foe: u32
+    @std.Json(default)
+    pub find: u32
 }
 
 @derive(std.Json)
@@ -65,6 +67,9 @@ pub struct Recording {
     pub bodies: u32
     @std.Json(default)
     pub heap: bool
+    /// Finds drop and are taken; left out, there are none.
+    @std.Json(default)
+    pub loot: bool
     @std.Json(default)
     pub inputs: Vec<Asked>
     @std.Json(default)
@@ -89,7 +94,7 @@ priv fn refused(code: u32, why: str) -> ReplayError {
 
 pub fn Recording.empty() -> Recording {
     Recording {
-        format: 1, name: "", scene: "", seed: "0", ticks: 0, content: "", bodies: 0, heap: false,
+        format: 1, name: "", scene: "", seed: "0", ticks: 0, content: "", bodies: 0, heap: false, loot: false,
         inputs: [], expect: [],
     }
 }
@@ -154,7 +159,7 @@ priv fn seed_of(text: str) -> u64 fails { ReplayError } {
 /// The state a recording starts from.
 pub fn begin(file: Recording) -> World fails { ReplayError } {
     let seed = seed_of(file.seed)?
-    if file.scene == "arena" {
+    let world = if file.scene == "arena" {
         start_arena(seed)
     } else if file.scene == "quiet" {
         start_quiet(seed)
@@ -169,6 +174,8 @@ pub fn begin(file: Recording) -> World fails { ReplayError } {
     } else {
         start(seed, file.bodies)
     }
+    if file.loot && file.scene != "crowd" { loot_on(mut world) }
+    world
 }
 
 /// Fills `orders` with what the recording asks at `tick`, from `next` on, and
@@ -181,7 +188,7 @@ pub fn orders_at(file: Recording, tick: u32, next: u64, mut orders: Vec<Order>) 
         orders.push(Order {
             x: asked.x, y: asked.y, player: asked.player, held: asked.held, stay: asked.stay,
             dash: asked.dash, aim_x: asked.ax, aim_y: asked.ay, stand: asked.stand, flare: asked.flare,
-            flare_held: asked.flare_held, foe: asked.foe,
+            flare_held: asked.flare_held, foe: asked.foe, find: asked.find,
         })
         at += 1
     }

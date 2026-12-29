@@ -113,7 +113,7 @@ Rules:
 
   The light column is drawn as a shape of its own and every find shows it. Only
   the light it casts on things around counts against the 16 small lights.
-  Its name shows when Bob is within 4 m.
+  Its name shows when Bob is within 4 m, and only for the two nearest finds.
 - **Ink splashes fade** out within 4 s, so the ground around Bob stays pale.
 - **Above 100 enemies on the picture,** effects thin out first, in the
   architecture's order: marks and sparks (splashes included), then small lights,

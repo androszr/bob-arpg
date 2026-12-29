@@ -140,7 +140,7 @@ const MEASURE = `new Promise((done) => {
       }
     }
   };
-  const gaps = [], ours = [], browser = [], inside = [];
+  const gaps = [], ours = [], browser = [], inside = [], lying = [];
   let first, last, from, hidden = false, holds = 0, kills = 0, starts = 0, latest = performance.now();
   const end = (stalled) => {
     clearInterval(watch);
@@ -151,7 +151,7 @@ const MEASURE = `new Promise((done) => {
     done({
       hidden, pictures: gaps.length, fps: gaps.length / ((last - from) / 1000), gap99: at(gaps, 0.99),
       within: gaps.filter((g) => g <= 18).length / gaps.length,
-      inLow: Math.min(...inside), inMean: inside.reduce((a, b) => a + b, 0) / inside.length,
+      findsLow: Math.min(...lying), inLow: Math.min(...inside), inMean: inside.reduce((a, b) => a + b, 0) / inside.length,
       ours: at(ours, 0.5), ours99: at(ours, 0.99), browser: at(browser, 0.5), holds, kills, starts,
       canvas: game.canvas.width + 'x' + game.canvas.height,
     });
@@ -173,6 +173,7 @@ const MEASURE = `new Promise((done) => {
         browser.push(times.browser);
         inside.push(a[33]);
         const tail = 43 + 5 * a[42];
+        lying.push(a[tail + 16]);
         kills = a[34];
         holds = a[tail + 8] ?? 0;
         starts = a[tail + 11] ?? 0;
@@ -234,6 +235,7 @@ async function smooth(base) {
   }
   const middle = [...runs].sort((a, b) => a.fps - b.fps)[1];
   report('crowd', middle.inLow >= 100, `middle run never fewer than ${middle.inLow} enemies in view`);
+  report('finds', middle.findsLow >= 6, `middle run never fewer than ${middle.findsLow} finds on the ground, every move change on`);
   report('rate', Math.round(middle.fps) >= 60, `middle run ${Math.round(middle.fps)} pictures a second`);
   report('steady', middle.within >= 0.99, `${(middle.within * 100).toFixed(2)}% of pictures within 18 ms`);
   console.log(`aim 120: ${Math.round(middle.fps) >= 120 ? 'met' : 'not met'}`);
