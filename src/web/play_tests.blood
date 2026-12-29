@@ -308,7 +308,8 @@ test "the read-out counts the enemies on the picture, and the checks can leave t
     assert alive == s.world.enemies.len().to_f64()
     assert numbers[33] <= alive
     assert numbers[42] == alive
-    assert numbers.len() == 43 + 5 * s.world.enemies.len()
+    // What the feel adds follows the enemies.
+    assert numbers.len() == 43 + 5 * s.world.enemies.len() + 12
     s.input(INPUT_SHOW, 1.0, 0.0)
     paint(mut s, 200.0 * 17.0)
     assert s.show == 1
@@ -348,11 +349,133 @@ test "a beetle that warns lowers its horn" {
     let w = rules.start_swing(1)
     let _ = rules.add_enemy(mut w, rules.BEETLE, 26000, 20480)
     let none: Vec<Dying> = []
-    let up = foe_places(w.enemies.view_of(), none.view_of(), rules.BEETLE, 1.0, 0.0, false)
+    let calm = Feel.new()
+    let up = foe_places(w.enemies.view_of(), none.view_of(), calm, rules.BEETLE, 1.0, 0.0, false)
     assert up.len() == 6
     w.enemies[0].state = rules.WARNING
     w.enemies[0].timer = 20
-    assert foe_places(w.enemies.view_of(), none.view_of(), rules.BEETLE, 1.0, 0.0, false).is_empty()
-    assert foe_places(w.enemies.view_of(), none.view_of(), rules.BEETLE, 1.0, 0.0, true).len() == 6
+    assert foe_places(w.enemies.view_of(), none.view_of(), calm, rules.BEETLE, 1.0, 0.0, false).is_empty()
+    assert foe_places(w.enemies.view_of(), none.view_of(), calm, rules.BEETLE, 1.0, 0.0, true).len() == 6
     assert highest_past(beetle(true), 0.6) < highest_past(beetle(false), 0.6) - 0.3
+}
+
+// Bob in the measuring arena, holding the sweep, with the pointer to his right.
+priv fn sweeping() -> Scene {
+    let s = open_scene(1, 0, -1, false, true, true, false)
+    s.world = rules.start_measure(1)
+    paint(mut s, 0.0)
+    s.input(INPUT_STAND_DOWN, 0.0, 0.0)
+    s.input(INPUT_DOWN, 900.0, 400.0)
+    s
+}
+
+// Pictures a tick apart until one asks the clock to hold.
+priv fn until_held(mut s: Scene) -> f64 {
+    for i in 1..400u32 {
+        let now = i.to_f64() * 1000.0 / 60.0
+        paint(mut s, now)
+        if s.clock.pause_ms > 0.0 { return now }
+    }
+    -1.0
+}
+
+test "a hit that holds keeps the ticks back, and a click made then is obeyed" {
+    let s = sweeping()
+    let now = until_held(mut s)
+    assert now > 0.0
+    let tick = s.world.tick
+    s.input(INPUT_UP, 900.0, 400.0)
+    s.input(INPUT_STAND_UP, 0.0, 0.0)
+    s.input(INPUT_DOWN, 300.0, 200.0)
+    s.input(INPUT_UP, 300.0, 200.0)
+    paint(mut s, now + 1000.0 / 60.0)
+    assert s.world.tick == tick
+    assert s.controls.clicked
+    for i in 2..9u32 { paint(mut s, now + i.to_f64() * 1000.0 / 60.0) }
+    assert s.world.tick > tick && s.world.tick <= tick + 6
+    assert !s.controls.clicked
+    assert s.world.players[0].running
+}
+
+test "the fight with its effects ends where the rules alone end" {
+    let s = playing()
+    paint(mut s, 0.0)
+    s.input(INPUT_STAND_DOWN, 0.0, 0.0)
+    s.input(INPUT_DOWN, 900.0, 400.0)
+    // Packs need some seconds to arrive; then the sweep meets them.
+    for i in 1..1500u32 { paint(mut s, i.to_f64() * 1000.0 / 60.0) }
+    assert s.kills > 0
+    assert s.feel.holds > 0
+    let text = joined(s.kept)
+    let got = rules.play(std.bytes.of_str(text)) catch { rules.ReplayError { .. } => Vec.new<rules.Reached>() }
+    assert got.len() > 0
+    assert got[got.len() - 1].fingerprint == rules.fingerprint(s.world)
+}
+
+test "sound starts after the first press, and M turns it off and on" {
+    let s = playing()
+    paint(mut s, 0.0)
+    assert !s.voices.heard
+    s.input(INPUT_DOWN, 900.0, 400.0)
+    assert s.voices.heard && s.voices.on
+    s.input(INPUT_SOUND, 0.0, 0.0)
+    assert !s.voices.on
+    s.input(INPUT_SOUND, 0.0, 0.0)
+    assert s.voices.on
+    s.input(INPUT_CALM, 1.0, 0.0)
+    assert s.feel.calm
+}
+
+// Splashes left on the picture around one enemy, with Bob far away.
+priv fn splashed(enemies: [rules.Enemy], x: f32, z: f32) -> u64 {
+    let f = Feel.new()
+    f.mark(x, z, 0.4)
+    let pose = Pose {
+        x: -15.0, z: -15.0, height: 0.0, tall: 1.0, back: false, turn: 0.0, way_x: 0.0, way_z: 1.0, hopping: false,
+    }
+    splash_places(f, pose, enemies, 1.0).len() / 6
+}
+
+test "no point of a splash reaches Bob's pale ring" {
+    let none: Vec<rules.Enemy> = []
+    // Bob stands at -15, -15. The splash is 0.4, its longest point 0.46, the
+    // ring 0.6.
+    assert splashed(none.view_of(), -13.97, -15.0) == 0
+    assert splashed(none.view_of(), -13.92, -15.0) == 1
+}
+
+test "no splash lies under a warning ring or a charge wedge" {
+    let w = rules.start_swing(1)
+    let _ = rules.add_enemy(mut w, rules.BEETLE, 26000, 20480)
+    let there = drawn_at(w.enemies[0], 1.0)
+    assert splashed(w.enemies.view_of(), there.x, there.z) == 1
+    w.enemies[0].state = rules.WARNING
+    assert splashed(w.enemies.view_of(), there.x, there.z) == 0
+    // Its edge reaches the ring from outside; farther off it stays.
+    assert splashed(w.enemies.view_of(), there.x + 1.2, there.z) == 0
+    assert splashed(w.enemies.view_of(), there.x + 3.0, there.z) == 1
+    // A charge is a long wedge the way it faces, which is west.
+    w.enemies[0].charging = true
+    assert splashed(w.enemies.view_of(), there.x - 4.0, there.z) == 0
+    assert splashed(w.enemies.view_of(), there.x - 4.0, there.z + 0.8) == 0
+    assert splashed(w.enemies.view_of(), there.x - 4.0, there.z + 2.0) == 1
+    assert splashed(w.enemies.view_of(), there.x + 3.0, there.z) == 1
+    assert splashed(w.enemies.view_of(), there.x - 9.0, there.z) == 1
+}
+
+test "a killing blow flashes the falling body, half as long when calm" {
+    let none: Vec<rules.Enemy> = []
+    let events: [rules.Event; 1] = [rules.Event.of(rules.FALL, 3, rules.ARENA / 2, rules.ARENA / 2, 0, 0)]
+    let bob = Stance { x: -1.0, z: 0.0, dashing: false, landed: false }
+    for calm in [false, true] {
+        let f = Feel.new()
+        f.calm = calm
+        f.hear(events, bob)
+        // A size below 0 is drawn white.
+        assert foe_places(none.view_of(), f.bodies.view_of(), f, rules.ANT, 1.0, 0.0, false)[4] < 0.0
+        f.age(0.05)
+        assert (foe_places(none.view_of(), f.bodies.view_of(), f, rules.ANT, 1.0, 0.0, false)[4] < 0.0) == !calm
+        f.age(0.05)
+        assert foe_places(none.view_of(), f.bodies.view_of(), f, rules.ANT, 1.0, 0.0, false)[4] > 0.0
+    }
 }

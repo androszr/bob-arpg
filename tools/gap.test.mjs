@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  FACT, RECORD, joinRecord, keepRecord, newRecord, readFact, readRecord, runGap, splitFrame,
+  FACT, RECORD, SOUND, joinRecord, keepRecord, newRecord, readFact, readRecord, readSounds, runGap, splitFrame,
 } from '../web/gap.js';
 
 const u32 = (n) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
@@ -123,4 +123,17 @@ test('a crash inside a tick: the recording runs to the ticks that were about to 
   const crashed = JSON.parse(joinRecord(kept));
   assert.equal(crashed.ticks, 7);
   assert.deepEqual(crashed.expect.map((m) => m.tick), [0, 2]);
+});
+
+test('a sound part is read as its starts', () => {
+  const bytes = new Uint8Array(16);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(0, 3, true);
+  view.setUint32(4, 2, true);
+  view.setFloat32(8, 0.5, true);
+  view.setFloat32(12, 0.75, true);
+  const [only] = splitFrame(new Uint8Array(part(SOUND, [...bytes])));
+  assert.equal(only.kind, SOUND);
+  assert.deepEqual(readSounds(only.bytes), [{ kind: 3, variant: 2, gain: 0.5, rate: 0.75 }]);
+  assert.throws(() => readSounds(new Uint8Array(5)), /cut off/);
 });

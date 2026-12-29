@@ -79,7 +79,7 @@ pub fn root(flag: u32) -> u64 {
         let handle = scene_open(1, 0, -1, 0)
         let asked = scene_input(handle, 0, 0.0, 0.0)
         let written = scene_ask(handle, 0.0, mut out) + scene_frame(handle, 0.0, 1.0, 1.0, 1.0, mut out)
-            + scene_state(handle, mut out)
+            + scene_state(handle, mut out) + sound_bank(0, 0, mut out)
         if scene_close(handle) && asked { return written.to_u64() }
     }
     0
@@ -88,10 +88,11 @@ pub fn root(flag: u32) -> u64 {
 /// The page's scene. `freeze` of 0 or more stops it at that tick; bit 1 of
 /// `flags` draws the bodies in the opposite order, bit 2 leaves out the glow,
 /// bit 3 is the game: Bob in the arena, with no crowd; bit 4 leaves the arena
-/// without enemies. Answers a handle, or 0.
+/// without enemies, bit 5 fills it for the measurement. Answers a handle, or 0.
 @export("scene_open")
 pub fn scene_open(seed: u64, bodies: u32, freeze: i32, flags: u32) -> u64 {
     let scene = open_scene(seed, bodies, freeze, flags & 1 != 0, flags & 2 == 0, flags & 4 != 0, flags & 8 != 0)
+    if flags & 16 != 0 { scene.measure() }
     if std.hot.try_box_new(move scene) is .Ok(handle) { return handle }
     0
 }
@@ -162,6 +163,26 @@ pub fn scene_state(handle: u64, mut out: [u8]) -> i64 {
         return numbers.len().to_i64()
     }
     -1
+}
+
+/// The samples of one sound, made once when the page loads: the samples a second
+/// and then the samples, each a little-endian 32-bit float. Answers how many
+/// numbers were written; -1 when there is no such sound, -100 when `out` is too
+/// small.
+@export("sound_bank")
+pub fn sound_bank(kind: u32, variant: u32, mut out: [u8]) -> i64 {
+    let made = sound_samples(kind, variant)
+    if made.is_empty() { return -1 }
+    let numbers: Vec<f32> = []
+    numbers.push(SOUND_RATE.to_f32())
+    for x in made { numbers.push(x) }
+    let bytes = bytes_of(numbers.view_of())
+    if bytes.len() > out.len() { return -100 }
+    let view = bytes.view_of()
+    for i in 0..view.len() {
+        out[i] = view[i]
+    }
+    numbers.len().to_i64()
 }
 
 @export("scene_close")

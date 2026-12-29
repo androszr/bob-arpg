@@ -14,6 +14,11 @@ export const FACT_SWEEPS = 7;
 export const FACT_FLARES = 8;
 export const FACT_FELL = 9;
 export const FACT_REVIVED = 10;
+export const FACT_SOUND = 11;
+export const FACT_IN_VIEW = 12;
+
+// A picture slower than this, in milliseconds, is counted as slow.
+const SLOW = 18;
 
 const PLACES = { 1: 'arena' };
 // The run now being played: its ticks and counts, as Blood last said them.
@@ -21,6 +26,8 @@ let run = null;
 const none = () => ({
   ticks: 0, moveOrders: 0, dashes: 0, kills: 0, sweeps: 0, flares: 0,
 });
+// The pictures of the fight now being counted.
+const noPictures = () => ({ last: null, count: 0, ms: 0, slow: 0, inView: 0 });
 
 const REASONS = ['no_webgl', 'module_failed', 'start_failed'];
 
@@ -33,6 +40,7 @@ export function factFound(code, value, ms) {
     case FACT_RUN_STARTED:
       run = {
         ...none(), place: PLACES[value] ?? 'arena', from: none(), ended: false, fallen: false,
+        pictures: noPictures(),
       };
       track("run_started", { place: run.place });
       break;
@@ -53,6 +61,12 @@ export function factFound(code, value, ms) {
       break;
     case FACT_FLARES:
       if (run) run.flares = value;
+      break;
+    case FACT_SOUND:
+      track("sound_toggled", { on: value === 1 });
+      break;
+    case FACT_IN_VIEW:
+      if (run) run.pictures.inView = Math.max(run.pictures.inView, value);
       break;
     case FACT_FELL:
       if (run) {
@@ -95,12 +109,44 @@ function ended(reason) {
     flares: run.flares - run.from.flares,
   });
   run.ended = true;
+  sampled();
+}
+
+// How smooth the fight that just ended was.
+function sampled() {
+  const { count, ms, slow, inView } = run.pictures;
+  if (count === 0 || ms <= 0) return;
+  track("frame_rate_sampled", {
+    average_fps: Math.round((count * 10000) / ms) / 10,
+    slow_frames: slow,
+    enemies_in_view_max: inView,
+    duration_ms: Math.round(ms),
+  });
+}
+
+// A picture was drawn at page time `now`, in milliseconds.
+export function pictureShown(now) {
+  if (!run || run.ended) return;
+  const { pictures } = run;
+  if (pictures.last !== null) {
+    const gap = now - pictures.last;
+    pictures.count += 1;
+    pictures.ms += gap;
+    if (gap > SLOW) pictures.slow += 1;
+  }
+  pictures.last = now;
+}
+
+// The tab is hidden: the time until the next picture is no frame's.
+export function pictureHidden() {
+  if (run) run.pictures.last = null;
 }
 
 // What is played from here on is counted as a run of its own.
 function resume() {
   run.from = counts();
   run.ended = false;
+  run.pictures = noPictures();
   track("run_started", { place: run.place });
 }
 

@@ -27,7 +27,7 @@ if [ "$vectors" -gt 0 ]; then
   exit 1
 fi
 
-cp web/index.html web/page.css web/main.js web/gap.js web/facts.js web/analytics.js \
+cp web/index.html web/page.css web/main.js web/gap.js web/facts.js web/analytics.js web/sound.js \
   web/counts.html web/counts.css web/counts.js vendor/blood-web/js/blood-gpu.js build/web/
 cp vendor/blood-web/LICENSE build/web/blood-web.LICENSE
 

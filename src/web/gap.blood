@@ -19,6 +19,7 @@ pub const PART_KIT: u8 = 0
 pub const PART_GAP: u8 = 1
 pub const PART_FACT: u8 = 2
 pub const PART_RECORD: u8 = 3
+pub const PART_SOUND: u8 = 4
 
 pub struct Gap {
     pub bytes: std.bytes.Bytes
@@ -116,6 +117,19 @@ pub fn Frame.add_record(mut f: Frame, stream: u8, text: str) {
     bytes.push_byte(stream)
     bytes.push_str(text)
     f.part(PART_RECORD, bytes.view_of())
+}
+
+/// The sounds that start with this picture: for each its kind, variant, loudness
+/// and speed (web/sound.js).
+pub fn Frame.add_sounds(mut f: Frame, starts: [Start]) {
+    let bytes = std.bytes.Bytes.new()
+    for s in starts {
+        bytes.push_u32_le(s.kind)
+        bytes.push_u32_le(s.variant)
+        bytes.push_u32_le(std.f32.to_bits(s.gain))
+        bytes.push_u32_le(std.f32.to_bits(s.rate))
+    }
+    f.part(PART_SOUND, bytes.view_of())
 }
 
 pub fn Frame.into_vec(move f: Frame) -> Vec<u8> {

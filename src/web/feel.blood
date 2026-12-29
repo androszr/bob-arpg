@@ -1,0 +1,361 @@
+namespace game
+
+// What a tick's happenings feel like: flashes, sparks, flying bodies, splashes
+// on the ground, shake and the short hold. It reads the rules' events and
+// writes nothing back, and its chance is its own, so that the fight ends where
+// it would have ended without it. Starting numbers of docs/look.md.
+
+/// How long a struck body stays white, in seconds; halved when calm.
+pub const FLASH_SECONDS: f32 = 0.08
+pub const MAX_FLASHES: u64 = 40
+pub const MAX_SPARKS: u64 = 80
+pub const SPARK_SECONDS: f32 = 0.22
+/// Splashes on the ground, how long one lives and how long it takes to go.
+pub const MAX_MARKS: u64 = 150
+pub const MARK_LIFE: f32 = 4.0
+pub const MARK_FADE: f32 = 1.0
+pub const MAX_BODIES_FLYING: u64 = 150
+/// Bob's trailing shapes in a dash.
+pub const MAX_TRAIL: u64 = 3
+pub const TRAIL_SECONDS: f32 = 0.12
+
+/// The farthest the camera is moved, in metres, and how long a shake takes to
+/// fade. The strongest wins, never a sum.
+pub const SHAKE_MOST: f32 = 0.2
+pub const SHAKE_SECONDS: f32 = 0.3
+// A kill 0.07, a sweep's hit 0.12, a dash's end 0.16 and a heavy kill 0.55,
+// scaled so that the last is the farthest.
+pub const SHAKE_KILL: f32 = 0.0255
+pub const SHAKE_SWEEP: f32 = 0.0436
+pub const SHAKE_DASH: f32 = 0.0582
+pub const SHAKE_HEAVY_KILL: f32 = 0.2
+
+/// A hold, at most one in HOLD_APART seconds and HOLD_IN_SECOND_MS in any one.
+pub const HOLD_MS: f32 = 50.0
+pub const HOLD_APART: f64 = 0.25
+pub const HOLD_IN_SECOND_MS: f32 = 100.0
+/// This many falls in one tick are felt as one blow.
+pub const MANY: u32 = 5
+
+priv const HURT_SECONDS: f32 = 0.1
+priv const RIM_SECONDS: f32 = 0.35
+
+/// Where Bob is after the tick, in metres, and what his dash does.
+@derive(Copy)
+pub struct Stance {
+    pub x: f32
+    pub z: f32
+    pub dashing: bool
+    /// The dash ended in this tick.
+    pub landed: bool
+}
+
+@derive(Copy)
+pub struct Flash {
+    pub id: u32
+    pub age: f32
+}
+
+@derive(Copy)
+pub struct Spark {
+    pub x: f32
+    pub z: f32
+    pub vx: f32
+    pub vz: f32
+    pub age: f32
+}
+
+/// A splash of ink on the ground.
+@derive(Copy)
+pub struct Mark {
+    pub x: f32
+    pub z: f32
+    pub size: f32
+    /// The way it lies, so that no two look alike.
+    pub fx: f32
+    pub fz: f32
+    pub age: f32
+}
+
+/// An enemy that fell, while it flies.
+@derive(Copy)
+pub struct Dying {
+    pub x: f32
+    pub z: f32
+    pub kind: u32
+    pub age: f32
+    pub vx: f32
+    pub vz: f32
+}
+
+@derive(Copy)
+pub struct Ghost {
+    pub x: f32
+    pub z: f32
+    pub age: f32
+}
+
+/// A hold that was given: when, and how long.
+@derive(Copy)
+pub struct Hold {
+    pub at: f64
+    pub ms: f32
+}
+
+pub struct Feel {
+    /// The Mac asks for less motion: no shake, half the flash.
+    pub calm: bool
+    pub flashes: Vec<Flash>
+    pub sparks: Vec<Spark>
+    pub marks: Vec<Mark>
+    pub bodies: Vec<Dying>
+    pub trail: Vec<Ghost>
+    pub shake: f32
+    pub shake_age: f32
+    pub hurt_age: f32
+    /// Seconds this has run.
+    pub now: f64
+    pub recent: Vec<Hold>
+    /// Milliseconds of a hold not yet taken.
+    pub asked: f32
+    /// Holds given so far.
+    pub holds: u32
+    pub chance: u64
+}
+
+pub fn Feel.new() -> Feel {
+    Feel {
+        calm: false, flashes: [], sparks: [], marks: [], bodies: [], trail: [], shake: 0.0,
+        shake_age: SHAKE_SECONDS, hurt_age: 10.0, now: 0.0, recent: [], asked: 0.0, holds: 0, chance: 1,
+    }
+}
+
+/// How long a body of this kind flies, in seconds.
+pub fn fall_seconds(kind: u32) -> f32 {
+    if kind == rules.BEETLE { 0.45 } else if kind == rules.WASP { 0.4 } else { 0.35 }
+}
+
+// 0 to 1, from a count of its own; the rules' chance is never drawn from.
+priv fn Feel.roll(mut f: Feel) -> f32 {
+    f.chance = (f.chance * 1103515245 + 12345) % 4294967296
+    (f.chance / 65536).to_f32() / 65536.0
+}
+
+// The newest `most` of a list, the oldest let go.
+priv fn newest<T: Copy>(mut v: Vec<T>, most: u64) {
+    if v.len() <= most { return }
+    let kept: Vec<T> = []
+    for i in (v.len() - most)..v.len() {
+        kept.push(v[i].clone())
+    }
+    v = move kept
+}
+
+/// A splash of ink at (x, z), `size` metres to its edge.
+pub fn Feel.mark(mut f: Feel, x: f32, z: f32, size: f32) {
+    let angle = f.roll() * std.f32.TAU
+    f.marks.push(Mark { x: x, z: z, size: size, fx: std.f32.cos(angle), fz: std.f32.sin(angle), age: 0.0 })
+    newest(mut f.marks, MAX_MARKS)
+}
+
+priv fn Feel.flash(mut f: Feel, id: u32) {
+    for i in 0..f.flashes.len() {
+        if f.flashes[i].id == id {
+            f.flashes[i].age = 0.0
+            return
+        }
+    }
+    f.flashes.push(Flash { id: id, age: 0.0 })
+}
+
+priv fn Feel.burst(mut f: Feel, x: f32, z: f32, count: u32) {
+    for _ in 0..count {
+        let angle = f.roll() * std.f32.TAU
+        let speed = 3.0 + 3.0 * f.roll()
+        f.sparks.push(Spark {
+            x: x, z: z, vx: speed * std.f32.cos(angle), vz: speed * std.f32.sin(angle), age: 0.0,
+        })
+    }
+}
+
+priv fn Feel.shaken(mut f: Feel, amount: f32) {
+    if f.calm || amount <= f.shake_now() { return }
+    f.shake = std.f32.min(amount, SHAKE_MOST)
+    f.shake_age = 0.0
+}
+
+priv fn Feel.hold(mut f: Feel) {
+    let sum: f32 = 0.0
+    let close = false
+    let kept: Vec<Hold> = []
+    for h in f.recent {
+        // Half a millisecond of slack, on the side of holding less.
+        let since = f.now - h.at
+        if since >= 1.0005 { continue }
+        if since < HOLD_APART + 0.0005 { close = true }
+        sum += h.ms
+        kept.push(h)
+    }
+    f.recent = move kept
+    if close || sum + HOLD_MS > HOLD_IN_SECOND_MS { return }
+    f.recent.push(Hold { at: f.now, ms: HOLD_MS })
+    f.asked = HOLD_MS
+    f.holds += 1
+}
+
+/// What one tick's happenings start.
+pub fn Feel.hear(mut f: Feel, events: [rules.Event], bob: Stance) {
+    let falls: u32 = 0
+    let heavy = false
+    let struck: Vec<u32> = []
+    let fallen_x: f32 = 0.0
+    let fallen_z: f32 = 0.0
+    for e in events {
+        let x = metres(e.x)
+        let z = metres(e.y)
+        if e.kind == rules.HIT {
+            let hard = e.b == 1
+            if hard {
+                heavy = true
+                struck.push(e.id)
+            }
+            f.flash(e.id)
+            f.burst(x, z, if hard { 6 } else { 2 })
+            f.shaken(SHAKE_SWEEP)
+        }
+        if e.kind == rules.FALL {
+            falls += 1
+            fallen_x += x
+            fallen_z += z
+            let kind: u32 = if e.a == 1 { rules.WASP } else if e.a == 2 { rules.BEETLE } else { rules.ANT }
+            let dx = x - bob.x
+            let dz = z - bob.z
+            let far = std.f32.sqrt(dx * dx + dz * dz)
+            let speed = 3.0 + 2.0 * f.roll()
+            let vx: f32 = if far > 0.01 { dx / far * speed } else { speed }
+            let vz: f32 = if far > 0.01 { dz / far * speed } else { 0.0 }
+            f.bodies.push(Dying { x: x, z: z, kind: kind, age: 0.0, vx: vx, vz: vz })
+            f.shaken(if struck.contains(e.id) { SHAKE_HEAVY_KILL } else { SHAKE_KILL })
+        }
+        if e.kind == rules.HURT {
+            f.hurt_age = 0.0
+            f.shaken(SHAKE_DASH)
+        }
+        if e.kind == rules.ROSE {
+            f.bodies.clear()
+            f.flashes.clear()
+            f.sparks.clear()
+            f.marks.clear()
+        }
+    }
+    if falls >= MANY { f.mark(fallen_x / falls.to_f32(), fallen_z / falls.to_f32(), 1.1) }
+    if bob.dashing { f.trail.push(Ghost { x: bob.x, z: bob.z, age: 0.0 }) }
+    if bob.landed {
+        f.mark(bob.x, bob.z, 0.9)
+        f.shaken(SHAKE_DASH)
+    }
+    newest(mut f.flashes, MAX_FLASHES)
+    newest(mut f.sparks, MAX_SPARKS)
+    newest(mut f.bodies, MAX_BODIES_FLYING)
+    newest(mut f.trail, MAX_TRAIL)
+    if heavy || falls >= MANY { f.hold() }
+}
+
+/// `dt` seconds of the picture's time go by: what flies moves on, what is old
+/// goes.
+pub fn Feel.age(mut f: Feel, dt: f32) {
+    if dt <= 0.0 { return }
+    f.now += dt.to_f64()
+    f.shake_age = std.f32.min(SHAKE_SECONDS, f.shake_age + dt)
+    f.hurt_age = std.f32.min(10.0, f.hurt_age + dt)
+
+    let flashes: Vec<Flash> = []
+    for s in f.flashes {
+        if s.age + dt < FLASH_SECONDS { flashes.push(Flash { id: s.id, age: s.age + dt }) }
+    }
+    f.flashes = move flashes
+
+    let sparks: Vec<Spark> = []
+    for s in f.sparks {
+        if s.age + dt < SPARK_SECONDS {
+            sparks.push(Spark { x: s.x + s.vx * dt, z: s.z + s.vz * dt, vx: s.vx, vz: s.vz, age: s.age + dt })
+        }
+    }
+    f.sparks = move sparks
+
+    let marks: Vec<Mark> = []
+    for m in f.marks {
+        let old = m
+        old.age += dt
+        if old.age < MARK_LIFE { marks.push(old) }
+    }
+    f.marks = move marks
+
+    let trail: Vec<Ghost> = []
+    for g in f.trail {
+        if g.age + dt < TRAIL_SECONDS { trail.push(Ghost { x: g.x, z: g.z, age: g.age + dt }) }
+    }
+    f.trail = move trail
+
+    let bodies: Vec<Dying> = []
+    let landed: Vec<Dying> = []
+    for d in f.bodies {
+        let on = d
+        on.x += d.vx * dt
+        on.z += d.vz * dt
+        on.age += dt
+        if on.age < fall_seconds(on.kind) { bodies.push(on) } else { landed.push(on) }
+    }
+    f.bodies = move bodies
+    for d in landed {
+        let size: f32 = if d.kind == rules.BEETLE { 0.65 } else { 0.4 }
+        f.mark(d.x, d.z, size)
+    }
+}
+
+/// How long a struck body stays white now, in seconds.
+pub fn Feel.flash_lasts(f: Feel) -> f32 {
+    if f.calm { FLASH_SECONDS / 2.0 } else { FLASH_SECONDS }
+}
+
+/// Whether the enemy of this number is white now.
+pub fn Feel.flashing(f: Feel, id: u32) -> bool {
+    for s in f.flashes {
+        if s.id == id { return s.age < f.flash_lasts() }
+    }
+    false
+}
+
+/// How far the camera is moved now, in metres.
+pub fn Feel.shake_now(f: Feel) -> f32 {
+    if f.calm || f.shake_age >= SHAKE_SECONDS { return 0.0 }
+    f.shake * (1.0 - f.shake_age / SHAKE_SECONDS)
+}
+
+/// The camera's offset over the ground.
+pub fn Feel.offset(f: Feel) -> Ground {
+    let far = f.shake_now()
+    if far == 0.0 { return Ground { x: 0.0, z: 0.0 } }
+    let angle = f.shake_age * 67.0 + 1.0
+    Ground { x: far * std.f32.cos(angle), z: far * std.f32.sin(angle) }
+}
+
+/// The milliseconds the ticks are to be held back, once.
+pub fn Feel.take_hold(mut f: Feel) -> f32 {
+    let ms = f.asked
+    f.asked = 0.0
+    ms
+}
+
+/// Whether Bob is white from a blow.
+pub fn Feel.hurting(f: Feel) -> bool {
+    let lasts: f32 = if f.calm { HURT_SECONDS / 2.0 } else { HURT_SECONDS }
+    f.hurt_age < lasts
+}
+
+/// How dark the picture's rim is from a blow, 0 to 1.
+pub fn Feel.rim(f: Feel) -> f32 {
+    if f.hurt_age >= RIM_SECONDS { return 0.0 }
+    let most: f32 = if f.calm { 0.3 } else { 0.6 }
+    most * (1.0 - f.hurt_age / RIM_SECONDS)
+}

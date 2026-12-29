@@ -183,3 +183,31 @@ test('a fall ends the run as died, and getting up again starts the next one', ()
   [['died', 10000, 9, 20, 1], ['closed', 10000, 5, 9, 0]]);
   assert.equal(got[2].props.wait_ms, 1000);
 });
+
+test('the sound key and a finished fight are counted with their figures', async () => {
+  const store = memory();
+  globalThis.localStorage = store;
+  const {
+    factFound: found, runEnded: left, pictureShown, pictureHidden, FACT_RUN_STARTED: started,
+    FACT_SOUND, FACT_IN_VIEW, FACT_FELL: fell, FACT_REVIVED: revived,
+  } = await import('./facts.js?feel');
+  found(started, 1, 0);
+  found(FACT_SOUND, 0, 0);
+  found(FACT_IN_VIEW, 120, 0);
+  found(FACT_IN_VIEW, 40, 0);
+  for (const at of [0, 10, 20, 50, 60]) pictureShown(at);
+  pictureHidden();
+  for (const at of [9000, 9010]) pictureShown(at);
+  found(fell, 1, 0);
+  pictureShown(9100);
+  found(revived, 60, 0);
+  for (const at of [20000, 20020]) pictureShown(at);
+  left();
+  const got = stored(store).recent;
+  assert.deepEqual(got.find((r) => r.event === 'sound_toggled').props.on, false);
+  const samples = got.filter((r) => r.event === 'frame_rate_sampled').map((r) => r.props);
+  assert.equal(samples.length, 2);
+  assert.deepEqual([samples[0].average_fps, samples[0].slow_frames, samples[0].enemies_in_view_max,
+    samples[0].duration_ms], [71.4, 1, 120, 70]);
+  assert.deepEqual([samples[1].average_fps, samples[1].slow_frames, samples[1].duration_ms], [50, 1, 20]);
+});

@@ -175,3 +175,16 @@ test "thirty two seeds hold the arena limit" {
         assert inside(w)
     }
 }
+
+test "the measuring arena holds a crowd around Bob that cannot fell him" {
+    let w = start_measure(7)
+    assert w.enemies.len() == 280
+    assert w.players[0].life == HERO_LIFE
+    let none: Vec<Order> = []
+    for _ in 0..1200u32 { step(mut w, none) }
+    assert w.players[0].life == HERO_LIFE
+    assert !w.players[0].down
+    let again = start_measure(7)
+    for _ in 0..1200u32 { step(mut again, none) }
+    assert fingerprint(again) == fingerprint(w)
+}

@@ -48,3 +48,25 @@ test "time never runs backwards" {
     let again = c.advance(5008.0)
     assert again.ticks == 0
 }
+
+test "a hold keeps ticks back and lets no time pile up" {
+    let c = Clock.new()
+    let _ = c.advance(0.0)
+    c.hold(50.0)
+    let blend: f32 = 0.0
+    let held: u32 = 0
+    for i in 1..4u32 {
+        let step = c.advance(i.to_f64() * 1000.0 / 60.0)
+        held += step.ticks
+        blend = step.blend
+    }
+    assert held == 0
+    assert blend < 0.01
+    let total: u32 = 0
+    for i in 4..64u32 {
+        let step = c.advance(i.to_f64() * 1000.0 / 60.0)
+        total += step.ticks
+        assert step.ticks <= 2
+    }
+    assert total >= 59 && total <= 61
+}

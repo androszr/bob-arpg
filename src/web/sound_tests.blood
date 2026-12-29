@@ -1,0 +1,143 @@
+namespace game
+
+priv fn spot() -> i32 {
+    rules.ARENA / 2
+}
+
+priv fn event(kind: u32, id: u32, a: i32, b: i32) -> rules.Event {
+    rules.Event.of(kind, id, spot(), spot(), a, b)
+}
+
+priv fn listening() -> Voices {
+    let v = Voices.new()
+    v.unlock()
+    v
+}
+
+priv fn of_kind(starts: [Start], kind: u32) -> u32 {
+    let n: u32 = 0
+    for s in starts {
+        if s.kind == kind { n += 1 }
+    }
+    n
+}
+
+test "each sound is heard and has its length" {
+    for kind in 0..SOUNDS {
+        for variant in 0..sound_variants(kind) {
+            let made = sound_samples(kind, variant)
+            assert made.len() == (sound_seconds(kind) * SOUND_RATE.to_f32()).to_u64()
+            let loudest: f32 = 0.0
+            for x in made { loudest = std.f32.max(loudest, std.f32.abs(x)) }
+            assert loudest > 0.2
+        }
+        assert sound_samples(kind, sound_variants(kind)).is_empty()
+    }
+    assert sound_samples(SOUNDS, 0).is_empty()
+    assert sound_variants(SOUND_HIT) == 3 && sound_variants(SOUND_KILL) == 3
+}
+
+test "each sound starts and ends at zero" {
+    for kind in 0..SOUNDS {
+        let made = sound_samples(kind, 0)
+        assert made[0] == 0.0
+        assert made[made.len() - 1] == 0.0
+    }
+}
+
+test "each sound stays under the peak" {
+    for kind in 0..SOUNDS {
+        for variant in 0..sound_variants(kind) {
+            for x in sound_samples(kind, variant) {
+                assert std.f32.abs(x) <= SOUND_PEAK
+            }
+        }
+    }
+}
+
+test "the variants of hit and kill differ" {
+    let kinds: [u32; 2] = [SOUND_HIT, SOUND_KILL]
+    for kind in kinds {
+        let a = sound_samples(kind, 0)
+        let b = sound_samples(kind, 1)
+        let apart: f32 = 0.0
+        for i in 0..a.len() { apart = std.f32.max(apart, std.f32.abs(a[i] - b[i])) }
+        assert apart > 0.05
+    }
+}
+
+test "a hundred kills in one tick are one lower, louder kill" {
+    let v = listening()
+    let events: Vec<rules.Event> = []
+    for i in 0..100u32 { events.push(event(rules.FALL, i + 1, 0, 0)) }
+    v.hear(events.view_of(), false)
+    let starts = v.pick(0.016)
+    assert of_kind(starts.view_of(), SOUND_KILL) == 1
+    assert starts.len() == 1
+    assert starts[0].rate < 0.9
+}
+
+test "one kind starts at most four times in 50 ms" {
+    let v = listening()
+    let events: Vec<rules.Event> = []
+    for i in 0..100u32 { events.push(event(rules.HIT, i + 1, 10, 0)) }
+    v.hear(events.view_of(), false)
+    assert v.pick(0.016).len() == 4
+    v.hear(events.view_of(), false)
+    assert v.pick(0.016).is_empty()
+    v.hear(events.view_of(), false)
+    assert v.pick(0.04).len() == 4
+}
+
+test "voices are held to the limit and hero sounds keep their room" {
+    let v = listening()
+    let events: Vec<rules.Event> = []
+    for i in 0..10u32 {
+        events.push(event(rules.HIT, i + 1, 10, 0))
+        events.push(event(rules.HIT, i + 1, 10, 1))
+        events.push(event(rules.FALL, i + 1, 0, 0))
+    }
+    let most: u64 = 0
+    for _ in 0..40u32 {
+        v.hear(events.view_of(), false)
+        let _ = v.pick(0.051)
+        assert v.playing.len() <= MAX_VOICES
+        assert v.enemy_voices() <= MAX_ENEMY_VOICES
+        if v.enemy_voices() > most { most = v.enemy_voices() }
+    }
+    assert most == MAX_ENEMY_VOICES
+    let hero: [rules.Event; 1] = [event(rules.FLARED, 0, 6000, 0)]
+    v.hear(hero, false)
+    assert of_kind(v.pick(0.001).view_of(), SOUND_FLARE) == 1
+}
+
+test "what happened picks its sound" {
+    let v = listening()
+    let events: [rules.Event; 6] = [
+        event(rules.SWEPT, 0, 1024, 0), event(rules.DASHED, 0, 0, 0), event(rules.FLARED, 0, 6000, 0),
+        event(rules.HURT, 0, 5, 80), event(rules.FELL, 0, 0, 0), event(rules.HIT, 1, 20, 1),
+    ]
+    v.hear(events, true)
+    let starts = v.pick(0.016)
+    let kinds: [u32; 7] = [
+        SOUND_SWEEP, SOUND_DASH, SOUND_FLARE, SOUND_HURT, SOUND_DOWN, SOUND_HEAVY, SOUND_READY,
+    ]
+    for kind in kinds {
+        assert of_kind(starts.view_of(), kind) == 1
+    }
+}
+
+test "sound off, or before the first click, starts none" {
+    let events: [rules.Event; 1] = [event(rules.SWEPT, 0, 1024, 0)]
+    let v = Voices.new()
+    v.hear(events, false)
+    assert v.pick(0.016).is_empty()
+    v.unlock()
+    assert v.pick(0.016).is_empty()
+    assert !v.toggle()
+    v.hear(events, false)
+    assert v.pick(0.016).is_empty()
+    assert v.toggle()
+    v.hear(events, false)
+    assert v.pick(0.016).len() == 1
+}

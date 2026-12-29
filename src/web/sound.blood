@@ -1,0 +1,272 @@
+namespace game
+
+// Every sound, made here from tones, noise and loudness curves, and which of
+// them start in a picture. web/sound.js only plays them. Limits of docs/look.md.
+
+pub const SOUND_SWEEP: u32 = 0
+pub const SOUND_HIT: u32 = 1
+pub const SOUND_HEAVY: u32 = 2
+pub const SOUND_KILL: u32 = 3
+pub const SOUND_DASH: u32 = 4
+pub const SOUND_FLARE: u32 = 5
+/// The flare is ready again.
+pub const SOUND_READY: u32 = 6
+pub const SOUND_HURT: u32 = 7
+/// Bob falls.
+pub const SOUND_DOWN: u32 = 8
+pub const SOUNDS: u32 = 9
+
+/// Samples a second.
+pub const SOUND_RATE: u32 = 22050
+/// No sample is louder, and web/sound.js holds the sum of all to the same.
+pub const SOUND_PEAK: f32 = 0.8
+
+pub const MAX_VOICES: u64 = 24
+/// Of those, what enemies may take; the rest is kept for Bob's own.
+pub const MAX_ENEMY_VOICES: u64 = 16
+/// The most starts of one sound within 50 ms.
+pub const MOST_STARTS: u32 = 4
+priv const STARTS_WITHIN: f64 = 0.05
+
+pub fn sound_variants(kind: u32) -> u32 {
+    if kind == SOUND_HIT || kind == SOUND_KILL { return 3 }
+    if kind < SOUNDS { return 1 }
+    0
+}
+
+pub fn sound_seconds(kind: u32) -> f32 {
+    if kind == SOUND_SWEEP { return 0.16 }
+    if kind == SOUND_HIT { return 0.05 }
+    if kind == SOUND_HEAVY { return 0.14 }
+    if kind == SOUND_KILL { return 0.16 }
+    if kind == SOUND_DASH { return 0.24 }
+    if kind == SOUND_FLARE { return 0.42 }
+    if kind == SOUND_READY { return 0.18 }
+    if kind == SOUND_HURT { return 0.22 }
+    if kind == SOUND_DOWN { return 0.7 }
+    0.0
+}
+
+// How loud the loudest sample of a sound is.
+priv fn level(kind: u32) -> f32 {
+    if kind == SOUND_HIT { return 0.3 }
+    if kind == SOUND_SWEEP || kind == SOUND_READY { return 0.3 }
+    if kind == SOUND_KILL || kind == SOUND_DASH { return 0.4 }
+    0.55
+}
+
+// A tone that slides from `from` to `to` cycles a second over `long` seconds, at
+// time t.
+priv fn tone(t: f32, long: f32, from: f32, to: f32) -> f32 {
+    std.f32.sin(std.f32.TAU * (from * t + (to - from) * t * t / (2.0 * long)))
+}
+
+/// The samples of one variant, -1 to 1; empty for a sound there is not. Each
+/// starts and ends at zero.
+pub fn sound_samples(kind: u32, variant: u32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    if variant >= sound_variants(kind) { return out }
+    let long = sound_seconds(kind)
+    let count = (long * SOUND_RATE.to_f32()).to_u64()
+    let pitch: f32 = if variant == 0 { 1.0 } else if variant == 1 { 1.18 } else { 0.86 }
+    let chance: u64 = 7 + variant.to_u64() * 7919 + kind.to_u64() * 104729
+    let soft: f32 = 0.0
+    let loudest: f32 = 0.0
+    for i in 0..count {
+        let t = i.to_f32() / SOUND_RATE.to_f32()
+        let part = i.to_f32() / (count - 1).to_f32()
+        chance = (chance * 1103515245 + 12345) % 4294967296
+        let noise = (chance / 65536).to_f32() / 32768.0 - 1.0
+        let fade = 1.0 - part
+        let x: f32 = 0.0
+        let loud: f32 = fade * fade
+        if kind == SOUND_SWEEP {
+            soft += (noise - soft) * (0.08 + 0.45 * part)
+            x = soft
+            loud = std.f32.sin(std.f32.PI * part)
+        } else if kind == SOUND_HIT {
+            x = 0.6 * noise + 0.5 * tone(t, long, 900.0 * pitch, 500.0 * pitch)
+        } else if kind == SOUND_HEAVY {
+            soft += (noise - soft) * 0.1
+            x = tone(t, long, 130.0, 55.0) + 0.6 * soft
+        } else if kind == SOUND_KILL {
+            soft += (noise - soft) * (0.35 - 0.25 * part) * pitch
+            x = 1.6 * soft + 0.5 * tone(t, long, 320.0 * pitch, 70.0 * pitch)
+        } else if kind == SOUND_DASH {
+            soft += (noise - soft) * (0.03 + 0.4 * part)
+            // A rising whoosh, then the thump of the landing.
+            if part < 0.7 {
+                x = soft
+                loud = part / 0.7
+            } else {
+                x = tone(t, long, 90.0, 60.0)
+                loud = (1.0 - part) / 0.3
+            }
+        } else if kind == SOUND_FLARE {
+            let wobble = 0.6 + 0.4 * tone(t, long, 30.0, 22.0)
+            x = (tone(t, long, 165.0, 105.0) + 0.5 * tone(t, long, 330.0, 210.0)
+                + 0.25 * tone(t, long, 495.0, 315.0)) * wobble
+            loud = fade
+        } else if kind == SOUND_READY {
+            x = if part < 0.45 { tone(t, long, 660.0, 660.0) } else { tone(t, long, 990.0, 990.0) }
+            loud = fade
+        } else if kind == SOUND_HURT {
+            x = tone(t, long, 950.0, 320.0) + 0.3 * tone(t, long, 1900.0, 640.0)
+        } else {
+            let wobble = 0.6 + 0.4 * tone(t, long, 20.0, 12.0)
+            x = (tone(t, long, 210.0, 70.0) + 0.4 * tone(t, long, 420.0, 140.0)) * wobble
+            loud = fade
+        }
+        // A short fade in, so that nothing clicks.
+        let rise = std.f32.min(1.0, t / 0.004)
+        let sample = x * loud * rise
+        loudest = std.f32.max(loudest, std.f32.abs(sample))
+        out.push(sample)
+    }
+    let scale: f32 = if loudest > 0.0 { level(kind) / loudest } else { 0.0 }
+    for i in 0..out.len() {
+        out[i] = out[i] * scale
+    }
+    out[count - 1] = 0.0
+    out
+}
+
+/// A sound to start now: which, how loud and how fast it is played.
+@derive(Copy)
+pub struct Start {
+    pub kind: u32
+    pub variant: u32
+    pub gain: f32
+    pub rate: f32
+}
+
+@derive(Copy)
+pub struct Voice {
+    pub kind: u32
+    pub ends: f64
+}
+
+@derive(Copy)
+pub struct Began {
+    pub kind: u32
+    pub at: f64
+}
+
+@derive(Copy)
+pub struct Wanted {
+    pub kind: u32
+    pub rate: f32
+}
+
+pub struct Voices {
+    /// Turned off and on by one key.
+    pub on: bool
+    /// The first click or key has come; before it the page may make no sound.
+    pub heard: bool
+    pub now: f64
+    pub wanted: Vec<Wanted>
+    pub playing: Vec<Voice>
+    pub began: Vec<Began>
+    /// Starts so far, which picks the variant and the slight change of pitch.
+    pub count: u32
+}
+
+pub fn Voices.new() -> Voices {
+    Voices { on: true, heard: false, now: 0.0, wanted: [], playing: [], began: [], count: 0 }
+}
+
+pub fn Voices.unlock(mut v: Voices) {
+    v.heard = true
+}
+
+/// Off and on again; answers whether it is on now.
+pub fn Voices.toggle(mut v: Voices) -> bool {
+    v.on = !v.on
+    v.wanted.clear()
+    v.playing.clear()
+    v.on
+}
+
+priv fn Voices.want(mut v: Voices, kind: u32, rate: f32) {
+    // No picture can start more than this of everything together.
+    if v.wanted.len() < 64 { v.wanted.push(Wanted { kind: kind, rate: rate }) }
+}
+
+priv fn enemy(kind: u32) -> bool {
+    kind == SOUND_HIT || kind == SOUND_HEAVY || kind == SOUND_KILL
+}
+
+/// What one tick's happenings sound like. `ready` says the flare has become
+/// ready in it.
+pub fn Voices.hear(mut v: Voices, events: [rules.Event], ready: bool) {
+    if !v.on || !v.heard { return }
+    let falls: u32 = 0
+    for e in events {
+        if e.kind == rules.FALL { falls += 1 }
+    }
+    // Bob's own first, so that a long list of hits never crowds them out.
+    if ready { v.want(SOUND_READY, 1.0) }
+    for e in events {
+        if e.kind == rules.SWEPT { v.want(SOUND_SWEEP, 1.0) }
+        if e.kind == rules.DASHED { v.want(SOUND_DASH, 1.0) }
+        if e.kind == rules.FLARED { v.want(SOUND_FLARE, 1.0) }
+        if e.kind == rules.HURT { v.want(SOUND_HURT, 1.0) }
+        if e.kind == rules.FELL { v.want(SOUND_DOWN, 1.0) }
+    }
+    // Many kills at once are one, lower and louder.
+    if falls >= MANY { v.want(SOUND_KILL, 0.75) }
+    for e in events {
+        if e.kind == rules.HIT { v.want(if e.b == 1 { SOUND_HEAVY } else { SOUND_HIT }, 1.0) }
+        if e.kind == rules.FALL && falls < MANY { v.want(SOUND_KILL, 1.0) }
+    }
+}
+
+/// How many of the sounds now playing are the enemies'.
+pub fn Voices.enemy_voices(v: Voices) -> u64 {
+    let n: u64 = 0
+    for p in v.playing {
+        if enemy(p.kind) { n += 1 }
+    }
+    n
+}
+
+priv fn Voices.begun(v: Voices, kind: u32) -> u32 {
+    let n: u32 = 0
+    for b in v.began {
+        if b.kind == kind { n += 1 }
+    }
+    n
+}
+
+/// `dt` seconds after the last picture: the sounds that start in this one.
+pub fn Voices.pick(mut v: Voices, dt: f32) -> Vec<Start> {
+    v.now += dt.to_f64()
+    let playing: Vec<Voice> = []
+    for p in v.playing {
+        if p.ends > v.now { playing.push(p) }
+    }
+    v.playing = move playing
+    let began: Vec<Began> = []
+    for b in v.began {
+        if v.now - b.at < STARTS_WITHIN { began.push(b) }
+    }
+    v.began = move began
+
+    let out: Vec<Start> = []
+    let enemies = v.enemy_voices()
+    for w in v.wanted {
+        if v.playing.len() >= MAX_VOICES { break }
+        if enemy(w.kind) && enemies >= MAX_ENEMY_VOICES { continue }
+        if v.begun(w.kind) >= MOST_STARTS { continue }
+        let variant = v.count % sound_variants(w.kind)
+        v.count = (v.count + 1) % 1000000
+        let rate = w.rate * (0.96 + 0.02 * (v.count % 5).to_f32())
+        let gain: f32 = if w.rate < 1.0 { 1.0 } else { 0.8 }
+        v.began.push(Began { kind: w.kind, at: v.now })
+        v.playing.push(Voice { kind: w.kind, ends: v.now + (sound_seconds(w.kind) / rate).to_f64() })
+        if enemy(w.kind) { enemies += 1 }
+        out.push(Start { kind: w.kind, variant: variant, gain: gain, rate: rate })
+    }
+    v.wanted.clear()
+    out
+}

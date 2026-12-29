@@ -76,6 +76,18 @@ changing code; its rules `R1` onwards name the check for each.
   `user-data/play-profile`. Checks use any free port and a throwaway profile.
 - **Chrome check.** `node tools/play_check.mjs open` drives the built game,
   `move` plays it with real pointer and keys; `keep` proves that stopping play loses nothing stored. Run by hand, not gates.
+- **Feel check.** `node tools/check-feel.mjs smooth | feedback | events`, by
+  hand. `smooth` opens a visible window three times and needs an unlocked screen
+  and a Mac that is not busy. Its arena (`?measure=1`, `rules.start_measure`) has
+  280 enemies, two in three too tough to fall, and a Bob nothing can harm. The
+  sound key is `M`; the reduced-motion setting of the Mac stops the shake.
+  Measured before the effects on 29 December 2026 (M5 Max, AC power, 120 Hz,
+  3,200 by 2,000 pixels): 120 pictures a second, 99th percentile 10.3 ms,
+  enemies in view never under 152. With them, the
+  same day: 120, 99th percentile 10.3 ms, lowest 152 or more in view in the runs that passed, 0.2 ms of our
+  code a picture (median), 15 hit pauses and about 280 sounds in 20 s; aim 120
+  met. Another program's load can make Chrome's visible window stall for 0.2 s at
+  a time, on an empty page too; such a run says nothing about the game.
 - **No online build, on purpose.** If a Dark Army resync brings
   `.github/workflows/` back, remove it again.
 - **Planning check.** The preflight still holds template checks about money and

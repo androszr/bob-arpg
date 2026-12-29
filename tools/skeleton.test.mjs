@@ -414,7 +414,9 @@ const RULES_NAMES = new Set(['start', 'start_heap', 'step', 'Order', 'World', 'f
   // The fight: the arena without enemies, what the view reads, and its numbers.
   'start_quiet', 'Enemy', 'ANT', 'WASP', 'BEETLE', 'WARNING', 'STRIKING', 'enemy_radius', 'SWEEP_REACH',
   'SWEEP_SLOW', 'RISE_AT', 'CONTROL_AT', 'SWEPT', 'FLARED', 'FALL', 'FELL', 'ROSE',
-  'DASHED']);
+  'DASHED',
+  // What the feel and the sound read of a tick, and the measuring arena.
+  'Event', 'HIT', 'HURT', 'start_measure']);
 
 const reaches = (project) => lines(project, DRAWING, (line) => {
   for (const [, name] of line.matchAll(/\brules\.(\w+)/g)) {
@@ -528,7 +530,7 @@ test('R7 planted: a nested mut argument; a plain one is fine', () => {
 
 // The loader may call only these, so it cannot drive the rules.
 const LOADER_EXPORTS = new Set(['__wasm_call_ctors', 'blood_alloc', 'memory', 'scene_open', 'scene_frame',
-  'scene_ask', 'scene_input', 'scene_state']);
+  'scene_ask', 'scene_input', 'scene_state', 'sound_bank']);
 const LOADER = /^web\/.*\.(js|html)$/;
 
 function loaderFaults(project) {

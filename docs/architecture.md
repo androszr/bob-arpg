@@ -148,7 +148,7 @@ Blood's memory layout. Rules take and give whole numbers. Positions are in
 | Save bytes | rules and app | loader, browser storage | between places | our own versioned bytes |
 | Settings | drawing and app | loader, browser storage | when changed | kept apart from the save |
 | Drawing orders | drawing and app | loader | every picture | `scene_frame` writes parts, each a kind and a length: kit orders (`web.GpuBuf`), gap orders, or a fact to count |
-| Sound orders | drawing and app | loader | when something sounds | flat list: which sound, how loud, where |
+| Sound orders | drawing and app | loader | when something sounds | a part of the frame: for each start the sound, its variant, how loud and how fast; the samples are made once at load by the export `sound_bank` (`src/web/sound.blood`, `web/sound.js`) |
 | Counts of use | drawing and app | loader | when something happens | a part of the frame: a code and a whole number; counted on this Mac only. An import into the browser file was not used: the linker flag it needs breaks the native test build |
 
 Recordings are read only by `src/rules/replay.blood`: the Blood tests, the native
@@ -183,6 +183,15 @@ a change to a number that changes a fight changes that name.
 - A short hold on a heavy hit delays ticks in real time. It never changes what a
   tick computes.
 
+Feel lives outside the rules. `src/web/feel.blood` and `src/web/sound.blood`
+read the events of each tick (`rules.World.events`) and write nothing back; their
+chance is their own. A hold (50 ms, at most one in 0.25 s and 100 ms in any
+second) is `Clock.hold`: the clock lets that much picture time go by with no tick
+and never makes it up, so no tick is skipped or changed, and a press made
+meanwhile goes to the next one. `node tools/check-feel.mjs feedback` shows in
+Chrome that a recording of such a fight plays to the same state by the rules
+alone.
+
 At 120 pictures a second one picture has 8.3 ms. The processor and the graphics
 chip work side by side, so each has that time. The hard floor is 60 pictures a
 second with at least 100 enemies on the picture; 120 is the aim.
@@ -192,7 +201,7 @@ second with at least 100 enemies on the picture; 120 is the aim.
 | Rules | processor | 2.0 | target; step 03's run used step 02's rules, 0.169 ms median for 300 moving bodies, with no fighting |
 | Preparing the picture | processor | 1.0 | target; step 03 measured 0.3 ms median for all Blood work of a picture at 300 bodies |
 | Drawing orders | processor | 1.0 | target; step 03 measured 0.1 ms median to hand them over |
-| Sound and input | processor | 0.5 | target; not built |
+| Sound and input | processor | 0.5 | target; built in step 10, not timed apart: all Blood work of a picture, sound picking included, is what `node tools/check-feel.mjs smooth` prints |
 | Left free for the browser | processor | 3.8 | target; what the other shares leave |
 | Graphics chip, whole picture | graphics chip | 6.5 | target; the chip's time was not read; step 03 finished whole pictures of today's scene at 170.3 to 380.8 a second with no rate limit, at 3,200 by 2,000 pixels |
 
