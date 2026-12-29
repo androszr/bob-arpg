@@ -384,7 +384,7 @@ warnings, then finds, then enemies, then the background.
 
 | Part | Made by | Where it will live | Origin and licence |
 |---|---|---|---|
-| Bob's body and moves | the person's pixels, turned into shapes by our code | `src/web/bob/` (pictures and a note of where they came from), `src/web/bob.blood` | the person's own pictures, given 28 December 2026; before the game is shown in public the person checks that Bob may be used |
+| Bob's body and moves | the person's pixels, turned into shapes by our code | `src/web/bob/` (pictures and a note of where they came from), `src/web/bob.blood` | the person's own pictures, given 28 December 2026; on 29 December 2026 the person allowed them to be public |
 | Bob's back | our own code | `src/web/bob.blood` | our own, in his grid |
 | Sword and tongue | our own code | `src/web/bob.blood` | our own, in his grid |
 | Ant, wasp, beetle | our own code | `src/web/shapes.blood` | our own |

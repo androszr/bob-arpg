@@ -123,7 +123,9 @@ coding.
 7. **Number conversions wrap silently**, so clamp before converting.
 8. **Expected replay answers change only with a stated reason.**
 9. **Desktop Chrome only.** There is no mobile behaviour.
-10. **Nothing leaves this Mac.** No push, no deploy, no publishing.
+10. **Nothing leaves this Mac.** No push, no deploy, no publishing. The one
+    exception: a Lead pushes `main` to `bob-arpg` on the person's word; no agent
+    and no autopilot ever pushes or publishes.
 11. **Nothing is installed beyond the approved list** (the goal's
     `approvals.md`). Anything else is the person's to decide.
 12. **The world is our own:** no names, characters or art from Diablo, and
