@@ -52,13 +52,53 @@ pub struct Player {
     pub pressed_at: u32
     pub way_x: i32
     pub way_y: i32
+    pub life: i32
+    pub tide: i32
+    /// Ticks until he can be hurt again, and ticks he cannot be hurt at all.
+    pub hurt_wait: u32
+    pub unharmed: u32
+    /// Fallen, and how many ticks ago.
+    pub down: bool
+    pub down_for: u32
+    /// Where the pointer last was on the ground.
+    pub point_x: i32
+    pub point_y: i32
+    /// Shift and the right button.
+    pub stand: bool
+    pub flare_held: bool
+    pub aim_x: i32
+    pub aim_y: i32
+    /// Ticks since the running sweep and flare began; IDLE for none.
+    pub swing_t: u32
+    pub flare_t: u32
+    pub sweep_wait: u32
+    pub flare_wait: u32
+    /// Ticks a press that came too early is still remembered.
+    pub sweep_buf: u32
+    pub flare_buf: u32
+    /// The way of the running sweep, about UNIT long, and its own number.
+    pub swing_x: i32
+    pub swing_y: i32
+    pub swing_use: u32
+    /// Attacking an enemy: which, which one the press began on, and whether a
+    /// sweep has started since.
+    pub hunting: bool
+    pub foe: u32
+    pub asked: u32
+    pub swung: bool
 }
+
+pub const IDLE: u32 = 1000
 
 pub fn Player.at(x: i32, y: i32) -> Player {
     Player {
         x: x, y: y, prev_x: x, prev_y: y, face_x: 0, face_y: UNIT, goal_x: x, goal_y: y,
         running: false, held: false, dashing: false, dash_left: 0, dash_x: 0, dash_y: 0,
         ready_at: 0, pressed: false, pressed_at: 0, way_x: 0, way_y: 0,
+        life: HERO_LIFE, tide: 0, hurt_wait: 0, unharmed: 0, down: false, down_for: 0,
+        point_x: x, point_y: y, stand: false, flare_held: false, aim_x: x, aim_y: y,
+        swing_t: IDLE, flare_t: IDLE, sweep_wait: 0, flare_wait: 0, sweep_buf: 0, flare_buf: 0,
+        swing_x: 0, swing_y: UNIT, swing_use: 0, hunting: false, foe: 0, asked: 0, swung: false,
     }
 }
 
@@ -92,7 +132,7 @@ pub fn free_spot(x: i32, y: i32, posts: [Post]) -> Vec2 {
     at
 }
 
-priv fn face(mut p: Player, dx: i32, dy: i32) {
+pub fn face(mut p: Player, dx: i32, dy: i32) {
     let far = length(dx, dy)
     if far == 0 { return }
     p.face_x = (dx.to_i64() * UNIT.to_i64() / far.to_i64()).to_i32()
@@ -102,7 +142,37 @@ priv fn face(mut p: Player, dx: i32, dy: i32) {
 /// Takes what was asked of Bob for the tick `tick`.
 pub fn take(mut p: Player, order: Order, tick: u32, posts: [Post]) {
     p.held = order.held
+    p.stand = order.stand
+    p.flare_held = order.flare_held
     if !order.stay {
+        p.point_x = order.x
+        p.point_y = order.y
+    }
+    if p.down { return }
+    if order.flare || order.flare_held {
+        p.aim_x = order.aim_x
+        p.aim_y = order.aim_y
+    }
+    if order.flare { p.flare_buf = SKILL_EARLY }
+    if order.foe != 0 {
+        // A click asks again; a held press asks once.
+        if order.foe != p.asked || !order.held {
+            p.asked = order.foe
+            p.foe = order.foe
+            p.hunting = true
+            p.swung = false
+        }
+    } else {
+        p.asked = 0
+        if !order.stay {
+            p.hunting = false
+            p.foe = 0
+        }
+    }
+    if order.stand {
+        p.running = false
+        if !order.stay && !order.held { p.sweep_buf = SKILL_EARLY }
+    } else if !order.stay {
         let spot = free_spot(order.x, order.y, posts)
         p.goal_x = spot.x
         p.goal_y = spot.y
@@ -174,8 +244,8 @@ priv fn run_on(mut p: Player, speed: i32, posts: [Post]) {
     }
 }
 
-/// One tick of Bob's movement.
-pub fn move_player(mut p: Player, tick: u32, tune: Tune, posts: [Post]) {
+/// One tick of Bob's movement, running at `speed` when he runs.
+pub fn move_player(mut p: Player, tick: u32, tune: Tune, speed: i32, posts: [Post]) {
     p.prev_x = p.x
     p.prev_y = p.y
     p.dashing = false
@@ -184,6 +254,6 @@ pub fn move_player(mut p: Player, tick: u32, tune: Tune, posts: [Post]) {
     if p.dash_left > 0 {
         dash_on(mut p, tune, posts)
     } else if p.running {
-        run_on(mut p, tune.run_speed, posts)
+        run_on(mut p, speed, posts)
     }
 }

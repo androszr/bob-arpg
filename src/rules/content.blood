@@ -5,7 +5,7 @@ namespace rules
 // what a recording reaches changes MOVE_CONTENT.
 
 /// The set of numbers a recording of a scene with Bob was made with.
-pub const MOVE_CONTENT: str = "move-1"
+pub const MOVE_CONTENT: str = "fight-1"
 
 pub const HERO_RADIUS: i32 = 430
 /// 9.0 m a second.
@@ -17,6 +17,111 @@ pub const DASH_TICKS: u32 = 10
 pub const DASH_WAIT: u32 = 25
 /// How long a dash pressed too early is remembered.
 pub const DASH_EARLY: u32 = 6
+
+// The sweep, the flare and Bob's life (docs/fight.md, "Skills" and "Hits and
+// damage"). A width is the cosine of its half, in 1/1024.
+
+pub const SWEEP_REACH: i32 = 3430
+/// 200 degrees wide.
+pub const SWEEP_COS: i32 = -178
+pub const SWEEP_WINDUP: u32 = 3
+pub const SWEEP_ACTIVE: u32 = 2
+/// From the first tick of one sweep to the first tick of the next.
+pub const SWEEP_WAIT: u32 = 15
+/// The first ticks of a sweep, run at half speed.
+pub const SWEEP_SLOW: u32 = 10
+pub const SWEEP_LOW: i32 = 14
+pub const SWEEP_HIGH: i32 = 20
+pub const SWEEP_PUSH: i32 = 358
+
+pub const FLARE_REACH: i32 = 6349
+pub const FLARE_WINDUP: u32 = 6
+/// Wind-up, the one active tick and the recovery.
+pub const FLARE_TICKS: u32 = 21
+pub const FLARE_WAIT: u32 = 240
+pub const FLARE_LOW: i32 = 26
+pub const FLARE_HIGH: i32 = 36
+pub const FLARE_PUSH: i32 = 2048
+
+/// How long a sweep or a flare pressed too early is remembered.
+pub const SKILL_EARLY: u32 = 6
+
+pub const TIDE_FULL: i32 = 1000
+pub const TIDE_A_FALL: i32 = 12
+
+pub const HERO_LIFE: i32 = 100
+/// He is hurt at most once in this many ticks.
+pub const HURT_WAIT: u32 = 24
+pub const HEAVY_CHANCE: i32 = 15
+
+/// Ticks after life reaches 0: he stands at the start again, and has full
+/// control; and the last tick he cannot be hurt on.
+pub const RISE_AT: u32 = 36
+pub const CONTROL_AT: u32 = 60
+pub const SAFE_UNTIL: u32 = 120
+
+// The enemies (docs/fight.md, "Enemies").
+
+pub const ANT: u32 = 0
+pub const WASP: u32 = 1
+pub const BEETLE: u32 = 2
+
+pub const MAX_ENEMIES: u32 = 300
+/// At most this many warn or strike at once.
+pub const MAX_BUSY: u32 = 8
+/// An enemy keeps apart from at most this many neighbours.
+pub const MAX_NEAR: u32 = 6
+/// An enemy decides anew every this many ticks.
+pub const THINK_EVERY: u32 = 6
+/// The most the neighbours push an enemy in one tick.
+pub const PUSH_CAP: i32 = 160
+pub const WAKE_AT: i32 = 10240
+pub const STAGGER: u32 = 5
+
+pub const CHARGE_WARN: u32 = 36
+pub const CHARGE_TICKS: u32 = 42
+pub const CHARGE_STEP: i32 = 171
+pub const CHARGE_REST: u32 = 180
+pub const CHARGE_DAMAGE: i32 = 18
+pub const CHARGE_NEAR: i32 = 3072
+pub const CHARGE_FAR: i32 = 9216
+
+/// The numbers of one kind of enemy. `reach` is from its middle to Bob's edge;
+/// for a beetle these are the numbers of its butt.
+@derive(Copy)
+pub struct Stats {
+    pub life: i32
+    pub armour: i32
+    pub radius: i32
+    pub speed: i32
+    pub warn: u32
+    pub strike: u32
+    pub reach: i32
+    pub damage: i32
+    pub rest: u32
+}
+
+pub fn stats(kind: u32) -> Stats {
+    if kind == WASP {
+        return Stats { life: 40, armour: 0, radius: 430, speed: 85, warn: 21, strike: 11, reach: 1024, damage: 8, rest: 72 }
+    }
+    if kind == BEETLE {
+        return Stats { life: 65, armour: 4, radius: 512, speed: 63, warn: 24, strike: 9, reach: 1024, damage: 10, rest: 90 }
+    }
+    Stats { life: 26, armour: 0, radius: 369, speed: 102, warn: 18, strike: 9, reach: 819, damage: 6, rest: 60 }
+}
+
+pub fn enemy_life(kind: u32) -> i32 { stats(kind).life }
+
+pub fn enemy_radius(kind: u32) -> i32 { stats(kind).radius }
+
+// The arena's waves: a pack every PACK_EVERY ticks while fewer than PACKS_UNTIL
+// are alive, at least PACK_FAR from Bob.
+pub const PACK_EVERY: u32 = 45
+pub const PACKS_UNTIL: u32 = 150
+pub const PACK_LOW: i32 = 5
+pub const PACK_HIGH: i32 = 15
+pub const PACK_FAR: i32 = 14336
 
 /// The arena's round obstacles. Each leaves room for Bob to the next one and to
 /// the edge; the last is the thinnest. None stands within 8 m of the middle.

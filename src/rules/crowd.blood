@@ -39,11 +39,21 @@ pub struct Order {
     pub dash: bool
     pub aim_x: i32
     pub aim_y: i32
+    /// Shift is held: sweep toward (x, y) where he stands.
+    pub stand: bool
+    /// A press of the right button, and whether it is down.
+    pub flare: bool
+    pub flare_held: bool
+    /// The enemy the left press began on; 0 for the ground.
+    pub foe: u32
 }
 
 /// Run to (x, y).
 pub fn Order.to(x: i32, y: i32) -> Order {
-    Order { x: x, y: y, player: 0, held: false, stay: false, dash: false, aim_x: 0, aim_y: 0 }
+    Order {
+        x: x, y: y, player: 0, held: false, stay: false, dash: false, aim_x: 0, aim_y: 0,
+        stand: false, flare: false, flare_held: false, foe: 0,
+    }
 }
 
 @derive(Copy)
@@ -70,6 +80,30 @@ pub struct World {
     pub players: Vec<Player>
     pub posts: Vec<Post>
     pub tune: Tune
+    /// The fight (empty and unused in a crowd with no player). Enemies are in
+    /// the order of their numbers.
+    pub enemies: Vec<Enemy>
+    /// What happened in the newest tick, for the picture and the sound. Not part
+    /// of the fingerprint and nothing in the rules reads it.
+    pub events: Vec<Event>
+    pub seed: u64
+    /// Packs arrive, and a fall starts the arena again.
+    pub waves: bool
+    /// The streams of docs/fight.md: packs and fights.
+    pub rng_packs: std.rand.Rng
+    pub rng_fight: std.rand.Rng
+    pub next_id: u32
+    pub next_pack: u32
+    pub pack_no: u32
+    /// Sweeps and flares so far; each has its own number.
+    pub uses: u32
+    /// Where Bob starts and stands up.
+    pub start_x: i32
+    pub start_y: i32
+    /// Kept to reuse its memory: the grid of neighbours. `most_near` is the most
+    /// neighbours any enemy used in the newest tick.
+    pub grid: Grid
+    pub most_near: u32
 }
 
 /// `count` bodies placed by the seeded generator all over the arena. The goal
@@ -104,22 +138,56 @@ priv fn place(seed: u64, count: u32, heap: bool) -> World {
     }
     World {
         tick: 0, rng: rng, goal_x: ARENA / 2, goal_y: ARENA / 2, bodies: bodies,
-        players: [], posts: [], tune: Tune.start(),
+        players: [], posts: [], tune: Tune.start(), enemies: [], events: [], seed: seed, waves: false,
+        rng_packs: stream(seed, 1), rng_fight: stream(seed, 2), next_id: 1, next_pack: 0, pack_no: 0,
+        uses: 0, start_x: ARENA / 2, start_y: ARENA / 2, grid: Grid.new(), most_near: 0,
     }
 }
 
-/// The arena: Bob in the middle of it, among its posts.
-pub fn start_arena(seed: u64) -> World {
+// Bob alone on the square at (x, y).
+priv fn scene(seed: u64, x: i32, y: i32) -> World {
     let world = start(seed, 0)
-    world.players.push(Player.at(ARENA / 2, ARENA / 2))
+    world.players.push(Player.at(x, y))
+    world.start_x = x
+    world.start_y = y
+    world
+}
+
+/// The arena: Bob in the middle of it, among its posts, with packs arriving.
+pub fn start_arena(seed: u64) -> World {
+    let world = start_quiet(seed)
+    world.waves = true
+    world
+}
+
+/// The arena with no packs: for the checks of running and dashing.
+pub fn start_quiet(seed: u64) -> World {
+    let world = scene(seed, ARENA / 2, ARENA / 2)
     world.posts = arena_posts()
     world
 }
 
 /// The trial scene `run` of docs/fight.md: Bob at 5, 20 on bare ground.
 pub fn start_run(seed: u64) -> World {
-    let world = start(seed, 0)
-    world.players.push(Player.at(5 * UNIT, 20 * UNIT))
+    scene(seed, 5 * UNIT, 20 * UNIT)
+}
+
+/// The trial scene `swing`: Bob at 20, 20 on bare ground.
+pub fn start_swing(seed: u64) -> World {
+    scene(seed, 20 * UNIT, 20 * UNIT)
+}
+
+/// The trial scene `pack`: Bob at 17.75, 20 and twelve awake ants, numbered by
+/// east then south.
+pub fn start_pack(seed: u64) -> World {
+    let world = scene(seed, 18176, 20 * UNIT)
+    let easts: [i32; 4] = [26368, 27904, 29440, 30976]
+    let souths: [i32; 3] = [18944, 20480, 22016]
+    for x in easts {
+        for y in souths {
+            let _ = add_enemy(mut world, ANT, x, y)
+        }
+    }
     world
 }
 
@@ -133,7 +201,7 @@ pub fn step(mut world: World, orders: [Order]) {
             world.goal_y = clamp_i32(order.y.to_i64(), 0, ARENA)
         }
     } else {
-        move_players(mut world, orders)
+        fight(mut world, orders)
     }
     if !world.bodies.is_empty() {
         steer(mut world)
@@ -145,19 +213,6 @@ pub fn step(mut world: World, orders: [Order]) {
         }
     }
     world.tick += 1
-}
-
-priv fn move_players(mut world: World, orders: [Order]) {
-    let tick = world.tick
-    let tune = world.tune
-    for i in 0..world.players.len() {
-        let player = world.players[i]
-        for order in orders {
-            if order.player.to_u64() == i { take(mut player, order, tick, world.posts.view_of()) }
-        }
-        move_player(mut player, tick, tune, world.posts.view_of())
-        world.players[i] = player
-    }
 }
 
 priv fn steer(mut world: World) {
@@ -337,6 +392,31 @@ priv fn fingerprint_players(from: u64, world: World) -> u64 {
         h = mix(h, p.pressed_at.to_u64())
         h = mix_i32(h, p.way_x)
         h = mix_i32(h, p.way_y)
+        h = mix_i32(h, p.life)
+        h = mix_i32(h, p.tide)
+        h = mix(h, p.hurt_wait.to_u64())
+        h = mix(h, p.unharmed.to_u64())
+        h = mix_flag(h, p.down)
+        h = mix(h, p.down_for.to_u64())
+        h = mix_i32(h, p.point_x)
+        h = mix_i32(h, p.point_y)
+        h = mix_flag(h, p.stand)
+        h = mix_flag(h, p.flare_held)
+        h = mix_i32(h, p.aim_x)
+        h = mix_i32(h, p.aim_y)
+        h = mix(h, p.swing_t.to_u64())
+        h = mix(h, p.flare_t.to_u64())
+        h = mix(h, p.sweep_wait.to_u64())
+        h = mix(h, p.flare_wait.to_u64())
+        h = mix(h, p.sweep_buf.to_u64())
+        h = mix(h, p.flare_buf.to_u64())
+        h = mix_i32(h, p.swing_x)
+        h = mix_i32(h, p.swing_y)
+        h = mix(h, p.swing_use.to_u64())
+        h = mix_flag(h, p.hunting)
+        h = mix(h, p.foe.to_u64())
+        h = mix(h, p.asked.to_u64())
+        h = mix_flag(h, p.swung)
     }
     h = mix(h, world.posts.len())
     for post in world.posts {
@@ -347,5 +427,45 @@ priv fn fingerprint_players(from: u64, world: World) -> u64 {
     h = mix_i32(h, world.tune.run_speed)
     h = mix_i32(h, world.tune.dash_step)
     h = mix(h, world.tune.dash_ticks.to_u64())
-    mix(h, world.tune.dash_wait.to_u64())
+    h = mix(h, world.tune.dash_wait.to_u64())
+    fingerprint_fight(h, world)
+}
+
+priv fn fingerprint_fight(from: u64, world: World) -> u64 {
+    let h = mix_flag(from, world.waves)
+    h = mix(h, world.seed)
+    h = mix(h, world.rng_packs.state)
+    h = mix(h, world.rng_fight.state)
+    h = mix(h, world.next_id.to_u64())
+    h = mix(h, world.next_pack.to_u64())
+    h = mix(h, world.pack_no.to_u64())
+    h = mix(h, world.uses.to_u64())
+    h = mix_i32(h, world.start_x)
+    h = mix_i32(h, world.start_y)
+    h = mix(h, world.enemies.len())
+    for e in world.enemies {
+        h = mix(h, e.id.to_u64())
+        h = mix(h, e.kind.to_u64())
+        h = mix_i32(h, e.x)
+        h = mix_i32(h, e.y)
+        h = mix_i32(h, e.prev_x)
+        h = mix_i32(h, e.prev_y)
+        h = mix_i32(h, e.face_x)
+        h = mix_i32(h, e.face_y)
+        h = mix_i32(h, e.vel_x)
+        h = mix_i32(h, e.vel_y)
+        h = mix_i32(h, e.life)
+        h = mix(h, e.state.to_u64())
+        h = mix(h, e.timer.to_u64())
+        h = mix_flag(h, e.charging)
+        h = mix_flag(h, e.charge_hit)
+        h = mix(h, e.rest.to_u64())
+        h = mix(h, e.charge_rest.to_u64())
+        h = mix(h, e.stagger.to_u64())
+        h = mix(h, e.flash.to_u64())
+        h = mix(h, e.struck_by.to_u64())
+        h = mix(h, e.pack.to_u64())
+        h = mix_flag(h, e.awake)
+    }
+    h
 }

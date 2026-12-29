@@ -34,6 +34,14 @@ pub struct Asked {
     pub ax: i32
     @std.Json(default)
     pub ay: i32
+    @std.Json(default)
+    pub stand: bool
+    @std.Json(default)
+    pub flare: bool
+    @std.Json(default)
+    pub flare_held: bool
+    @std.Json(default)
+    pub foe: u32
 }
 
 @derive(std.Json)
@@ -47,7 +55,7 @@ pub struct Recording {
     pub format: u32
     @std.Json(default)
     pub name: str
-    /// "crowd" (or left out), "arena" or "run".
+    /// "crowd" (or left out), "arena", "quiet", "run", "swing" or "pack".
     @std.Json(default)
     pub scene: str
     pub seed: str
@@ -101,7 +109,8 @@ pub fn read(bytes: [u8]) -> Recording fails { ReplayError } {
     if file.scene.is_empty() { file.scene = "crowd" }
     let numbers = if file.scene == "crowd" {
         CONTENT
-    } else if file.scene == "arena" || file.scene == "run" {
+    } else if file.scene == "arena" || file.scene == "quiet" || file.scene == "run" || file.scene == "swing"
+        || file.scene == "pack" {
         MOVE_CONTENT
     } else {
         fail refused(10, "a scene these rules do not know")
@@ -142,20 +151,48 @@ priv fn seed_of(text: str) -> u64 fails { ReplayError } {
     }
 }
 
-/// Plays a recording and returns the fingerprint at tick 0, every EVERY ticks,
-/// the last tick, and every other tick the file lists.
-pub fn play(bytes: [u8]) -> Vec<Reached> fails { ReplayError } {
-    let file = read(bytes)?
+/// The state a recording starts from.
+pub fn begin(file: Recording) -> World fails { ReplayError } {
     let seed = seed_of(file.seed)?
-    let world = if file.scene == "arena" {
+    if file.scene == "arena" {
         start_arena(seed)
+    } else if file.scene == "quiet" {
+        start_quiet(seed)
     } else if file.scene == "run" {
         start_run(seed)
+    } else if file.scene == "swing" {
+        start_swing(seed)
+    } else if file.scene == "pack" {
+        start_pack(seed)
     } else if file.heap {
         start_heap(seed, file.bodies)
     } else {
         start(seed, file.bodies)
     }
+}
+
+/// Fills `orders` with what the recording asks at `tick`, from `next` on, and
+/// answers where the following tick's inputs begin.
+pub fn orders_at(file: Recording, tick: u32, next: u64, mut orders: Vec<Order>) -> u64 {
+    let at = next
+    orders.clear()
+    while at < file.inputs.len() && file.inputs[at].tick == tick {
+        let asked = file.inputs[at]
+        orders.push(Order {
+            x: asked.x, y: asked.y, player: asked.player, held: asked.held, stay: asked.stay,
+            dash: asked.dash, aim_x: asked.ax, aim_y: asked.ay, stand: asked.stand, flare: asked.flare,
+            flare_held: asked.flare_held, foe: asked.foe,
+        })
+        at += 1
+    }
+    at
+}
+
+/// Plays a recording and returns the fingerprint at tick 0, every EVERY ticks,
+/// the last tick, and every other tick the file lists.
+pub fn play(bytes: [u8]) -> Vec<Reached> fails { ReplayError } {
+    let file = read(bytes)?
+    let world = begin(file)?
 
     let reached: Vec<Reached> = []
     let orders: Vec<Order> = []
@@ -168,15 +205,7 @@ pub fn play(bytes: [u8]) -> Vec<Reached> fails { ReplayError } {
             reached.push(Reached { tick: tick, fingerprint: fingerprint(world) })
         }
         if tick == file.ticks { break }
-        orders.clear()
-        while next_input < file.inputs.len() && file.inputs[next_input].tick == tick {
-            let asked = file.inputs[next_input]
-            orders.push(Order {
-                x: asked.x, y: asked.y, player: asked.player, held: asked.held, stay: asked.stay,
-                dash: asked.dash, aim_x: asked.ax, aim_y: asked.ay,
-            })
-            next_input += 1
-        }
+        next_input = orders_at(file, tick, next_input, mut orders)
         step(mut world, orders)
     }
     reached

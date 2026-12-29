@@ -14,16 +14,24 @@ pub const RECORD_UNTIL: u8 = 4
 /// Recording stops after thirty minutes; the game goes on.
 pub const RECORD_TICKS: u32 = 108000
 
-pub fn head_line(seed: u64) -> str {
-    "\"format\":1,\"name\":\"live\",\"scene\":\"arena\",\"content\":\"${rules.MOVE_CONTENT}\",\"seed\":\"$seed\",\"bodies\":0"
+pub fn head_line(seed: u64, scene: str) -> str {
+    "\"format\":1,\"name\":\"live\",\"scene\":\"$scene\",\"content\":\"${rules.MOVE_CONTENT}\",\"seed\":\"$seed\",\"bodies\":0"
 }
 
 pub fn input_line(tick: u32, o: rules.Order) -> str {
     let out = "{\"tick\":$tick,\"x\":${o.x},\"y\":${o.y}"
     if o.held { out.push(",\"held\":true") }
     if o.stay { out.push(",\"stay\":true") }
-    if o.dash {
-        out.push(",\"dash\":true,\"ax\":")
+    if o.stand { out.push(",\"stand\":true") }
+    if o.flare { out.push(",\"flare\":true") }
+    if o.flare_held { out.push(",\"flare_held\":true") }
+    if o.foe != 0 {
+        out.push(",\"foe\":")
+        std.text.push_u64(mut out, o.foe.to_u64())
+    }
+    if o.dash { out.push(",\"dash\":true") }
+    if o.dash || o.flare || o.flare_held {
+        out.push(",\"ax\":")
         std.text.push_i64(mut out, o.aim_x.to_i64())
         out.push(",\"ay\":")
         std.text.push_i64(mut out, o.aim_y.to_i64())

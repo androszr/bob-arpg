@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "name": "fight-death",
+  "scene": "arena",
+  "content": "fight-1",
+  "seed": "8",
+  "ticks": 1500,
+  "bodies": 0,
+  "inputs": [
+    {"tick":960,"x":23552,"y":20480,"held":true},
+    {"tick":1000,"x":22389,"y":22886,"held":true},
+    {"tick":1040,"x":19782,"y":23471,"held":true},
+    {"tick":1080,"x":17702,"y":21792,"held":true,"flare":true,"ax":17702,"ay":21792},
+    {"tick":1120,"x":17725,"y":19120,"held":true},
+    {"tick":1160,"x":19832,"y":17477,"held":true},
+    {"tick":1200,"x":22429,"y":18106,"held":true},
+    {"tick":1240,"x":23551,"y":20531,"held":true},
+    {"tick":1280,"x":22348,"y":22918,"held":true},
+    {"tick":1320,"x":19731,"y":23459,"held":true},
+    {"tick":1360,"x":17681,"y":21746,"held":true},
+    {"tick":1400,"x":17748,"y":19074,"held":true}
+  ],
+  "expect": [
+    {"tick":0,"fingerprint":"30065f8b67bdea0c"},
+    {"tick":300,"fingerprint":"cf9dbf9bd5de2246"},
+    {"tick":600,"fingerprint":"378e4e4674d78871"},
+    {"tick":900,"fingerprint":"6468e2141e82430a"},
+    {"tick":1200,"fingerprint":"da460327394690d3"},
+    {"tick":1500,"fingerprint":"83209a97b0946d5d"}
+  ]
+}

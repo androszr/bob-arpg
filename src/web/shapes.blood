@@ -8,6 +8,9 @@ pub const STRIDE: u64 = 7
 pub const KIND_BODY: f32 = 0.0
 pub const KIND_GLOW: f32 = 1.0
 pub const KIND_GROUND: f32 = 2.0
+/// Flat ink and bare paper, for the marks on the ground and the display.
+pub const KIND_INK: f32 = -1.0
+pub const KIND_PAPER: f32 = -2.0
 /// Half the width of the ground plane.
 pub const GROUND_HALF: f32 = 34.0
 
@@ -186,6 +189,93 @@ pub fn ant() -> Mesh {
         rod(mut m, at(0.31, 0.35, side * 0.05), at(0.54, 0.44, side * 0.19), 0.016, KIND_BODY)
         gem(mut m, at(0.335, 0.33, side * 0.085), 0.055, KIND_GLOW)
     }
+    m
+}
+
+/// A wasp about a metre long, its pale wings held wide: it stands on its own
+/// height above the ground.
+pub fn wasp() -> Mesh {
+    let m = Mesh.empty()
+    ball(mut m, at(-0.30, 0.0, 0.0), at(0.28, 0.14, 0.14), 5, 8, KIND_BODY)
+    ball(mut m, at(0.04, 0.0, 0.0), at(0.14, 0.12, 0.12), 4, 6, KIND_BODY)
+    ball(mut m, at(0.26, 0.02, 0.0), at(0.13, 0.13, 0.14), 4, 6, KIND_BODY)
+    rod(mut m, at(-0.55, -0.02, 0.0), at(-0.72, -0.10, 0.0), 0.03, KIND_BODY)
+    for flank in 0..2u32 {
+        let side: f32 = if flank == 0 { 1.0 } else { -1.0 }
+        rod(mut m, at(0.06, 0.10, side * 0.08), at(-0.02, 0.22, side * 0.62), 0.05, KIND_PAPER)
+        rod(mut m, at(-0.02, 0.08, side * 0.08), at(-0.34, 0.14, side * 0.48), 0.04, KIND_PAPER)
+        gem(mut m, at(0.35, 0.06, side * 0.09), 0.055, KIND_GLOW)
+    }
+    m
+}
+
+/// A beetle: a broad domed shell with one upward horn at the front. `dipped`
+/// lowers its head until the horn points ahead, just off the ground.
+pub fn beetle(dipped: bool) -> Mesh {
+    let head: f32 = if dipped { 0.20 } else { 0.34 }
+    let m = Mesh.empty()
+    ball(mut m, at(-0.12, 0.42, 0.0), at(0.52, 0.40, 0.48), 6, 10, KIND_BODY)
+    ball(mut m, at(0.42, head, 0.0), at(0.22, 0.20, 0.26), 4, 8, KIND_BODY)
+    let tip = if dipped { at(1.02, 0.16, 0.0) } else { at(0.72, 0.82, 0.0) }
+    rod(mut m, at(0.55, head + 0.06, 0.0), tip, 0.08, KIND_BODY)
+    for pair in 0..3u32 {
+        let from_x = 0.24 - 0.30 * pair.to_f32()
+        for flank in 0..2u32 {
+            let side: f32 = if flank == 0 { 1.0 } else { -1.0 }
+            rod(mut m, at(from_x, 0.30, side * 0.32), at(from_x + 0.06, 0.0, side * 0.60), 0.05, KIND_BODY)
+        }
+    }
+    for flank in 0..2u32 {
+        let side: f32 = if flank == 0 { 1.0 } else { -1.0 }
+        gem(mut m, at(0.58, head + 0.08, side * 0.14), 0.065, KIND_GLOW)
+    }
+    m
+}
+
+/// A flat ring of ink between two radii, `half` radians to each side of +x.
+pub fn band(inner: f32, outer: f32, half: f32) -> Mesh {
+    let m = Mesh.empty()
+    let steps: u32 = 40
+    let up = at(0.0, 1.0, 0.0)
+    for i in 0..steps {
+        let a = -half + 2.0 * half * i.to_f32() / steps.to_f32()
+        let b = -half + 2.0 * half * (i + 1).to_f32() / steps.to_f32()
+        let p = at(inner * std.f32.cos(a), 0.0, inner * std.f32.sin(a))
+        let q = at(outer * std.f32.cos(a), 0.0, outer * std.f32.sin(a))
+        let r = at(outer * std.f32.cos(b), 0.0, outer * std.f32.sin(b))
+        let t = at(inner * std.f32.cos(b), 0.0, inner * std.f32.sin(b))
+        vertex(mut m, p, up, KIND_INK)
+        vertex(mut m, r, up, KIND_INK)
+        vertex(mut m, q, up, KIND_INK)
+        vertex(mut m, p, up, KIND_INK)
+        vertex(mut m, t, up, KIND_INK)
+        vertex(mut m, r, up, KIND_INK)
+    }
+    close_part(mut m, 0, at(0.0, -1.0, 0.0))
+    m
+}
+
+/// The line of a charge: two ink edges `long` metres along +x, `half` to each
+/// side.
+pub fn strip(long: f32, half: f32) -> Mesh {
+    let m = Mesh.empty()
+    slab(mut m, 0.0, -0.01, half - 0.06, long, 0.0, half, KIND_INK)
+    slab(mut m, 0.0, -0.01, -half, long, 0.0, -half + 0.06, KIND_INK)
+    slab(mut m, long - 0.12, -0.01, -half, long, 0.0, half, KIND_INK)
+    m
+}
+
+/// A square of side 1 around its middle, lying flat.
+pub fn square(kind: f32) -> Mesh {
+    let m = Mesh.empty()
+    let up = at(0.0, 1.0, 0.0)
+    vertex(mut m, at(-0.5, 0.0, -0.5), up, kind)
+    vertex(mut m, at(-0.5, 0.0, 0.5), up, kind)
+    vertex(mut m, at(0.5, 0.0, 0.5), up, kind)
+    vertex(mut m, at(-0.5, 0.0, -0.5), up, kind)
+    vertex(mut m, at(0.5, 0.0, 0.5), up, kind)
+    vertex(mut m, at(0.5, 0.0, -0.5), up, kind)
+    close_part(mut m, 0, at(0.0, -1.0, 0.0))
     m
 }
 

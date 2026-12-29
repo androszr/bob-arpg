@@ -1,0 +1,404 @@
+namespace rules
+
+// One tick of the fight, in the order of docs/fight.md: inputs, Bob's movement,
+// his skills and their hits, falls, then the enemies. Also what happens to him
+// when he is hurt, falls and stands up again.
+
+pub const HIT: u32 = 1
+pub const FALL: u32 = 2
+pub const WARNED: u32 = 3
+pub const SWEPT: u32 = 4
+pub const FLARED: u32 = 5
+pub const DASHED: u32 = 6
+pub const HURT: u32 = 7
+/// Bob down, standing at the start again, and in control again.
+pub const FELL: u32 = 8
+pub const ROSE: u32 = 9
+pub const BACK: u32 = 10
+
+// No tick's list grows past this.
+priv const MAX_EVENTS: u64 = 512
+
+/// Something that happened in a tick. `a` and `b` depend on the kind: for a hit
+/// the damage and 1 when heavy; for a fall the enemy's kind; for a flare its
+/// radius; for a hurt the damage and the life left.
+@derive(Copy)
+pub struct Event {
+    pub kind: u32
+    pub id: u32
+    pub x: i32
+    pub y: i32
+    pub a: i32
+    pub b: i32
+}
+
+pub fn Event.of(kind: u32, id: u32, x: i32, y: i32, a: i32, b: i32) -> Event {
+    Event { kind: kind, id: id, x: x, y: y, a: a, b: b }
+}
+
+priv fn tell(mut world: World, event: Event) {
+    if world.events.len() < MAX_EVENTS { world.events.push(event) }
+}
+
+/// The stream `k` of an arena's seed (docs/fight.md, "Separate chance streams").
+pub fn stream(seed: u64, k: u64) -> std.rand.Rng {
+    std.rand.seeded(std.rand.splitmix_mix(seed ^ std.rand.splitmix_mix(k)))
+}
+
+/// Base roll plus what finds add, then the percentages, the heavy doubling, the
+/// armour, and at least 1.
+pub fn damage(roll: i32, added: i32, percent: i32, heavy: bool, armour: i32) -> i32 {
+    let amount = (roll + added) * (100 + percent) / 100
+    if heavy { amount *= 2 }
+    amount -= armour
+    if amount < 1 { return 1 }
+    amount
+}
+
+/// Whether a strike is heavy, with a chance in 100.
+pub fn heavy_roll(mut rng: std.rand.Rng, chance: i32) -> bool {
+    rng.range_i32(0, 100) < chance
+}
+
+/// Bob's run a tick with this tide: up to a fifth faster.
+pub fn tide_speed(speed: i32, tide: i32) -> i32 {
+    speed * (5 * TIDE_FULL + tide) / (5 * TIDE_FULL)
+}
+
+/// An enemy's blow on Bob.
+pub fn strike_hero(mut world: World, amount: i32) {
+    let p = world.players[0]
+    if p.down || p.dashing || p.unharmed > 0 || p.hurt_wait > 0 { return }
+    p.hurt_wait = HURT_WAIT
+    p.life = if p.life > amount { p.life - amount } else { 0 }
+    tell(mut world, Event.of(HURT, 0, p.x, p.y, amount, p.life))
+    if p.life == 0 {
+        p.down = true
+        p.down_for = 0
+        p.tide = 0
+        p.running = false
+        p.dash_left = 0
+        p.pressed = false
+        p.swing_t = IDLE
+        p.flare_t = IDLE
+        p.sweep_buf = 0
+        p.flare_buf = 0
+        p.hunting = false
+        p.foe = 0
+        tell(mut world, Event.of(FELL, 0, p.x, p.y, 0, 0))
+    }
+    world.players[0] = p
+}
+
+// An enemy loses life; its pack wakes; a fall fills the tide and heals 1.
+priv fn wound(mut world: World, i: u64, amount: i32, heavy: bool) {
+    let e = world.enemies[i]
+    if e.life <= 0 { return }
+    e.life -= amount
+    e.flash = STAGGER
+    world.enemies[i] = e
+    if !e.awake { wake_pack(mut world, e.pack) }
+    tell(mut world, Event.of(HIT, e.id, e.x, e.y, amount, if heavy { 1 } else { 0 }))
+    if e.life > 0 { return }
+    let p = world.players[0]
+    p.tide = if p.tide + TIDE_A_FALL > TIDE_FULL { TIDE_FULL } else { p.tide + TIDE_A_FALL }
+    if !p.down && p.life < HERO_LIFE { p.life += 1 }
+    world.players[0] = p
+    tell(mut world, Event.of(FALL, e.id, e.x, e.y, clamp_i32(e.kind.to_u64().to_i64(), 0, 2), 0))
+}
+
+/// The same for a given amount.
+pub fn hit_enemy(mut world: World, i: u64, amount: i32) {
+    wound(mut world, i, amount, false)
+}
+
+// Rolls and deals one strike, then pushes the struck straight away from Bob.
+priv fn strike_enemy(mut world: World, i: u64, low: i32, high: i32, push: i32) {
+    let roll = world.rng_fight.range_i32(low, high + 1)
+    let heavy = heavy_roll(mut world.rng_fight, HEAVY_CHANCE)
+    let e = world.enemies[i]
+    let p = world.players[0]
+    let amount = damage(roll, 0, 0, heavy, stats(e.kind).armour)
+    // A beetle takes 40 in 100 of a push, and does not stagger.
+    let beetle = e.kind == BEETLE
+    let by = if beetle { push * 40 / 100 } else { push }
+    let dx = e.x - p.x
+    let dy = e.y - p.y
+    let far = length(dx, dy)
+    let way = if far == 0 { Vec2 { x: p.swing_x, y: p.swing_y } } else { Vec2 { x: dx, y: dy } }
+    let long = if far == 0 { UNIT } else { far }
+    let at = Vec2 {
+        x: e.x + (way.x.to_i64() * by.to_i64() / long.to_i64()).to_i32(),
+        y: e.y + (way.y.to_i64() * by.to_i64() / long.to_i64()).to_i32(),
+    }
+    let _ = keep_clear(mut at, stats(e.kind).radius, world.posts.view_of())
+    e.x = at.x
+    e.y = at.y
+    if !beetle { e.stagger = STAGGER }
+    world.enemies[i] = e
+    wound(mut world, i, amount, heavy)
+}
+
+// Whether `e` is within the sweep's reach and arc from Bob, facing (fx, fy).
+priv fn in_arc(p: Player, e: Enemy, fx: i32, fy: i32) -> bool {
+    let dx = e.x - p.x
+    let dy = e.y - p.y
+    let far = length(dx, dy)
+    if far > SWEEP_REACH + enemy_radius(e.kind) { return false }
+    fx.to_i64() * dx.to_i64() + fy.to_i64() * dy.to_i64() >= SWEEP_COS.to_i64() * far.to_i64()
+}
+
+// The way from Bob to (x, y), about UNIT long; the way he faces when on him.
+priv fn way_to(p: Player, x: i32, y: i32) -> Vec2 {
+    let dx = x - p.x
+    let dy = y - p.y
+    let far = length(dx, dy)
+    if far <= HERO_RADIUS { return Vec2 { x: p.face_x, y: p.face_y } }
+    Vec2 {
+        x: (dx.to_i64() * UNIT.to_i64() / far.to_i64()).to_i32(),
+        y: (dy.to_i64() * UNIT.to_i64() / far.to_i64()).to_i32(),
+    }
+}
+
+// The place in the list of the living enemy with this number.
+priv fn find(enemies: [Enemy], id: u32) -> Option<u64> {
+    for i in 0..enemies.len() {
+        if enemies[i].id == id && enemies[i].life > 0 { return .Some(i) }
+    }
+    .None
+}
+
+// The living enemy nearest to (x, y); the lowest number of two as near.
+priv fn nearest(enemies: [Enemy], x: i32, y: i32) -> u32 {
+    let best: i32 = std.i32.MAX
+    let found: u32 = 0
+    for e in enemies {
+        if e.life <= 0 { continue }
+        let far = length(e.x - x, e.y - y)
+        if far < best {
+            best = far
+            found = e.id
+        }
+    }
+    found
+}
+
+priv fn start_sweep(mut world: World, mut p: Player, fx: i32, fy: i32) {
+    world.uses += 1
+    p.swing_use = world.uses
+    p.swing_x = fx
+    p.swing_y = fy
+    p.swing_t = 0
+    p.sweep_wait = SWEEP_WAIT
+    p.sweep_buf = 0
+    p.unharmed = 0
+    p.swung = true
+    face(mut p, fx, fy)
+    tell(mut world, Event.of(SWEPT, 0, p.x, p.y, fx, fy))
+}
+
+// Which skills begin this tick, and where a hunt takes him.
+priv fn choose(mut world: World, mut p: Player, dashing: bool) {
+    let can_flare = p.flare_t == IDLE && p.flare_wait == 0
+    if !dashing && can_flare && (p.flare_buf > 0 || p.flare_held) {
+        p.flare_t = 0
+        p.flare_buf = 0
+        p.swing_t = IDLE
+        p.unharmed = 0
+        let way = way_to(p, p.aim_x, p.aim_y)
+        face(mut p, way.x, way.y)
+    }
+    let ready = !dashing && p.flare_t == IDLE && p.sweep_wait == 0
+
+    if p.hunting {
+        let at = find(world.enemies.view_of(), p.foe)
+        if at.is_none() {
+            // The held press takes the nearest to the pointer; a click ends.
+            p.foe = if p.held { nearest(world.enemies.view_of(), p.point_x, p.point_y) } else { 0 }
+            at = find(world.enemies.view_of(), p.foe)
+            if at.is_none() {
+                p.hunting = false
+                if p.held {
+                    let spot = free_spot(p.point_x, p.point_y, world.posts.view_of())
+                    p.goal_x = spot.x
+                    p.goal_y = spot.y
+                    p.running = true
+                }
+            }
+        }
+        if at is .Some(i) {
+            let e = world.enemies[i]
+            if length(e.x - p.x, e.y - p.y) <= SWEEP_REACH + enemy_radius(e.kind) {
+                p.running = false
+                let way = way_to(p, e.x, e.y)
+                face(mut p, way.x, way.y)
+                if ready { start_sweep(mut world, mut p, way.x, way.y) }
+            } else {
+                p.goal_x = e.x
+                p.goal_y = e.y
+                p.running = true
+            }
+            if p.swung && !p.held {
+                p.hunting = false
+                p.running = false
+            }
+            return
+        }
+    }
+    if !ready { return }
+    let way = way_to(p, p.point_x, p.point_y)
+    if p.sweep_buf > 0 || (p.stand && p.held) {
+        start_sweep(mut world, mut p, way.x, way.y)
+    } else if p.held && !p.stand {
+        // Running with the button held, he sweeps what comes into the arc.
+        for e in world.enemies {
+            if e.life > 0 && in_arc(p, e, way.x, way.y) {
+                start_sweep(mut world, mut p, way.x, way.y)
+                break
+            }
+        }
+    }
+}
+
+// The hits of the running sweep and flare.
+priv fn skill_hits(mut world: World) {
+    let p = world.players[0]
+    if p.swing_t >= SWEEP_WINDUP && p.swing_t < SWEEP_WINDUP + SWEEP_ACTIVE {
+        for i in 0..world.enemies.len() {
+            let e = world.enemies[i]
+            if e.life <= 0 || e.struck_by == p.swing_use || !in_arc(p, e, p.swing_x, p.swing_y) { continue }
+            world.enemies[i].struck_by = p.swing_use
+            strike_enemy(mut world, i, SWEEP_LOW, SWEEP_HIGH, SWEEP_PUSH)
+        }
+    }
+    if p.flare_t != FLARE_WINDUP { return }
+    // Read again: the sweep's falls changed his tide and life.
+    let f = world.players[0]
+    let full = f.tide >= TIDE_FULL
+    let reach = if full { FLARE_REACH * 3 / 2 } else { FLARE_REACH }
+    if full { f.tide = 0 }
+    f.flare_wait = FLARE_WAIT - FLARE_WINDUP
+    world.players[0] = f
+    world.uses += 1
+    let use_no = world.uses
+    tell(mut world, Event.of(FLARED, 0, f.x, f.y, reach, 0))
+    for i in 0..world.enemies.len() {
+        let e = world.enemies[i]
+        if e.life <= 0 || length(e.x - f.x, e.y - f.y) > reach + enemy_radius(e.kind) { continue }
+        world.enemies[i].struck_by = use_no
+        strike_enemy(mut world, i, FLARE_LOW, FLARE_HIGH, FLARE_PUSH)
+    }
+}
+
+priv fn count_down(mut n: u32) {
+    if n > 0 { n -= 1 }
+}
+
+priv fn pass_time(mut p: Player) {
+    count_down(mut p.hurt_wait)
+    count_down(mut p.unharmed)
+    count_down(mut p.sweep_wait)
+    count_down(mut p.flare_wait)
+    count_down(mut p.sweep_buf)
+    count_down(mut p.flare_buf)
+    if p.swing_t < IDLE {
+        p.swing_t += 1
+        if p.swing_t >= SWEEP_WAIT { p.swing_t = IDLE }
+    }
+    if p.flare_t < IDLE {
+        p.flare_t += 1
+        if p.flare_t >= FLARE_TICKS { p.flare_t = IDLE }
+    }
+}
+
+// Bob as he stands up: new, but for what is still pressed and how long ago he
+// fell.
+priv fn risen(old: Player, mut p: Player) {
+    p.held = old.held
+    p.stand = old.stand
+    p.flare_held = old.flare_held
+    if old.held {
+        p.point_x = old.point_x
+        p.point_y = old.point_y
+    }
+    p.down = true
+    p.down_for = old.down_for
+    p.unharmed = SAFE_UNTIL - old.down_for
+}
+
+// Bob stands at the start again with full life. The arena is built again as for
+// a first start, with the same seed; only the run's clock and numbers, the
+// turned numbers, what is pressed and the fall's own count go on. A trial scene
+// keeps what stands in it, as a dungeon would.
+priv fn rise(mut world: World) {
+    let old = world.players[0]
+    if world.waves {
+        let next = start_arena(world.seed)
+        next.tick = world.tick
+        next.next_id = world.next_id
+        next.tune = world.tune
+        for event in world.events {
+            next.events.push(event)
+        }
+        world = move next
+    } else {
+        world.players[0] = Player.at(world.start_x, world.start_y)
+    }
+    let p = world.players[0]
+    risen(old, mut p)
+    world.players[0] = p
+    tell(mut world, Event.of(ROSE, 0, p.x, p.y, 0, 0))
+}
+
+/// One tick of a world with a player.
+pub fn fight(mut world: World, orders: [Order]) {
+    world.events.clear()
+    let tick = world.tick
+    let tune = world.tune
+    for i in 0..world.players.len() {
+        let p = world.players[i]
+        pass_time(mut p)
+        if p.down {
+            p.down_for += 1
+            if p.down_for >= CONTROL_AT {
+                p.down = false
+                // A button still held counts at once.
+                if p.held && !p.stand {
+                    let spot = free_spot(p.point_x, p.point_y, world.posts.view_of())
+                    p.goal_x = spot.x
+                    p.goal_y = spot.y
+                    p.running = true
+                }
+                tell(mut world, Event.of(BACK, 0, p.x, p.y, 0, 0))
+            }
+        }
+        for order in orders {
+            if order.player.to_u64() == i { take(mut p, order, tick, world.posts.view_of()) }
+        }
+        if p.down {
+            p.prev_x = p.x
+            p.prev_y = p.y
+            p.dashing = false
+            p.pressed = false
+        } else {
+            let starts = p.pressed && tick - p.pressed_at <= DASH_EARLY && p.dash_left == 0 && tick >= p.ready_at
+            choose(mut world, mut p, starts || p.dash_left > 0)
+            let speed = tide_speed(tune.run_speed, p.tide)
+            let slow = p.swing_t < SWEEP_SLOW || p.flare_t < FLARE_TICKS
+            let ready = p.ready_at
+            move_player(mut p, tick, tune, if slow { speed / 2 } else { speed }, world.posts.view_of())
+            if p.ready_at != ready {
+                // A dash cuts a sweep, and a flare before it fires.
+                p.swing_t = IDLE
+                p.flare_t = IDLE
+                tell(mut world, Event.of(DASHED, 0, p.x, p.y, 0, 0))
+            }
+        }
+        world.players[i] = p
+    }
+    if !world.players[0].down { skill_hits(mut world) }
+    move_enemies(mut world)
+    remove_fallen(mut world)
+    let hero = world.players[0]
+    if hero.down && hero.down_for == RISE_AT { rise(mut world) }
+}

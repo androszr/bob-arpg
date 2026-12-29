@@ -161,10 +161,102 @@ test "the straight run recording" {
 }
 
 test "each scene takes its own set of numbers" {
-    let arena = r#"{"format":1,"scene":"arena","content":"move-1","seed":"4","bodies":0,"ticks":5}"#
+    let arena = r#"{"format":1,"scene":"arena","content":"fight-1","seed":"4","bodies":0,"ticks":5}"#
     assert last_print(arena) != 0
     let old = r#"{"format":1,"scene":"arena","seed":"4","bodies":0,"ticks":5}"#
     assert refusal(old) == "made with other numbers than these rules hold"
     let odd = r#"{"format":1,"scene":"moon","seed":"4","bodies":0,"ticks":5}"#
     assert refusal(odd) == "a scene these rules do not know"
+}
+
+test "the sweep, pack, crowd and death recordings" {
+    provide { std.sys.Host } {
+        assert matches("replays/fight-swing.json")
+        assert matches("replays/fight-pack.json")
+        assert matches("replays/fight-crowd.json")
+        assert matches("replays/fight-death.json")
+    }
+}
+
+// What a recording of the fight holds: the most alive at once, the counts of
+// what happened, and how long the packs took from first hit to last fall.
+priv struct Tally {
+    most: u64
+    sweeps: u32
+    flares: u32
+    dashes: u32
+    falls: u32
+    downs: u32
+    rises: u32
+    falls_after_rising: u32
+    packs: u32
+    pack_ticks: u32
+}
+
+priv fn tally(path: str) -> Tally needs { std.sys.Fs } {
+    let t = Tally {
+        most: 0, sweeps: 0, flares: 0, dashes: 0, falls: 0, downs: 0, rises: 0, falls_after_rising: 0,
+        packs: 0, pack_ticks: 0,
+    }
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => Vec.new<u8>() }
+    let file = read(bytes.view_of()) catch { ReplayError { .. } => Recording.empty() }
+    let world = begin(file) catch { ReplayError { .. } => start(0, 0) }
+    let orders: Vec<Order> = []
+    let next: u64 = 0
+    // By pack number: when first struck, 0 for never.
+    let struck: Vec<u32> = Vec.filled(200, 0u32)
+    let done: Vec<bool> = Vec.filled(200, false)
+    for tick in 0..file.ticks {
+        next = orders_at(file, tick, next, mut orders)
+        step(mut world, orders)
+        if world.enemies.len() > t.most { t.most = world.enemies.len() }
+        for e in world.events {
+            if e.kind == SWEPT { t.sweeps += 1 }
+            if e.kind == FLARED { t.flares += 1 }
+            if e.kind == DASHED { t.dashes += 1 }
+            if e.kind == FELL { t.downs += 1 }
+            if e.kind == ROSE {
+                t.rises += 1
+                struck = Vec.filled(200, 0u32)
+                done = Vec.filled(200, false)
+            }
+            if e.kind == FALL {
+                t.falls += 1
+                if t.rises > 0 { t.falls_after_rising += 1 }
+            }
+        }
+        let alive: Vec<bool> = Vec.filled(200, false)
+        for foe in world.enemies {
+            if foe.pack >= 200 { continue }
+            let pack = foe.pack.to_u64()
+            alive[pack] = true
+            if foe.life < enemy_life(foe.kind) && struck[pack] == 0 { struck[pack] = tick }
+        }
+        for pack in 1..(world.pack_no.to_u64() + 1) {
+            if pack < 200 && !alive[pack] && struck[pack] > 0 && !done[pack] {
+                done[pack] = true
+                t.packs += 1
+                t.pack_ticks += tick - struck[pack]
+            }
+        }
+    }
+    t
+}
+
+test "the crowd recording holds a hundred, both skills and dashes" {
+    provide { std.sys.Host } {
+        let t = tally("replays/fight-crowd.json")
+        assert t.most >= 100
+        assert t.sweeps >= 20 && t.flares >= 3 && t.dashes >= 3 && t.falls >= 50
+        let mean = if t.packs == 0 { 0 } else { t.pack_ticks / t.packs }
+        let _ = dbg("crowd: most alive ${t.most}, ${t.packs} packs cleared, a pack takes $mean ticks, ${t.downs} falls of Bob")
+    }
+}
+
+test "the death recording falls, gets up and fights on" {
+    provide { std.sys.Host } {
+        let t = tally("replays/fight-death.json")
+        assert t.downs >= 1 && t.rises >= 1
+        assert t.falls_after_rising > 0
+    }
 }

@@ -1,0 +1,698 @@
+namespace rules
+
+// The fight of docs/fight.md, rule by rule (F6 to F19, F32, F33, F36 to F38,
+// F41, F42), with the helpers of move_tests.blood.
+
+// The bare square: Bob in the middle, no posts, nothing arriving.
+priv fn floor() -> World {
+    start_swing(1)
+}
+
+// An enemy at (dx, dy) from Bob. Answers its place in the list.
+priv fn put_near(mut w: World, kind: u32, dx: i32, dy: i32) -> u64 {
+    let p = w.players[0]
+    let _ = add_enemy(mut w, kind, p.x + dx, p.y + dy)
+    w.enemies.len() - 1
+}
+
+// It neither walks nor strikes.
+priv fn freeze_enemy(mut w: World, i: u64) {
+    w.enemies[i].stagger = 100000
+    w.enemies[i].rest = 100000
+    w.enemies[i].charge_rest = 100000
+}
+
+priv fn still_near(mut w: World, kind: u32, dx: i32, dy: i32) -> u64 {
+    let i = put_near(mut w, kind, dx, dy)
+    freeze_enemy(mut w, i)
+    i
+}
+
+// Shift and the left button held, the pointer at an offset from Bob.
+priv fn sweep_order(w: World, dx: i32, dy: i32) -> Order {
+    let p = w.players[0]
+    let o = Order.to(p.x + dx, p.y + dy)
+    o.held = true
+    o.stand = true
+    o
+}
+
+priv fn flare_order(w: World) -> Order {
+    let p = w.players[0]
+    let o = Order.to(p.x, p.y)
+    o.stay = true
+    o.flare = true
+    o.aim_x = p.x + 2000
+    o.aim_y = p.y
+    o
+}
+
+priv fn foe_order(x: i32, y: i32, id: u32, held: bool) -> Order {
+    let o = Order.to(x, y)
+    o.foe = id
+    o.held = held
+    o
+}
+
+priv fn seen(w: World, kind: u32) -> u32 {
+    let n: u32 = 0
+    for e in w.events {
+        if e.kind == kind { n += 1 }
+    }
+    n
+}
+
+// Steps without input and counts the events of a kind.
+priv fn watch(mut w: World, ticks: u32, kind: u32) -> u32 {
+    let n: u32 = 0
+    let none: Vec<Order> = []
+    for _ in 0..ticks {
+        step(mut w, none)
+        n += seen(w, kind)
+    }
+    n
+}
+
+// Pairs nearly on one another (within 0.15 m) that still are a second later.
+priv fn stuck(mut w: World) -> u32 {
+    let close: Vec<u64> = []
+    for i in 0..w.enemies.len() {
+        for j in (i + 1)..w.enemies.len() {
+            let a = w.enemies[i]
+            let b = w.enemies[j]
+            if length(a.x - b.x, a.y - b.y) < 150 { close.push(a.id.to_u64() * 65536 + b.id.to_u64()) }
+        }
+    }
+    wait_for(mut w, 60)
+    let n: u32 = 0
+    for i in 0..w.enemies.len() {
+        for j in (i + 1)..w.enemies.len() {
+            let a = w.enemies[i]
+            let b = w.enemies[j]
+            if length(a.x - b.x, a.y - b.y) < 150 && close.contains(a.id.to_u64() * 65536 + b.id.to_u64()) { n += 1 }
+        }
+    }
+    n
+}
+
+priv fn all_on_floor(w: World) -> bool {
+    for e in w.enemies {
+        let r = enemy_radius(e.kind)
+        if e.x < r || e.x > ARENA - r || e.y < r || e.y > ARENA - r { return false }
+        for post in w.posts {
+            if length(e.x - post.x, e.y - post.y) < post.r + r - 8 { return false }
+        }
+    }
+    true
+}
+
+priv fn busy(w: World) -> u32 {
+    let n: u32 = 0
+    for e in w.enemies {
+        if e.state == WARNING || e.state == STRIKING { n += 1 }
+    }
+    n
+}
+
+// --- crowd ---------------------------------------------------------------
+
+test "crowd: at least 100 alive by tick 600 and never over 300" {
+    let w = start_arena(1)
+    w.players[0].unharmed = 1000000
+    let none: Vec<Order> = []
+    for tick in 0..1500u32 {
+        step(mut w, none)
+        assert w.enemies.len() <= MAX_ENEMIES.to_u64()
+        if tick == 599 { assert w.enemies.len() >= 100 }
+    }
+}
+
+test "crowd: 100 seeded runs keep every enemy inside, clear of posts and apart" {
+    let none: Vec<Order> = []
+    for seed in 0..100u64 {
+        let w = start_arena(seed)
+        w.players[0].unharmed = 1000000
+        for _ in 0..600u32 {
+            step(mut w, none)
+        }
+        assert w.enemies.len() >= 100
+        assert all_on_floor(w)
+        assert stuck(mut w) == 0
+    }
+}
+
+test "crowd: 300 on one spot come apart, 8 strike at once, 6 neighbours, decisions on the sixth tick" {
+    let w = floor()
+    w.players[0].unharmed = 1000000
+    for i in 0..300u32 {
+        let _ = add_enemy(mut w, ANT, 8000, 8000)
+    }
+    assert add_enemy(mut w, ANT, 8000, 8000) == 0
+    let none: Vec<Order> = []
+    for round in 0..600u32 {
+        let tick = w.tick
+        let before: Vec<Enemy> = []
+        for e in w.enemies { before.push(e) }
+        step(mut w, none)
+        assert busy(w) <= MAX_BUSY
+        assert w.most_near <= MAX_NEAR
+        for i in 0..w.enemies.len() {
+            let a = before[i]
+            let b = w.enemies[i]
+            if a.vel_x != b.vel_x || a.vel_y != b.vel_y { assert tick % 6 == b.id % 6 }
+            if a.state == COMING && b.state == WARNING { assert tick % 6 == b.id % 6 }
+        }
+    }
+    assert stuck(mut w) == 0
+    assert all_on_floor(w)
+}
+
+test "crowd: a sleeping pack wakes all at 10 m, and on a hit" {
+    let w = floor()
+    let a = put_near(mut w, ANT, 10241, 0)
+    let b = put_near(mut w, ANT, 11500, 0)
+    for i in [a, b] {
+        w.enemies[i].awake = false
+        w.enemies[i].pack = 7
+    }
+    let _ = watch(mut w, 30, HIT)
+    assert !w.enemies[a].awake && !w.enemies[b].awake
+    assert w.enemies[a].x == w.players[0].x + 10241
+    w.players[0].x += 1
+    let _ = watch(mut w, 1, HIT)
+    assert w.enemies[a].awake && w.enemies[b].awake
+    let hit = floor()
+    let c = put_near(mut hit, ANT, 12000, 0)
+    let d = put_near(mut hit, ANT, 14000, 0)
+    for i in [c, d] {
+        hit.enemies[i].awake = false
+        hit.enemies[i].pack = 3
+    }
+    hit_enemy(mut hit, c, 1)
+    assert hit.enemies[c].awake && hit.enemies[d].awake
+}
+
+// --- sweep ---------------------------------------------------------------
+
+test "sweep: held for 100 swings, each starts exactly 15 ticks after the last" {
+    let w = floor()
+    give(mut w, sweep_order(w, 4000, 0))
+    let last: u32 = 0
+    let count: u32 = 1
+    let none: Vec<Order> = []
+    for tick in 1..1600u32 {
+        step(mut w, none)
+        if seen(w, SWEPT) == 1 {
+            assert tick - last == SWEEP_WAIT
+            last = tick
+            count += 1
+        }
+    }
+    assert count >= 100
+    assert w.players[0].x == ARENA / 2
+}
+
+test "sweep: an enemy in the arc for both active ticks is struck once" {
+    let w = floor()
+    let i = still_near(mut w, BEETLE, 2000, 0)
+    let o = sweep_order(w, 4000, 0)
+    o.held = false
+    give(mut w, o)
+    assert watch(mut w, 30, HIT) == 1
+    assert w.enemies[i].life < enemy_life(BEETLE)
+}
+
+test "sweep: five enemies in one swing, and none behind" {
+    let w = floor()
+    for k in 0..5i32 {
+        let _ = still_near(mut w, ANT, 2200, -1600 + 800 * k)
+    }
+    let behind = still_near(mut w, ANT, -2500, 0)
+    give(mut w, sweep_order(w, 4000, 0))
+    assert watch(mut w, 6, HIT) == 5
+    assert w.enemies[behind].life == enemy_life(ANT)
+}
+
+test "sweep: 99 degrees is in the arc and 101 is out" {
+    let inner = floor()
+    let _ = still_near(mut inner, BEETLE, -320, 2023)
+    give(mut inner, sweep_order(inner, 4000, 0))
+    assert watch(mut inner, 6, HIT) == 1
+    let outer = floor()
+    let _ = still_near(mut outer, BEETLE, -391, 2010)
+    give(mut outer, sweep_order(outer, 4000, 0))
+    assert watch(mut outer, 6, HIT) == 0
+}
+
+test "sweep: the reach is measured to the enemy's edge" {
+    let edge = SWEEP_REACH + enemy_radius(BEETLE)
+    for (dx, want) in [(edge - 1, 1u32), (edge + 2, 0u32)] {
+        let w = floor()
+        let _ = still_near(mut w, BEETLE, dx, 0)
+        give(mut w, sweep_order(w, 4000, 0))
+        assert watch(mut w, 6, HIT) == want
+    }
+}
+
+test "sweep: a dash on its second tick loses the hit and keeps the wait spent" {
+    let w = floor()
+    let _ = still_near(mut w, BEETLE, 2000, 0)
+    give(mut w, sweep_order(w, 4000, 0))
+    give(mut w, dash_order(w.players[0].x, w.players[0].y + 4000))
+    assert seen(w, HIT) == 0
+    assert w.players[0].sweep_wait > 0
+    assert watch(mut w, 8, HIT) == 0
+}
+
+test "sweep: Bob runs at half speed for its first 10 ticks, and so during a flare" {
+    let w = floor()
+    let _ = still_near(mut w, BEETLE, 2600, 0)
+    let x = w.players[0].x
+    give(mut w, held_order(x + 12000, 20480))
+    assert w.players[0].x == x + 77
+    let none: Vec<Order> = []
+    for _ in 1..10u32 {
+        let at = w.players[0].x
+        step(mut w, none)
+        assert w.players[0].x - at == 77
+    }
+    for _ in 10..15u32 {
+        let at = w.players[0].x
+        step(mut w, none)
+        assert w.players[0].x - at == 154
+    }
+    let f = floor()
+    give(mut f, held_order(32000, 20480))
+    let o = flare_order(f)
+    o.held = true
+    for k in 0..21u32 {
+        let at = f.players[0].x
+        if k == 0 { give(mut f, o) } else { step(mut f, none) }
+        assert f.players[0].x - at == 77
+    }
+    let at = f.players[0].x
+    step(mut f, none)
+    assert f.players[0].x - at == 154
+}
+
+// --- target --------------------------------------------------------------
+
+test "target: an id that no longer exists is not attacked" {
+    let w = floor()
+    give(mut w, foe_order(24000, 20480, 999, false))
+    assert watch(mut w, 40, SWEPT) == 0
+    assert !w.players[0].hunting
+}
+
+test "target: a click on a far enemy runs into reach and sweeps once" {
+    let w = floor()
+    let i = still_near(mut w, BEETLE, 0, 8000)
+    let e = w.enemies[i]
+    give(mut w, foe_order(e.x, e.y, e.id, false))
+    assert watch(mut w, 120, SWEPT) == 1
+    let far = length(w.players[0].x - e.x, w.players[0].y - e.y)
+    assert far <= SWEEP_REACH + enemy_radius(BEETLE)
+    assert w.enemies[i].life < enemy_life(BEETLE)
+    assert !w.players[0].hunting
+}
+
+test "target: when the held one falls Bob takes the next" {
+    let w = floor()
+    let a = still_near(mut w, ANT, 2000, 0)
+    let _ = still_near(mut w, ANT, 0, 6000)
+    let e = w.enemies[a]
+    give(mut w, foe_order(e.x, e.y, e.id, true))
+    assert watch(mut w, 200, FALL) == 2
+    assert w.enemies.is_empty()
+}
+
+test "target: a press begun on the ground never turns into a hunt" {
+    let w = floor()
+    let _ = put_near(mut w, ANT, 3000, 0)
+    give(mut w, held_order(20480, 30000))
+    let none: Vec<Order> = []
+    for _ in 0..120u32 {
+        step(mut w, none)
+        assert !w.players[0].hunting && w.players[0].foe == 0
+    }
+    assert w.players[0].y == 30000
+}
+
+// --- flare ---------------------------------------------------------------
+
+test "flare: everything in the radius once, nothing outside, thrown back" {
+    let w = floor()
+    let a = still_near(mut w, BEETLE, FLARE_REACH, 0)
+    let b = still_near(mut w, BEETLE, 0, -4000)
+    let out = still_near(mut w, BEETLE, -(FLARE_REACH + enemy_radius(BEETLE) + 2), 0)
+    let far = w.enemies[a].x
+    give(mut w, flare_order(w))
+    assert watch(mut w, 30, HIT) == 2
+    assert w.enemies[a].x - far == 819
+    assert w.enemies[b].life < enemy_life(BEETLE)
+    assert w.enemies[out].life == enemy_life(BEETLE)
+}
+
+test "flare: a full tide reaches half as far again and is emptied" {
+    for (tide, reach, left) in [(1000i32, 9523i32, 0i32), (999, 6349, 999)] {
+        let w = floor()
+        w.players[0].tide = tide
+        give(mut w, flare_order(w))
+        let radius: i32 = 0
+        let none: Vec<Order> = []
+        for _ in 0..12u32 {
+            step(mut w, none)
+            for e in w.events {
+                if e.kind == FLARED { radius = e.a }
+            }
+        }
+        assert radius == reach
+        assert w.players[0].tide == left
+    }
+}
+
+test "flare: not ready means nothing happens, and it is ready again after 240 ticks" {
+    let w = floor()
+    give(mut w, flare_order(w))
+    assert watch(mut w, 100, FLARED) == 1
+    w.players[0].tide = 500
+    give(mut w, flare_order(w))
+    assert watch(mut w, 30, FLARED) == 0
+    assert w.players[0].tide == 500
+    assert watch(mut w, 120, FLARED) == 0
+    give(mut w, flare_order(w))
+    assert watch(mut w, 10, FLARED) == 1
+}
+
+test "flare: a dash in its wind-up leaves the wait and the tide unspent" {
+    let w = floor()
+    let _ = still_near(mut w, BEETLE, 2000, 0)
+    w.players[0].tide = 1000
+    give(mut w, flare_order(w))
+    give(mut w, dash_order(w.players[0].x, w.players[0].y + 4000))
+    assert watch(mut w, 30, FLARED) == 0
+    assert w.players[0].tide == 1000
+    assert w.players[0].flare_wait == 0
+}
+
+test "flare: every fall fills the tide by 12" {
+    let w = floor()
+    for k in 0..3i32 {
+        let _ = still_near(mut w, ANT, 2000, -900 + 900 * k)
+    }
+    give(mut w, flare_order(w))
+    assert watch(mut w, 10, FALL) == 3
+    assert w.players[0].tide == 36
+}
+
+// --- hits and falls ------------------------------------------------------
+
+test "hits: the order of damage, and at least 1" {
+    assert damage(17, 3, 35, true, 4) == 50
+    assert damage(1, 0, 0, false, 4) == 1
+}
+
+test "hits: 15 in 100 are heavy, 25 with a Nicked Edge of 10" {
+    for (chance, lo, hi) in [(15i32, 14500u32, 15500u32), (25, 24500, 25500)] {
+        let rng = std.rand.seeded(5)
+        let heavy: u32 = 0
+        for _ in 0..100000u32 {
+            if heavy_roll(mut rng, chance) { heavy += 1 }
+        }
+        assert heavy >= lo && heavy <= hi
+    }
+}
+
+test "hits: a struck ant is pushed and stands, a beetle is pushed less and is not staggered" {
+    let w = floor()
+    let ant = put_near(mut w, ANT, 2000, 0)
+    w.enemies[ant].rest = 100000
+    w.enemies[ant].life = 200
+    let beetle = put_near(mut w, BEETLE, 0, 2000)
+    w.enemies[beetle].rest = 100000
+    w.enemies[beetle].charge_rest = 100000
+    give(mut w, sweep_order(w, 2000, 2000))
+    let none: Vec<Order> = []
+    for _ in 0..2u32 {
+        step(mut w, none)
+    }
+    let a = w.enemies[ant]
+    let b = w.enemies[beetle]
+    step(mut w, none)
+    assert seen(w, HIT) == 2
+    assert w.enemies[ant].x - a.x == 358
+    // Its push of 143, less the step it still takes.
+    assert w.enemies[beetle].y - b.y == 143 - 63
+    assert w.enemies[beetle].stagger == 0
+    let held = w.enemies[ant].x
+    for _ in 0..4u32 {
+        step(mut w, none)
+        assert w.enemies[ant].x == held
+    }
+}
+
+test "falls: two hits in one tick count one fall, and the fallen neither strikes nor blocks" {
+    let w = floor()
+    let i = put_near(mut w, ANT, 700, 0)
+    w.enemies[i].state = WARNING
+    w.enemies[i].timer = 1
+    hit_enemy(mut w, i, 100)
+    hit_enemy(mut w, i, 100)
+    assert w.players[0].tide == 12
+    let none: Vec<Order> = []
+    step(mut w, none)
+    assert w.enemies.is_empty()
+    assert w.players[0].life == 100
+}
+
+test "falls: a lethal hit comes before the strike of the same tick" {
+    let w = floor()
+    let i = still_near(mut w, ANT, 900, 0)
+    give(mut w, sweep_order(w, 4000, 0))
+    let none: Vec<Order> = []
+    for _ in 0..2u32 {
+        step(mut w, none)
+    }
+    w.enemies[i].state = WARNING
+    w.enemies[i].timer = 1
+    w.enemies[i].life = 1
+    step(mut w, none)
+    assert seen(w, FALL) == 1
+    assert w.players[0].life == 100
+}
+
+test "falls: each gives back 1 life, up to the most" {
+    for (at, want) in [(50i32, 53i32), (100, 100)] {
+        let w = floor()
+        w.players[0].life = at
+        for k in 0..3i32 {
+            let i = still_near(mut w, ANT, 2000, -900 + 900 * k)
+            hit_enemy(mut w, i, 100)
+        }
+        assert w.players[0].life == want
+    }
+}
+
+// --- the hero ------------------------------------------------------------
+
+test "hero: hurt at most once in 24 ticks, and never in a dash" {
+    let w = floor()
+    for _ in 0..8u32 {
+        strike_hero(mut w, 6)
+    }
+    assert w.players[0].life == 94
+    wait_for(mut w, 23)
+    strike_hero(mut w, 6)
+    assert w.players[0].life == 94
+    wait_for(mut w, 1)
+    strike_hero(mut w, 6)
+    assert w.players[0].life == 88
+    wait_for(mut w, 30)
+    give(mut w, dash_order(30000, 20480))
+    strike_hero(mut w, 6)
+    assert w.players[0].life == 88
+}
+
+test "hero: leaving reach during an ant's warning avoids the blow, staying does not" {
+    for leaves in [true, false] {
+        let w = floor()
+        let i = put_near(mut w, ANT, 900, 0)
+        w.enemies[i].state = WARNING
+        w.enemies[i].timer = 10
+        if leaves { w.players[0].x -= 4000 }
+        wait_for(mut w, 12)
+        assert w.players[0].life == if leaves { 100 } else { 94 }
+    }
+}
+
+test "hero: a beetle's charge keeps its line and misses a step aside" {
+    let w = floor()
+    let i = put_near(mut w, BEETLE, 6000, 0)
+    let none: Vec<Order> = []
+    for _ in 0..12u32 {
+        step(mut w, none)
+        if w.enemies[i].state == WARNING { break }
+    }
+    assert w.enemies[i].state == WARNING && w.enemies[i].charging
+    let from = w.enemies[i]
+    w.players[0].y += 3000
+    wait_for(mut w, 36 + 42)
+    assert w.players[0].life == 100
+    assert w.enemies[i].y == from.y
+    assert from.x - w.enemies[i].x == 42 * 171
+}
+
+test "hero: a beetle up close butts for 10 even while its charge rests" {
+    let w = floor()
+    let i = put_near(mut w, BEETLE, 942, 0)
+    w.enemies[i].charge_rest = 100000
+    let none: Vec<Order> = []
+    let warned: u32 = 0
+    for tick in 0..60u32 {
+        step(mut w, none)
+        if seen(w, WARNED) == 1 { warned = tick }
+        if seen(w, HURT) == 1 {
+            assert tick - warned == 24
+            assert w.players[0].life == 90
+            return
+        }
+    }
+    assert false
+}
+
+test "hero: Bob runs through 20 ants at full speed and none stays on him" {
+    let w = floor()
+    for k in 0..20i32 {
+        let i = put_near(mut w, ANT, 1500 + 500 * (k / 2), -400 + 800 * (k % 2))
+        w.enemies[i].rest = 100000
+    }
+    give(mut w, Order.to(34000, 20480))
+    let none: Vec<Order> = []
+    for _ in 0..60u32 {
+        let at = w.players[0].x
+        step(mut w, none)
+        assert w.players[0].x - at == 154
+        let p = w.players[0]
+        for e in w.enemies {
+            assert length(e.x - p.x, e.y - p.y) >= HERO_RADIUS + enemy_radius(e.kind) - 2
+        }
+    }
+}
+
+test "hero: a full tide runs a fifth faster" {
+    for (tide, speed) in [(500i32, 169i32), (1000, 184), (0, 154)] {
+        let w = floor()
+        w.players[0].tide = tide
+        give(mut w, Order.to(34000, 20480))
+        let at = w.players[0].x
+        wait_for(mut w, 1)
+        assert w.players[0].x - at == speed
+    }
+}
+
+test "hero: at no life he falls, inputs do nothing, and a held button counts at tick 60" {
+    let w = floor()
+    w.players[0].tide = 500
+    give(mut w, held_order(30000, 20480))
+    w.players[0].life = 4
+    strike_hero(mut w, 6)
+    assert w.players[0].life == 0
+    assert w.players[0].down
+    assert w.players[0].tide == 0
+    let none: Vec<Order> = []
+    let x = w.players[0].x
+    let dash = dash_order(30000, 30000)
+    dash.held = true
+    give(mut w, dash)
+    for tick in 2..60u32 {
+        step(mut w, none)
+        assert w.players[0].down
+        if tick < 36 { assert w.players[0].x == x }
+    }
+    assert w.players[0].x == ARENA / 2 && w.players[0].life == 100
+    step(mut w, none)
+    assert !w.players[0].down
+    step(mut w, none)
+    assert w.players[0].x > ARENA / 2
+}
+
+// --- restart -------------------------------------------------------------
+
+test "restart: after a fall the arena is the one a first start with the seed builds" {
+    let w = start_arena(9)
+    let none: Vec<Order> = []
+    for _ in 0..200u32 {
+        step(mut w, none)
+    }
+    w.players[0].unharmed = 0
+    w.players[0].hurt_wait = 0
+    strike_hero(mut w, 1000)
+    let ups: u32 = 0
+    for _ in 0..36u32 {
+        step(mut w, none)
+        ups += seen(w, ROSE)
+    }
+    assert ups == 1
+    let fresh = start_arena(9)
+    fresh.tick = w.tick
+    fresh.next_id = w.next_id
+    fresh.players[0].down = w.players[0].down
+    fresh.players[0].down_for = w.players[0].down_for
+    fresh.players[0].unharmed = w.players[0].unharmed
+    assert fingerprint(w) == fingerprint(fresh)
+}
+
+test "restart: unharmed until tick 119 after the fall" {
+    let w = floor()
+    strike_hero(mut w, 1000)
+    wait_for(mut w, 60)
+    assert !w.players[0].down
+    strike_hero(mut w, 6)
+    assert w.players[0].life == 100
+    wait_for(mut w, 59)
+    strike_hero(mut w, 6)
+    assert w.players[0].life == 100
+    wait_for(mut w, 1)
+    strike_hero(mut w, 6)
+    assert w.players[0].life == 94
+}
+
+// --- the trial scenes ----------------------------------------------------
+
+test "pack: twelve ants fall within 180 ticks of the first hit" {
+    let w = start_pack(8)
+    assert w.enemies.len() == 12
+    give(mut w, foe_order(26368, 20480, 2, true))
+    let first: u32 = 0
+    let falls: u32 = 0
+    let none: Vec<Order> = []
+    for tick in 1..600u32 {
+        step(mut w, none)
+        if first == 0 && seen(w, HIT) > 0 { first = tick }
+        falls += seen(w, FALL)
+        if falls == 12 {
+            assert tick - first <= 180
+            return
+        }
+    }
+    assert false
+}
+
+test "restart: the arena is built again, not reset field by field" {
+    let w = start_arena(9)
+    let none: Vec<Order> = []
+    w.goal_x = 5
+    w.rng = std.rand.seeded(99)
+    w.posts.clear()
+    strike_hero(mut w, 1000)
+    for _ in 0..36u32 {
+        step(mut w, none)
+    }
+    let fresh = start_arena(9)
+    fresh.tick = w.tick
+    fresh.next_id = w.next_id
+    fresh.players[0].down = w.players[0].down
+    fresh.players[0].down_for = w.players[0].down_for
+    fresh.players[0].unharmed = w.players[0].unharmed
+    assert fingerprint(w) == fingerprint(fresh)
+}

@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "name": "fight-swing",
+  "scene": "swing",
+  "content": "fight-1",
+  "seed": "8",
+  "ticks": 300,
+  "bodies": 0,
+  "inputs": [
+    {"tick":0,"x":24576,"y":20480,"held":true,"stand":true}
+  ],
+  "expect": [
+    {"tick":0,"fingerprint":"96fc9b9781b88047"},
+    {"tick":300,"fingerprint":"a2aaed2b14d6f4ea"}
+  ]
+}

@@ -21,7 +21,7 @@ const freeze = held('freeze', -1, -1, 3600);
 // the game.
 const play = !query.has('bodies') && !query.has('freeze');
 const flags = (held('reverse', 0, 0, 1) === 1 ? 1 : 0) | (held('glow', 1, 0, 1) === 0 ? 2 : 0)
-  | (play ? 4 : 0);
+  | (play ? 4 : 0) | (held('quiet', 0, 0, 1) === 1 ? 8 : 0);
 
 let running = true;
 // Whether a picture has been drawn; a failure before that is a failed load.
@@ -48,6 +48,7 @@ function fail(message, reload = false) {
 // The numbers of the events, as src/web/input.blood reads them.
 const INPUT = {
   down: 1, move: 2, up: 3, dashDown: 4, dashUp: 5, release: 6, hidden: 7, pointerLost: 8,
+  flareDown: 9, flareUp: 10, standDown: 11, standUp: 12, show: 13,
 };
 
 function listen(send) {
@@ -58,24 +59,32 @@ function listen(send) {
   canvas.addEventListener('pointerdown', (event) => {
     canvas.setPointerCapture(event.pointerId);
     if (event.button === 0) at(INPUT.down, event);
+    if (event.button === 2) at(INPUT.flareDown, event);
   });
   // While another button is down, the left one's press and release come as a
   // move that names the button.
   canvas.addEventListener('pointermove', (event) => {
-    if (event.button !== 0) at(INPUT.move, event);
-    else at((event.buttons & 1) !== 0 ? INPUT.down : INPUT.up, event);
+    if (event.button === 0) at((event.buttons & 1) !== 0 ? INPUT.down : INPUT.up, event);
+    else if (event.button === 2) at((event.buttons & 2) !== 0 ? INPUT.flareDown : INPUT.flareUp, event);
+    else at(INPUT.move, event);
   });
-  canvas.addEventListener('pointerup', (event) => { if (event.button === 0) at(INPUT.up, event); });
+  canvas.addEventListener('pointerup', (event) => {
+    if (event.button === 0) at(INPUT.up, event);
+    if (event.button === 2) at(INPUT.flareUp, event);
+  });
   for (const name of ['pointercancel', 'lostpointercapture']) {
     canvas.addEventListener(name, () => send(INPUT.pointerLost, 0, 0));
   }
   window.addEventListener('contextmenu', (event) => event.preventDefault());
+  const shift = (event) => event.code === 'ShiftLeft' || event.code === 'ShiftRight';
   window.addEventListener('keydown', (event) => {
+    if (shift(event)) send(INPUT.standDown, 0, 0);
     if (event.code !== 'Space') return;
     event.preventDefault();
     if (!event.repeat) send(INPUT.dashDown, 0, 0);
   });
   window.addEventListener('keyup', (event) => {
+    if (shift(event)) send(INPUT.standUp, 0, 0);
     if (event.code !== 'Space') return;
     event.preventDefault();
     send(INPUT.dashUp, 0, 0);
@@ -187,6 +196,8 @@ async function start() {
     state,
     record: () => joinRecord(kept),
     context: () => gl ?? canvas.getContext('webgl2'),
+    // For the fight's check, which gives input to a stopped page (input.blood).
+    input: (kind, x, y) => game.scene_input(scene, kind, x, y),
     canvas,
     stop: () => { running = false; },
     // A fixed canvas size in CSS pixels, whatever the window.

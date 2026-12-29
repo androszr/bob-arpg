@@ -410,7 +410,11 @@ test('R2 planted: the clock the typecheck lets through', () => {
 const RULES_NAMES = new Set(['start', 'start_heap', 'step', 'Order', 'World', 'fingerprint', 'play',
   'ReplayError', 'probe', 'ARENA', 'UNIT', 'MAX_BODIES', 'TICKS_PER_SECOND', 'EVERY',
   // Bob's arena, and what the recording of a run needs.
-  'start_arena', 'Player', 'MOVE_CONTENT', 'hex16', 'clamp_i32']);
+  'start_arena', 'Player', 'MOVE_CONTENT', 'hex16', 'clamp_i32',
+  // The fight: the arena without enemies, what the view reads, and its numbers.
+  'start_quiet', 'Enemy', 'ANT', 'WASP', 'BEETLE', 'WARNING', 'STRIKING', 'enemy_radius', 'SWEEP_REACH',
+  'SWEEP_SLOW', 'RISE_AT', 'CONTROL_AT', 'SWEPT', 'FLARED', 'FALL', 'FELL', 'ROSE',
+  'DASHED']);
 
 const reaches = (project) => lines(project, DRAWING, (line) => {
   for (const [, name] of line.matchAll(/\brules\.(\w+)/g)) {
