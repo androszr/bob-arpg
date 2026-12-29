@@ -128,15 +128,27 @@ pub fn keep_clear(mut at: Vec2, r: i32, posts: [Post]) -> bool {
     blocked
 }
 
+// No one of a pack stands farther than this from its middle.
+priv const PACK_WIDE: i32 = 2200
+
 // --- waves ---------------------------------------------------------------
 
+// Whether a whole pack around (x, y) stands clear of every post, so that none of
+// it is moved out of one, toward Bob.
+priv fn pack_fits(x: i32, y: i32, posts: [Post]) -> bool {
+    for post in posts {
+        if length(x - post.x, y - post.y) < post.r + PACK_WIDE + enemy_radius(BEETLE) { return false }
+    }
+    true
+}
+
 // The middle of a pack: at least PACK_FAR from Bob for every one of it.
-priv fn pack_spot(mut rng: std.rand.Rng, hero: Player) -> Vec2 {
-    let far = PACK_FAR + 2200
+priv fn pack_spot(mut rng: std.rand.Rng, hero: Player, posts: [Post]) -> Vec2 {
+    let far = PACK_FAR + PACK_WIDE
     for _ in 0..64u32 {
         let x = rng.range_i32(2048, ARENA - 2048)
         let y = rng.range_i32(2048, ARENA - 2048)
-        if length(x - hero.x, y - hero.y) >= far { return Vec2 { x: x, y: y } }
+        if length(x - hero.x, y - hero.y) >= far && pack_fits(x, y, posts) { return Vec2 { x: x, y: y } }
     }
     Vec2 {
         x: if hero.x < ARENA / 2 { ARENA - 2048 } else { 2048 },
@@ -157,7 +169,7 @@ priv fn arrive(mut world: World) {
     let size = world.rng_packs.range_i32(PACK_LOW, PACK_HIGH + 1)
     // All ants, ants with wasps (1 in 3) or ants with beetles (1 in 5).
     let mixed = world.rng_packs.range_i32(0, 3)
-    let spot = pack_spot(mut world.rng_packs, hero)
+    let spot = pack_spot(mut world.rng_packs, hero, world.posts.view_of())
     for _ in 0..size {
         let kind = if mixed == 1 && world.rng_packs.range_i32(0, 3) == 0 {
             WASP

@@ -16,6 +16,9 @@ pub const FELL: u32 = 8
 pub const ROSE: u32 = 9
 pub const BACK: u32 = 10
 
+// A push is made in parts no longer than this.
+priv const PUSH_PART: i32 = 256
+
 // No tick's list grows past this.
 priv const MAX_EVENTS: u64 = 512
 
@@ -127,11 +130,17 @@ priv fn strike_enemy(mut world: World, i: u64, low: i32, high: i32, push: i32) {
     let far = length(dx, dy)
     let way = if far == 0 { Vec2 { x: p.swing_x, y: p.swing_y } } else { Vec2 { x: dx, y: dy } }
     let long = if far == 0 { UNIT } else { far }
-    let at = Vec2 {
-        x: e.x + (way.x.to_i64() * by.to_i64() / long.to_i64()).to_i32(),
-        y: e.y + (way.y.to_i64() * by.to_i64() / long.to_i64()).to_i32(),
+    let by_x = (way.x.to_i64() * by.to_i64() / long.to_i64()).to_i32()
+    let by_y = (way.y.to_i64() * by.to_i64() / long.to_i64()).to_i32()
+    // In parts, and it stops at the first thing in the way: a flare's push is
+    // longer than the thinnest stone is wide.
+    let at = Vec2 { x: e.x, y: e.y }
+    let parts = (by + PUSH_PART - 1) / PUSH_PART
+    for k in 0..parts {
+        at.x = e.x + by_x * (k + 1) / parts
+        at.y = e.y + by_y * (k + 1) / parts
+        if keep_clear(mut at, stats(e.kind).radius, world.posts.view_of()) { break }
     }
-    let _ = keep_clear(mut at, stats(e.kind).radius, world.posts.view_of())
     e.x = at.x
     e.y = at.y
     if !beetle { e.stagger = STAGGER }

@@ -696,3 +696,76 @@ test "restart: the arena is built again, not reset field by field" {
     fresh.players[0].unharmed = w.players[0].unharmed
     assert fingerprint(w) == fingerprint(fresh)
 }
+
+// --- found in review ------------------------------------------------------
+
+test "sweep: a Shift press a little too early and let go at once still counts" {
+    let w = floor()
+    let click = sweep_order(w, 4000, 0)
+    click.held = false
+    give(mut w, click)
+    wait_for(mut w, 9)
+    assert w.players[0].sweep_wait == 6
+    give(mut w, sweep_order(w, 4000, 0))
+    let up = Order.to(0, 0)
+    up.stay = true
+    give(mut w, up)
+    assert watch(mut w, 30, SWEPT) == 1
+}
+
+test "flare: no one is thrown through a stone" {
+    let w = start_quiet(1)
+    let post = w.posts[4]
+    let near = post.r + enemy_radius(ANT) + 4
+    w.players[0].x = post.x - 3000
+    w.players[0].y = post.y
+    let _ = add_enemy(mut w, ANT, post.x - near, post.y)
+    w.enemies[0].life = 1000
+    freeze_enemy(mut w, 0)
+    give(mut w, flare_order(w))
+    assert watch(mut w, 10, HIT) == 1
+    assert w.enemies[0].x < post.x
+}
+
+test "crowd: every pack arrives at least 14 m from Bob, stones or not" {
+    let none: Vec<Order> = []
+    for seed in 0..200u64 {
+        let w = start_arena(seed)
+        w.players[0].unharmed = 1000000
+        // Bob where one of the stones is just past 14 m away.
+        let post = w.posts[seed % 5]
+        w.players[0].x = if post.x < ARENA / 2 { post.x + 15400 } else { post.x - 15400 }
+        w.players[0].y = post.y
+        let known: u32 = 1
+        for _ in 0..400u32 {
+            step(mut w, none)
+            let p = w.players[0]
+            for e in w.enemies {
+                // It has taken one step since it arrived.
+                if e.id >= known { assert length(e.prev_x - p.x, e.prev_y - p.y) >= PACK_FAR }
+            }
+            known = w.next_id
+        }
+    }
+}
+
+test "hero: a pointer at the ends of the number range stops nothing" {
+    for far in [std.i32.MIN, std.i32.MAX] {
+        let w = floor()
+        let _ = still_near(mut w, BEETLE, 2000, 0)
+        let o = flare_order(w)
+        o.stay = false
+        o.held = true
+        o.flare_held = true
+        o.x = far
+        o.y = far
+        o.aim_x = far
+        o.aim_y = far
+        give(mut w, o)
+        wait_for(mut w, 30)
+        o.foe = 999
+        give(mut w, o)
+        wait_for(mut w, 30)
+        assert w.players[0].life == 100
+    }
+}

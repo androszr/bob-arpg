@@ -139,19 +139,26 @@ pub fn face(mut p: Player, dx: i32, dy: i32) {
     p.face_y = (dy.to_i64() * UNIT.to_i64() / far.to_i64()).to_i32()
 }
 
+// A pointer's place, held to one arena's width around the arena, so that no
+// recording can make a distance too large for its number.
+priv fn pointer(v: i32) -> i32 {
+    clamp_i32(v.to_i64(), -ARENA, 2 * ARENA)
+}
+
 /// Takes what was asked of Bob for the tick `tick`.
 pub fn take(mut p: Player, order: Order, tick: u32, posts: [Post]) {
+    let new_press = order.held && !p.held
     p.held = order.held
     p.stand = order.stand
     p.flare_held = order.flare_held
     if !order.stay {
-        p.point_x = order.x
-        p.point_y = order.y
+        p.point_x = pointer(order.x)
+        p.point_y = pointer(order.y)
     }
     if p.down { return }
     if order.flare || order.flare_held {
-        p.aim_x = order.aim_x
-        p.aim_y = order.aim_y
+        p.aim_x = pointer(order.aim_x)
+        p.aim_y = pointer(order.aim_y)
     }
     if order.flare { p.flare_buf = SKILL_EARLY }
     if order.foe != 0 {
@@ -171,7 +178,8 @@ pub fn take(mut p: Player, order: Order, tick: u32, posts: [Post]) {
     }
     if order.stand {
         p.running = false
-        if !order.stay && !order.held { p.sweep_buf = SKILL_EARLY }
+        // A press is remembered even when it is let go before the sweep is ready.
+        if !order.stay && (new_press || !order.held) { p.sweep_buf = SKILL_EARLY }
     } else if !order.stay {
         let spot = free_spot(order.x, order.y, posts)
         p.goal_x = spot.x
@@ -185,8 +193,8 @@ pub fn take(mut p: Player, order: Order, tick: u32, posts: [Post]) {
         // by the time the dash starts.
         // The aim may lie past the edge: held to it, the way would bend, and at
         // the edge itself it would seem to be on him.
-        let dx = clamp_i32(order.aim_x.to_i64(), -ARENA, 2 * ARENA) - p.x
-        let dy = clamp_i32(order.aim_y.to_i64(), -ARENA, 2 * ARENA) - p.y
+        let dx = pointer(order.aim_x) - p.x
+        let dy = pointer(order.aim_y) - p.y
         // With the pointer on Bob he dashes the way he faces.
         let on_him = length(dx, dy) <= HERO_RADIUS
         p.way_x = if on_him { 0 } else { dx }

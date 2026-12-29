@@ -212,9 +212,10 @@ Click or hold to move. Every input goes to the next tick. Bob runs 154 a tick,
 
 ## The arena of the proof
 
-Until the fight has enemies, the arena is the 40 m square with five round
+The arena is the 40 m square with five round
 posts, radius 0.6 to 1.4 m, none within 8 m of the middle
-(`src/rules/content.blood`). Bob starts in the middle.
+(`src/rules/content.blood`). Bob starts in the middle. A pack arrives clear of
+the posts.
 
 Choices made while building step 09 (each cheap to change):
 
@@ -223,6 +224,7 @@ Choices made while building step 09 (each cheap to change):
   on one spot stayed there.
 - An enemy's step loses the part that pushes against its neighbours, so those
   behind do not crush those in front.
+- A push stops at the first stone or edge it meets; it does not slide along it.
 - The arena that starts again keeps the run's clock and goes on numbering
   enemies.
 - The scenes `quiet` (the arena without packs, for the checks of running) and
