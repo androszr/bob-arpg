@@ -88,11 +88,15 @@ pub fn root(flag: u32) -> u64 {
 /// The page's scene. `freeze` of 0 or more stops it at that tick; bit 1 of
 /// `flags` draws the bodies in the opposite order, bit 2 leaves out the glow,
 /// bit 3 is the game: Bob in the arena, with no crowd; bit 4 leaves the arena
-/// without enemies, bit 5 fills it for the measurement. Answers a handle, or 0.
+/// without enemies, bit 5 fills it for the measurement, and 256 times a find's
+/// number starts it with that find worn. Answers a handle, or 0.
 @export("scene_open")
 pub fn scene_open(seed: u64, bodies: u32, freeze: i32, flags: u32) -> u64 {
     let scene = open_scene(seed, bodies, freeze, flags & 1 != 0, flags & 2 == 0, flags & 4 != 0, flags & 8 != 0)
     if flags & 16 != 0 { scene.measure() }
+    // The number of a find worn from the start, 256 times over.
+    let worn = flags / 256 % 16
+    if worn != 0 { scene.worn_from_start(worn) }
     if std.hot.try_box_new(move scene) is .Ok(handle) { return handle }
     0
 }

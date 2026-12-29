@@ -14,7 +14,11 @@ pub const SOUND_READY: u32 = 6
 pub const SOUND_HURT: u32 = 7
 /// Bob falls.
 pub const SOUND_DOWN: u32 = 8
-pub const SOUNDS: u32 = 9
+/// A find lands: one, two or three notes by its rank, from this number on.
+pub const SOUND_DROP: u32 = 9
+/// His tongue takes one.
+pub const SOUND_PICK: u32 = 12
+pub const SOUNDS: u32 = 13
 
 /// Samples a second.
 pub const SOUND_RATE: u32 = 22050
@@ -44,6 +48,8 @@ pub fn sound_seconds(kind: u32) -> f32 {
     if kind == SOUND_READY { return 0.18 }
     if kind == SOUND_HURT { return 0.22 }
     if kind == SOUND_DOWN { return 0.7 }
+    if kind >= SOUND_DROP && kind < SOUND_PICK { return 0.14 * (kind - SOUND_DROP + 1).to_f32() }
+    if kind == SOUND_PICK { return 0.12 }
     0.0
 }
 
@@ -52,6 +58,7 @@ priv fn level(kind: u32) -> f32 {
     if kind == SOUND_HIT { return 0.3 }
     if kind == SOUND_SWEEP || kind == SOUND_READY { return 0.3 }
     if kind == SOUND_KILL || kind == SOUND_DASH { return 0.4 }
+    if kind >= SOUND_DROP { return 0.4 }
     0.55
 }
 
@@ -110,6 +117,17 @@ pub fn sound_samples(kind: u32, variant: u32) -> Vec<f32> {
         } else if kind == SOUND_READY {
             x = if part < 0.45 { tone(t, long, 660.0, 660.0) } else { tone(t, long, 990.0, 990.0) }
             loud = fade
+        } else if kind >= SOUND_DROP && kind < SOUND_PICK {
+            // Each note a step up, each fading on its own.
+            let notes = kind - SOUND_DROP + 1
+            let at_note = part * notes.to_f32()
+            let note = std.f32.floor(at_note)
+            let pitch_of = 880.0 + 260.0 * note
+            x = tone(t, long, pitch_of, pitch_of)
+            loud = std.f32.max(0.0, 1.0 - (at_note - note))
+        } else if kind == SOUND_PICK {
+            // A snap, then a pluck.
+            x = if part < 0.2 { noise } else { tone(t, long, 540.0, 420.0) }
         } else if kind == SOUND_HURT {
             x = tone(t, long, 950.0, 320.0) + 0.3 * tone(t, long, 1900.0, 640.0)
         } else {
@@ -212,6 +230,12 @@ pub fn Voices.hear(mut v: Voices, events: [rules.Event], ready: bool) {
         if e.kind == rules.FLARED { v.want(SOUND_FLARE, 1.0) }
         if e.kind == rules.HURT { v.want(SOUND_HURT, 1.0) }
         if e.kind == rules.FELL { v.want(SOUND_DOWN, 1.0) }
+        if e.kind == rules.ECHOED { v.want(SOUND_FLARE, 1.2) }
+    }
+    // Finds before the enemies.
+    for e in events {
+        if e.kind == rules.PICKED { v.want(SOUND_PICK, 1.0) }
+        if e.kind == rules.DROPPED { v.want(SOUND_DROP + rules.find_rank(e.a.to_u32()), 1.0) }
     }
     // Many kills at once are one, lower and louder.
     if falls >= MANY { v.want(SOUND_KILL, 0.75) }

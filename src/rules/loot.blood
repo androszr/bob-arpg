@@ -1,0 +1,371 @@
+namespace rules
+
+// What a fall drops, taking it, and what the worn finds add up to (docs/fight.md,
+// "Finds"). Drops draw from their own stream, so they never shift the fight's
+// chances. With loot off nothing here does anything, and the state, the chances
+// and the fingerprint are as they were before there were finds.
+
+/// From Bob's middle: within it his tongue takes a find.
+pub const TAKE_REACH: i32 = 3072
+/// At most this many lie on the ground.
+pub const MOST_LYING: u64 = 6
+
+pub const ECHO_AFTER: u32 = 30
+pub const ECHO_PERCENT: i32 = -50
+pub const WAKE_LASTS: u32 = 30
+pub const WAKE_LOW: i32 = 10
+pub const WAKE_HIGH: i32 = 14
+pub const MOST_WAKES: u64 = 12
+pub const SPRING_PASSES: u64 = 3
+pub const REED_REACH: i32 = 4659
+/// 120 degrees wide.
+pub const REED_COS: i32 = 512
+
+/// A find that is worn; `no` 0 is an empty place.
+@derive(Copy)
+pub struct Worn {
+    pub no: u32
+    pub roll: i32
+}
+
+/// A find on the ground, oldest first in the list.
+@derive(Copy)
+pub struct Lying {
+    /// Never used twice in one run.
+    pub serial: u32
+    pub no: u32
+    pub roll: i32
+    pub x: i32
+    pub y: i32
+    /// Lay here when a click took another for its place: only a click takes it.
+    pub passed_over: bool
+}
+
+/// The line of ink a dash leaves.
+@derive(Copy)
+pub struct Wake {
+    pub serial: u32
+    pub x0: i32
+    pub y0: i32
+    pub x1: i32
+    pub y1: i32
+    pub left: u32
+}
+
+pub struct Loot {
+    pub on: bool
+    /// Every one of the twelve at once, with middle rolls, and nothing taken:
+    /// for the limits test and the measurement.
+    pub every: bool
+    pub rng: std.rand.Rng
+    pub worn: [Worn; 3]
+    pub ground: Vec<Lying>
+    pub next_serial: u32
+    /// Falls and drops of this run, whether one of the first two drops changed a
+    /// move, and whether a Shell or a Pearl has dropped: what the promises need.
+    pub falls: u32
+    pub drops: u32
+    pub moved: bool
+    pub high: bool
+    /// The serial of the find a click is running Bob to; 0 for none.
+    pub wanted: u32
+    /// Sweeps with Twin Cut so far, and whether the running one goes all round.
+    pub sweeps: u32
+    pub round: bool
+    /// Ticks until the flare sounds again, and how far it reaches then.
+    pub echo_left: u32
+    pub echo_reach: i32
+    pub wakes: Vec<Wake>
+    /// The wake the running dash is drawing; 0 for none.
+    pub drawing: u32
+    /// Which wake has struck which enemy.
+    pub marked: Vec<u64>
+    /// The enemies the running dash has passed through.
+    pub passed: Vec<u32>
+    /// The dash before was made ready by Spring Leg.
+    pub sprung: bool
+}
+
+/// No finds: loot is off until loot_on.
+pub fn Loot.new(seed: u64) -> Loot {
+    let none = Worn { no: 0, roll: 0 }
+    Loot {
+        on: false, every: false, rng: stream(seed, 3), worn: [none; 3], ground: [], next_serial: 1, falls: 0,
+        drops: 0, moved: false, high: false, wanted: 0, sweeps: 0, round: false, echo_left: 0,
+        echo_reach: 0, wakes: [], drawing: 0, marked: [], passed: [], sprung: false,
+    }
+}
+
+pub fn loot_on(mut world: World) {
+    world.loot = Loot.new(world.seed)
+    world.loot.on = true
+}
+
+pub fn loot_every(mut world: World) {
+    world.loot.every = true
+}
+
+/// A run starts again: nothing worn, nothing lying, the counts at nothing.
+pub fn loot_reset(mut world: World) {
+    let on = world.loot.on
+    let every = world.loot.every
+    world.loot = Loot.new(world.seed)
+    world.loot.on = on
+    world.loot.every = every
+}
+
+pub fn has_find(world: World, no: u32) -> bool {
+    if !world.loot.on { return false }
+    if world.loot.every { return true }
+    world.loot.worn[find_place(no)].no == no
+}
+
+// What a worn find's range gave; 0 when it is not worn.
+priv fn amount(world: World, no: u32) -> i32 {
+    if !has_find(world, no) { return 0 }
+    if world.loot.every { return (roll_low(no) + roll_high(no)) / 2 }
+    world.loot.worn[find_place(no)].roll
+}
+
+// Every number below is worked out from what is worn now, so that the order of
+// taking does not matter.
+
+pub fn most_life(world: World) -> i32 {
+    HERO_LIFE + amount(world, OLD_HIDE)
+}
+
+/// What a find adds to a sweep's roll.
+pub fn sweep_added(world: World) -> i32 {
+    amount(world, WHETSTONE)
+}
+
+/// In 100.
+pub fn heavy_chance(world: World) -> i32 {
+    HEAVY_CHANCE + amount(world, NICKED_EDGE)
+}
+
+/// Bob's run a tick: a full tide is 20 in 100, and Reed Cord adds its own.
+pub fn run_speed_of(world: World, speed: i32, tide: i32) -> i32 {
+    speed * (5 * TIDE_FULL + tide + amount(world, REED_CORD) * TIDE_FULL / 20) / (5 * TIDE_FULL)
+}
+
+/// From the first tick of one flare to the first tick of the next.
+pub fn flare_wait_of(world: World) -> u32 {
+    (FLARE_WAIT.to_u64().to_i64().to_i32() * (100 - amount(world, DEEP_BREATH)) / 100).to_u32()
+}
+
+pub fn tide_a_fall(world: World) -> i32 {
+    TIDE_A_FALL * (100 + amount(world, HIGH_WATER)) / 100
+}
+
+/// The sweep's shape: how far, the cosine of half its width, and all round.
+@derive(Copy)
+pub struct Sweep {
+    pub reach: i32
+    pub cos: i32
+    pub round: bool
+}
+
+/// The shape of the next sweep, or of the running one with `running`.
+pub fn sweep_shape(world: World, running: bool) -> Sweep {
+    let reed = has_find(world, LONG_REED)
+    let round = has_find(world, TWIN_CUT) && if running { world.loot.round } else { world.loot.sweeps % 3 == 2 }
+    Sweep {
+        reach: if reed { REED_REACH } else { SWEEP_REACH },
+        cos: if reed { REED_COS } else { SWEEP_COS },
+        round: round,
+    }
+}
+
+/// Who fell.
+@derive(Copy)
+pub struct Fallen {
+    pub kind: u32
+    pub champion: bool
+    /// The last enemy of the side room, and of the hall (step 12).
+    pub last_side: bool
+    pub last_hall: bool
+}
+
+/// Chances in 1,000 for one fall.
+@derive(Copy)
+pub struct Row {
+    pub pebble: i32
+    pub shell: i32
+    pub pearl: i32
+}
+
+pub fn loot_row(f: Fallen) -> Row {
+    if f.last_side { return Row { pebble: 0, shell: 700, pearl: 300 } }
+    if f.champion { return Row { pebble: 500, shell: 350, pearl: 150 } }
+    if f.kind == BEETLE { return Row { pebble: 110, shell: 32, pearl: 8 } }
+    if f.kind == WASP { return Row { pebble: 40, shell: 8, pearl: 2 } }
+    Row { pebble: 24, shell: 5, pearl: 1 }
+}
+
+/// A find that drops; `no` 0 for none.
+@derive(Copy)
+pub struct Drop {
+    pub no: u32
+    pub roll: i32
+}
+
+// The `n`th (from 0) of the four finds of a rank, in the order of their numbers.
+priv fn of_rank(rank: u32, n: i32) -> u32 {
+    let at: i32 = 0
+    for no in 1..(FINDS + 1) {
+        if find_rank(no) != rank { continue }
+        if at == n { return no }
+        at += 1
+    }
+    0
+}
+
+/// What one fall drops: whether, then which rank, then which find, then its
+/// roll, with the promises of docs/fight.md.
+pub fn drop_roll(mut loot: Loot, fallen: Fallen) -> Drop {
+    loot.falls += 1
+    let row = loot_row(fallen)
+    let n = loot.rng.range_i32(0, 1000)
+    let rank: u32 = PEBBLE
+    let drops = true
+    if n < row.pearl {
+        rank = PEARL
+    } else if n < row.pearl + row.shell {
+        rank = SHELL
+    } else if n >= row.pearl + row.shell + row.pebble {
+        drops = false
+    }
+    if !drops && loot.falls == 30 && loot.drops == 0 {
+        drops = true
+        rank = PEBBLE
+    }
+    if fallen.last_hall && !loot.high && (!drops || rank == PEBBLE) {
+        drops = true
+        rank = SHELL
+    }
+    if !drops { return Drop { no: 0, roll: 0 } }
+    let no: u32 = 0
+    if loot.drops == 2 && !loot.moved {
+        // The six that change a move are numbered first.
+        no = loot.rng.range_i32(1, 7).to_u32()
+    } else {
+        no = of_rank(rank, loot.rng.range_i32(0, 4))
+    }
+    loot.drops += 1
+    if loot.drops <= 2 && changes_move(no) { loot.moved = true }
+    if find_rank(no) != PEBBLE { loot.high = true }
+    let roll: i32 = 0
+    if roll_high(no) > 0 { roll = loot.rng.range_i32(roll_low(no), roll_high(no) + 1) }
+    Drop { no: no, roll: roll }
+}
+
+/// Puts a find on the ground at (x, y), inside the arena and clear of the posts.
+/// Past the most, the oldest of the lowest rank goes. Answers its serial.
+pub fn lay(mut world: World, no: u32, roll: i32, x: i32, y: i32) -> u32 {
+    let spot = free_spot(x, y, world.posts.view_of())
+    let serial = world.loot.next_serial
+    world.loot.next_serial += 1
+    world.loot.ground.push(Lying { serial: serial, no: no, roll: roll, x: spot.x, y: spot.y, passed_over: false })
+    if world.loot.ground.len() > MOST_LYING {
+        let gone: u64 = 0
+        for i in 1..world.loot.ground.len() {
+            if find_rank(world.loot.ground[i].no) < find_rank(world.loot.ground[gone].no) { gone = i }
+        }
+        take_off(mut world.loot, gone)
+    }
+    serial
+}
+
+priv fn take_off(mut loot: Loot, at: u64) {
+    let kept: Vec<Lying> = []
+    for i in 0..loot.ground.len() {
+        if i != at { kept.push(loot.ground[i]) }
+    }
+    loot.ground = move kept
+}
+
+/// Wears a find at once; what was in its place is gone. More life is felt at
+/// once, and life never stays above the most.
+pub fn wear(mut world: World, no: u32, roll: i32) {
+    let before = most_life(world)
+    world.loot.worn[find_place(no)] = Worn { no: no, roll: roll }
+    let after = most_life(world)
+    if world.players.is_empty() { return }
+    let p = world.players[0]
+    if p.down { return }
+    if after > before { p.life += after - before }
+    if p.life > after { p.life = after }
+    world.players[0] = p
+}
+
+// Whether the tongue takes it without a click.
+priv fn better(worn: Worn, lying: Lying) -> bool {
+    worn.no == 0 || find_rank(lying.no) > find_rank(worn.no) || (lying.no == worn.no && lying.roll > worn.roll)
+}
+
+// The oldest find on the ground the tongue takes now. While a click runs him to
+// one, no other for its place is taken on the way or ahead of it.
+priv fn within(world: World) -> Option<u64> {
+    let p = world.players[0]
+    let asked: u64 = 3
+    for f in world.loot.ground {
+        if f.serial == world.loot.wanted { asked = find_place(f.no) }
+    }
+    for i in 0..world.loot.ground.len() {
+        let f = world.loot.ground[i]
+        if length(f.x - p.x, f.y - p.y) > TAKE_REACH { continue }
+        if f.serial == world.loot.wanted { return .Some(i) }
+        let place = find_place(f.no)
+        if place == asked || f.passed_over { continue }
+        if better(world.loot.worn[place], f) { return .Some(i) }
+    }
+    .None
+}
+
+// He chose one for this place: the others already lying are left to a click.
+priv fn pass_over(mut loot: Loot, place: u64) {
+    for i in 0..loot.ground.len() {
+        if find_place(loot.ground[i].no) == place { loot.ground[i].passed_over = true }
+    }
+}
+
+/// Where the find of this serial lies.
+pub fn lying_at(loot: Loot, serial: u32) -> Option<Vec2> {
+    for f in loot.ground {
+        if f.serial == serial { return .Some(Vec2 { x: f.x, y: f.y }) }
+    }
+    .None
+}
+
+/// The last step of a tick: what the fallen drop, enemies in the order of their
+/// numbers, and then what Bob's tongue takes.
+pub fn finds(mut world: World) {
+    if !world.loot.on { return }
+    for i in 0..world.enemies.len() {
+        let e = world.enemies[i]
+        if e.life > 0 { continue }
+        let got = drop_roll(mut world.loot, Fallen { kind: e.kind, champion: false, last_side: false, last_hall: false })
+        if got.no == 0 { continue }
+        let serial = lay(mut world, got.no, got.roll, e.x, e.y)
+        if lying_at(world.loot, serial) is .Some(at) {
+            tell(mut world, Event.of(DROPPED, serial, at.x, at.y, got.no.to_u64().to_i64().to_i32(), got.roll))
+        }
+    }
+    if world.loot.every || world.players.is_empty() || world.players[0].down { return }
+    // One at a time: wearing one changes what is better than it.
+    for _ in 0..MOST_LYING {
+        let at = within(world)
+        if at.is_none() { break }
+        if at is .Some(i) {
+            let f = world.loot.ground[i]
+            take_off(mut world.loot, i)
+            if f.serial == world.loot.wanted {
+                world.loot.wanted = 0
+                pass_over(mut world.loot, find_place(f.no))
+            }
+            wear(mut world, f.no, f.roll)
+            tell(mut world, Event.of(PICKED, f.serial, f.x, f.y, f.no.to_u64().to_i64().to_i32(), f.roll))
+        }
+    }
+}

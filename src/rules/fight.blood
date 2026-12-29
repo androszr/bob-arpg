@@ -15,6 +15,12 @@ pub const HURT: u32 = 7
 pub const FELL: u32 = 8
 pub const ROSE: u32 = 9
 pub const BACK: u32 = 10
+/// A find landed, and Bob took one: its serial, its number and its roll.
+pub const DROPPED: u32 = 11
+pub const PICKED: u32 = 12
+/// The flare sounds again (its radius), and a line of ink struck an enemy.
+pub const ECHOED: u32 = 13
+pub const WAKED: u32 = 14
 
 // A push is made in parts no longer than this.
 priv const PUSH_PART: i32 = 256
@@ -39,8 +45,10 @@ pub fn Event.of(kind: u32, id: u32, x: i32, y: i32, a: i32, b: i32) -> Event {
     Event { kind: kind, id: id, x: x, y: y, a: a, b: b }
 }
 
-priv fn tell(mut world: World, event: Event) {
-    if world.events.len() < MAX_EVENTS { world.events.push(event) }
+pub fn tell(mut world: World, event: Event) {
+    // A find's two events are few and come last in a tick: they always go in,
+    // or a find would be worn with no line, sound or count.
+    if world.events.len() < MAX_EVENTS || event.kind == DROPPED || event.kind == PICKED { world.events.push(event) }
 }
 
 /// The stream `k` of an arena's seed (docs/fight.md, "Separate chance streams").
@@ -104,8 +112,9 @@ priv fn wound(mut world: World, i: u64, amount: i32, heavy: bool) {
     tell(mut world, Event.of(HIT, e.id, e.x, e.y, amount, if heavy { 1 } else { 0 }))
     if e.life > 0 { return }
     let p = world.players[0]
-    p.tide = if p.tide + TIDE_A_FALL > TIDE_FULL { TIDE_FULL } else { p.tide + TIDE_A_FALL }
-    if !p.down && p.life < HERO_LIFE { p.life += 1 }
+    let gain = tide_a_fall(world)
+    p.tide = if p.tide + gain > TIDE_FULL { TIDE_FULL } else { p.tide + gain }
+    if !p.down && p.life < most_life(world) { p.life += 1 }
     world.players[0] = p
     tell(mut world, Event.of(FALL, e.id, e.x, e.y, clamp_i32(e.kind.to_u64().to_i64(), 0, 2), 0))
 }
@@ -115,19 +124,26 @@ pub fn hit_enemy(mut world: World, i: u64, amount: i32) {
     wound(mut world, i, amount, false)
 }
 
-// Rolls and deals one strike, then pushes the struck straight away from Bob.
-priv fn strike_enemy(mut world: World, i: u64, low: i32, high: i32, push: i32) {
+// Rolls and deals one strike, then pushes the struck straight away from Bob, or
+// with a push below 0 pulls it toward him.
+priv fn strike_enemy(mut world: World, i: u64, low: i32, high: i32, added: i32, percent: i32, push: i32) {
     let roll = world.rng_fight.range_i32(low, high + 1)
-    let heavy = heavy_roll(mut world.rng_fight, HEAVY_CHANCE)
+    let chance = heavy_chance(world)
+    let heavy = heavy_roll(mut world.rng_fight, chance)
     let e = world.enemies[i]
     let p = world.players[0]
-    let amount = damage(roll, 0, 0, heavy, stats(e.kind).armour)
+    let amount = damage(roll, added, percent, heavy, stats(e.kind).armour)
     // A beetle takes 40 in 100 of a push, and does not stagger.
     let beetle = e.kind == BEETLE
     let by = if beetle { push * 40 / 100 } else { push }
     let dx = e.x - p.x
     let dy = e.y - p.y
     let far = length(dx, dy)
+    // A pull stops where the enemy would touch him.
+    if by < 0 {
+        let room = far - enemy_radius(e.kind) - HERO_RADIUS
+        by = if room <= 0 { 0 } else if -by > room { -room } else { by }
+    }
     let way = if far == 0 { Vec2 { x: p.swing_x, y: p.swing_y } } else { Vec2 { x: dx, y: dy } }
     let long = if far == 0 { UNIT } else { far }
     let by_x = (way.x.to_i64() * by.to_i64() / long.to_i64()).to_i32()
@@ -135,7 +151,7 @@ priv fn strike_enemy(mut world: World, i: u64, low: i32, high: i32, push: i32) {
     // In parts, and it stops at the first thing in the way: a flare's push is
     // longer than the thinnest stone is wide.
     let at = Vec2 { x: e.x, y: e.y }
-    let parts = (by + PUSH_PART - 1) / PUSH_PART
+    let parts = ((if by < 0 { -by } else { by }) + PUSH_PART - 1) / PUSH_PART
     for k in 0..parts {
         at.x = e.x + by_x * (k + 1) / parts
         at.y = e.y + by_y * (k + 1) / parts
@@ -149,12 +165,12 @@ priv fn strike_enemy(mut world: World, i: u64, low: i32, high: i32, push: i32) {
 }
 
 // Whether `e` is within the sweep's reach and arc from Bob, facing (fx, fy).
-priv fn in_arc(p: Player, e: Enemy, fx: i32, fy: i32) -> bool {
+priv fn in_arc(p: Player, e: Enemy, fx: i32, fy: i32, shape: Sweep) -> bool {
     let dx = e.x - p.x
     let dy = e.y - p.y
     let far = length(dx, dy)
-    if far > SWEEP_REACH + enemy_radius(e.kind) { return false }
-    fx.to_i64() * dx.to_i64() + fy.to_i64() * dy.to_i64() >= SWEEP_COS.to_i64() * far.to_i64()
+    if far > shape.reach + enemy_radius(e.kind) { return false }
+    shape.round || fx.to_i64() * dx.to_i64() + fy.to_i64() * dy.to_i64() >= shape.cos.to_i64() * far.to_i64()
 }
 
 // The way from Bob to (x, y), about UNIT long; the way he faces when on him.
@@ -202,6 +218,10 @@ priv fn start_sweep(mut world: World, mut p: Player, fx: i32, fy: i32) {
     p.sweep_buf = 0
     p.unharmed = 0
     p.swung = true
+    if has_find(world, TWIN_CUT) {
+        world.loot.sweeps += 1
+        world.loot.round = world.loot.sweeps % 3 == 0
+    }
     face(mut p, fx, fy)
     tell(mut world, Event.of(SWEPT, 0, p.x, p.y, fx, fy))
 }
@@ -237,7 +257,7 @@ priv fn choose(mut world: World, mut p: Player, dashing: bool) {
         }
         if at is .Some(i) {
             let e = world.enemies[i]
-            if length(e.x - p.x, e.y - p.y) <= SWEEP_REACH + enemy_radius(e.kind) {
+            if length(e.x - p.x, e.y - p.y) <= sweep_shape(world, false).reach + enemy_radius(e.kind) {
                 p.running = false
                 let way = way_to(p, e.x, e.y)
                 face(mut p, way.x, way.y)
@@ -260,8 +280,9 @@ priv fn choose(mut world: World, mut p: Player, dashing: bool) {
         start_sweep(mut world, mut p, way.x, way.y)
     } else if p.held && !p.stand {
         // Running with the button held, he sweeps what comes into the arc.
+        let shape = sweep_shape(world, false)
         for e in world.enemies {
-            if e.life > 0 && in_arc(p, e, way.x, way.y) {
+            if e.life > 0 && in_arc(p, e, way.x, way.y, shape) {
                 start_sweep(mut world, mut p, way.x, way.y)
                 break
             }
@@ -273,11 +294,13 @@ priv fn choose(mut world: World, mut p: Player, dashing: bool) {
 priv fn skill_hits(mut world: World) {
     let p = world.players[0]
     if p.swing_t >= SWEEP_WINDUP && p.swing_t < SWEEP_WINDUP + SWEEP_ACTIVE {
+        let shape = sweep_shape(world, true)
+        let added = sweep_added(world)
         for i in 0..world.enemies.len() {
             let e = world.enemies[i]
-            if e.life <= 0 || e.struck_by == p.swing_use || !in_arc(p, e, p.swing_x, p.swing_y) { continue }
+            if e.life <= 0 || e.struck_by == p.swing_use || !in_arc(p, e, p.swing_x, p.swing_y, shape) { continue }
             world.enemies[i].struck_by = p.swing_use
-            strike_enemy(mut world, i, SWEEP_LOW, SWEEP_HIGH, SWEEP_PUSH)
+            strike_enemy(mut world, i, SWEEP_LOW, SWEEP_HIGH, added, 0, SWEEP_PUSH)
         }
     }
     if p.flare_t != FLARE_WINDUP { return }
@@ -286,16 +309,151 @@ priv fn skill_hits(mut world: World) {
     let full = f.tide >= TIDE_FULL
     let reach = if full { FLARE_REACH * 3 / 2 } else { FLARE_REACH }
     if full { f.tide = 0 }
-    f.flare_wait = FLARE_WAIT - FLARE_WINDUP
+    f.flare_wait = flare_wait_of(world) - FLARE_WINDUP
     world.players[0] = f
+    tell(mut world, Event.of(FLARED, 0, f.x, f.y, reach, 0))
+    if has_find(world, ECHO_THROAT) {
+        world.loot.echo_left = ECHO_AFTER
+        world.loot.echo_reach = reach
+    }
+    ring(mut world, reach, 0)
+}
+
+// The flare's ring round Bob, striking all in it.
+priv fn ring(mut world: World, reach: i32, percent: i32) {
+    let f = world.players[0]
     world.uses += 1
     let use_no = world.uses
-    tell(mut world, Event.of(FLARED, 0, f.x, f.y, reach, 0))
+    let push = if has_find(world, UNDERTOW) { -FLARE_PUSH } else { FLARE_PUSH }
     for i in 0..world.enemies.len() {
         let e = world.enemies[i]
         if e.life <= 0 || length(e.x - f.x, e.y - f.y) > reach + enemy_radius(e.kind) { continue }
         world.enemies[i].struck_by = use_no
-        strike_enemy(mut world, i, FLARE_LOW, FLARE_HIGH, FLARE_PUSH)
+        strike_enemy(mut world, i, FLARE_LOW, FLARE_HIGH, 0, percent, push)
+    }
+}
+
+// The second sound of a flare. It never sets off a third.
+priv fn echo(mut world: World) {
+    if world.loot.echo_left == 0 { return }
+    world.loot.echo_left -= 1
+    if world.loot.echo_left > 0 { return }
+    let p = world.players[0]
+    let reach = world.loot.echo_reach
+    tell(mut world, Event.of(ECHOED, 0, p.x, p.y, reach, 0))
+    ring(mut world, reach, ECHO_PERCENT)
+}
+
+// Whether (x, y) is within `near` of the line from (x0, y0) to (x1, y1).
+priv fn by_line(x: i32, y: i32, x0: i32, y0: i32, x1: i32, y1: i32, near: i32) -> bool {
+    let lx = (x1 - x0).to_i64()
+    let ly = (y1 - y0).to_i64()
+    let long = lx * lx + ly * ly
+    let at_x = x0
+    let at_y = y0
+    if long > 0 {
+        let along = (x - x0).to_i64() * lx + (y - y0).to_i64() * ly
+        let held = if along < 0 { 0 } else if along > long { long } else { along }
+        at_x += (lx * held / long).to_i32()
+        at_y += (ly * held / long).to_i32()
+    }
+    length(x - at_x, y - at_y) <= near
+}
+
+// The lines of ink strike what touches them, once each, and go.
+priv fn wakes(mut world: World) {
+    if world.loot.wakes.is_empty() { return }
+    for k in 0..world.loot.wakes.len() {
+        let w = world.loot.wakes[k]
+        for i in 0..world.enemies.len() {
+            let e = world.enemies[i]
+            if e.life <= 0 || !by_line(e.x, e.y, w.x0, w.y0, w.x1, w.y1, enemy_radius(e.kind)) { continue }
+            let key = w.serial.to_u64() * 4294967296 + e.id.to_u64()
+            if world.loot.marked.contains(key) { continue }
+            world.loot.marked.push(key)
+            tell(mut world, Event.of(WAKED, e.id, e.x, e.y, 0, 0))
+            strike_enemy(mut world, i, WAKE_LOW, WAKE_HIGH, 0, 0, 0)
+        }
+    }
+    let kept: Vec<Wake> = []
+    for w in world.loot.wakes {
+        let older = w
+        older.left -= 1
+        if older.left > 0 { kept.push(older) }
+    }
+    world.loot.wakes = move kept
+    let live: Vec<u64> = []
+    for key in world.loot.marked {
+        for w in world.loot.wakes {
+            if key / 4294967296 == w.serial.to_u64() {
+                live.push(key)
+                break
+            }
+        }
+    }
+    world.loot.marked = move live
+}
+
+// What a dash does beyond moving him: its line of ink, and whom it passes.
+priv fn dash_finds(mut world: World, mut p: Player, started: bool) {
+    if !world.loot.on || !p.dashing { return }
+    if started {
+        world.loot.passed.clear()
+        world.loot.drawing = 0
+        if has_find(world, INK_WAKE) {
+            let serial = world.loot.next_serial
+            world.loot.next_serial += 1
+            world.loot.drawing = serial
+            world.loot.wakes.push(Wake {
+                serial: serial, x0: p.prev_x, y0: p.prev_y, x1: p.x, y1: p.y, left: WAKE_LASTS,
+            })
+            if world.loot.wakes.len() > MOST_WAKES {
+                let kept: Vec<Wake> = []
+                for k in 1..world.loot.wakes.len() {
+                    kept.push(world.loot.wakes[k])
+                }
+                world.loot.wakes = move kept
+            }
+        }
+    }
+    for k in 0..world.loot.wakes.len() {
+        if world.loot.wakes[k].serial == world.loot.drawing {
+            world.loot.wakes[k].x1 = p.x
+            world.loot.wakes[k].y1 = p.y
+        }
+    }
+    if !has_find(world, SPRING_LEG) { return }
+    for e in world.enemies {
+        if e.life <= 0 || world.loot.passed.contains(e.id) { continue }
+        if by_line(e.x, e.y, p.prev_x, p.prev_y, p.x, p.y, enemy_radius(e.kind) + HERO_RADIUS) {
+            world.loot.passed.push(e.id)
+        }
+    }
+    if p.dash_left > 0 { return }
+    // As it ends; the dash after a refunded one is never refunded.
+    if world.loot.sprung {
+        world.loot.sprung = false
+    } else if world.loot.passed.len() >= SPRING_PASSES {
+        p.ready_at = world.tick + 1
+        world.loot.sprung = true
+    }
+}
+
+// A click on a find sends Bob to it; any other target lets it be.
+priv fn aim(mut world: World, mut p: Player, order: Order) {
+    if !world.loot.on || p.down { return }
+    if order.find == 0 {
+        if !order.stay { world.loot.wanted = 0 }
+        return
+    }
+    let at = lying_at(world.loot, order.find)
+    if at is .Some(spot) {
+        world.loot.wanted = order.find
+        p.goal_x = spot.x
+        p.goal_y = spot.y
+        p.running = spot.x != p.x || spot.y != p.y
+        p.hunting = false
+        p.foe = 0
     }
 }
 
@@ -346,6 +504,8 @@ priv fn rise(mut world: World) {
         next.tick = world.tick
         next.next_id = world.next_id
         next.tune = world.tune
+        next.loot.on = world.loot.on
+        next.loot.every = world.loot.every
         for event in world.events {
             next.events.push(event)
         }
@@ -355,6 +515,7 @@ priv fn rise(mut world: World) {
     }
     let p = world.players[0]
     risen(old, mut p)
+    p.life = most_life(world)
     world.players[0] = p
     tell(mut world, Event.of(ROSE, 0, p.x, p.y, 0, 0))
 }
@@ -382,7 +543,10 @@ pub fn fight(mut world: World, orders: [Order]) {
             }
         }
         for order in orders {
-            if order.player.to_u64() == i { take(mut p, order, tick, world.posts.view_of()) }
+            if order.player.to_u64() == i {
+                take(mut p, order, tick, world.posts.view_of())
+                aim(mut world, mut p, order)
+            }
         }
         if p.down {
             p.prev_x = p.x
@@ -392,21 +556,31 @@ pub fn fight(mut world: World, orders: [Order]) {
         } else {
             let starts = p.pressed && tick - p.pressed_at <= DASH_EARLY && p.dash_left == 0 && tick >= p.ready_at
             choose(mut world, mut p, starts || p.dash_left > 0)
-            let speed = tide_speed(tune.run_speed, p.tide)
+            let speed = run_speed_of(world, tune.run_speed, p.tide)
             let slow = p.swing_t < SWEEP_SLOW || p.flare_t < FLARE_TICKS
             let ready = p.ready_at
             move_player(mut p, tick, tune, if slow { speed / 2 } else { speed }, world.posts.view_of())
-            if p.ready_at != ready {
+            let started = p.ready_at != ready
+            if started {
                 // A dash cuts a sweep, and a flare before it fires.
                 p.swing_t = IDLE
                 p.flare_t = IDLE
                 tell(mut world, Event.of(DASHED, 0, p.x, p.y, 0, 0))
             }
+            dash_finds(mut world, mut p, started)
         }
         world.players[i] = p
     }
-    if !world.players[0].down { skill_hits(mut world) }
+    if !world.players[0].down {
+        // Before the hits, so that the count starts on the tick after a flare.
+        echo(mut world)
+        skill_hits(mut world)
+        wakes(mut world)
+    } else {
+        world.loot.echo_left = 0
+    }
     move_enemies(mut world)
+    finds(mut world)
     remove_fallen(mut world)
     let hero = world.players[0]
     if hero.down && hero.down_for == RISE_AT { rise(mut world) }

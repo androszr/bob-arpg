@@ -66,6 +66,9 @@ pub const FACT_REVIVED: u32 = 10
 /// picture.
 pub const FACT_SOUND: u32 = 11
 pub const FACT_IN_VIEW: u32 = 12
+/// A find landed, and Bob took one (find_fact).
+pub const FACT_FIND_DROPPED: u32 = 13
+pub const FACT_FIND_COLLECTED: u32 = 14
 
 priv const CANVAS: u32 = 0
 priv const SCENE: u32 = 1
@@ -104,6 +107,13 @@ pub struct Corners {
     pub sword: u32
     pub over: u32
     pub trail: u32
+}
+
+/// A fact not yet in a frame.
+@derive(Copy)
+pub struct Told {
+    pub code: u32
+    pub value: u32
 }
 
 /// An order and the tick that will take it.
@@ -156,6 +166,21 @@ pub struct Scene {
     pub new_inputs: Vec<str>
     pub new_marks: Vec<str>
     pub foe_corners: FoeCorners
+    pub find_corners: FindCorners
+    /// The line about the find just taken, how long it has shown, where the
+    /// tongue went and how long ago.
+    pub line: str
+    pub line_age: f32
+    pub tongue_x: f32
+    pub tongue_z: f32
+    pub tongue_age: f32
+    /// The words the page was last given.
+    pub said_line: str
+    pub said_list: str
+    pub said_labels: str
+    /// Finds' facts not yet told, and enemies struck by a line of ink so far.
+    pub found: Vec<Told>
+    pub waked: u32
     /// What the fight looks and sounds like, and how many sounds have started.
     pub feel: Feel
     pub voices: Voices
@@ -190,7 +215,7 @@ pub fn open_scene(seed: u64, bodies: u32, freeze: i32, reverse: bool, glow: bool
     } else if quiet {
         rules.start_quiet(seed)
     } else {
-        rules.start_arena(seed)
+        rules.start_loot(seed)
     }
     let frozen = freeze >= 0
     if frozen {
@@ -203,7 +228,7 @@ pub fn open_scene(seed: u64, bodies: u32, freeze: i32, reverse: bool, glow: bool
     let kept = Kept.new()
     let new_marks: Vec<str> = []
     if play {
-        kept.head = head_line(seed, if quiet { "quiet" } else { "arena" })
+        kept.head = head_line(seed, if quiet { "quiet" } else { "arena" }, !quiet)
         let first = mark_line(0, rules.fingerprint(world))
         kept.marks.push(first.clone())
         kept.end = first.clone()
@@ -223,7 +248,9 @@ pub fn open_scene(seed: u64, bodies: u32, freeze: i32, reverse: bool, glow: bool
         },
         phase: 0.0, face_x: 0, face_y: rules.UNIT, last_ms: -1.0, mark_x: 0.0, mark_z: 0.0,
         mark_age: 1.0, move_orders: 0, dashes: 0, asked: [], kept: move kept,
-        new_inputs: [], new_marks: move new_marks, foe_corners: FoeCorners.none(), feel: Feel.new(),
+        new_inputs: [], new_marks: move new_marks, foe_corners: FoeCorners.none(), find_corners: FindCorners.none(),
+        line: "", line_age: LINE_SECONDS, tongue_x: 0.0, tongue_z: 0.0, tongue_age: TONGUE_SECONDS,
+        said_line: "", said_list: "", said_labels: "", found: [], waked: 0, feel: Feel.new(),
         voices: Voices.new(), starts: 0, toggled: false,
         ring_x: 0.0, ring_z: 0.0, ring_reach: 0.0, ring_age: 10.0, refused_age: 10.0, kills: 0, sweeps: 0,
         flares: 0, downs: 0, fell: false, rose: false, show: 0,
@@ -236,7 +263,17 @@ pub fn Scene.measure(mut s: Scene) {
     if !s.play || s.frozen || s.made { return }
     s.world = rules.start_measure(s.seed)
     s.kept = Kept.new()
-    s.kept.head = head_line(s.seed, "measure")
+    s.kept.head = head_line(s.seed, "measure", true)
+    s.new_marks.clear()
+}
+
+/// Starts the arena with the find `no` worn, for tools/check-loot.mjs. Only
+/// before the first tick; its recording names a scene the reader does not play.
+pub fn Scene.worn_from_start(mut s: Scene, no: u32) {
+    if !s.play || s.frozen || s.made { return }
+    s.world = rules.start_worn(s.seed, no)
+    s.kept = Kept.new()
+    s.kept.head = head_line(s.seed, "worn", true)
     s.new_marks.clear()
 }
 
@@ -285,9 +322,10 @@ priv fn ask_tick(mut s: Scene, tick: u32, hero: rules.Player) {
     let orders: Vec<rules.Order> = []
     let clicked = s.controls.clicked
     let picked = if clicked { foe_at(s.world.enemies.view_of(), s.screen, s.controls.click) } else { 0 }
-    let said = s.controls.order(s.screen, hero.x, hero.y, picked)
+    let found = if clicked { find_at(s.world.loot.ground.view_of(), s.screen, s.controls.click) } else { 0 }
+    let said = s.controls.order(s.screen, hero.x, hero.y, picked, found)
     if said is .Some(order) {
-        if clicked && !order.stay && order.foe == 0 && !order.stand {
+        if clicked && !order.stay && order.foe == 0 && order.find == 0 && !order.stand {
             s.move_orders += 1
             s.mark_x = metres(order.x)
             s.mark_z = metres(order.y)
@@ -387,9 +425,37 @@ priv fn run_tick(mut s: Scene) {
     }
 }
 
+// How many places hold a find.
+priv fn worn_count(worn: [rules.Worn]) -> u32 {
+    let n: u32 = 0
+    for w in worn {
+        if w.no != 0 { n += 1 }
+    }
+    n
+}
+
 // What the tick's events change in the picture and in the counts.
 priv fn take_events(mut s: Scene) {
+    let held = worn_count(s.world.loot.worn)
     for e in s.world.events {
+        if e.kind == rules.DROPPED {
+            s.found.push(Told { code: FACT_FIND_DROPPED, value: find_fact(e.a.to_u32(), held) })
+        }
+        if e.kind == rules.PICKED {
+            s.found.push(Told { code: FACT_FIND_COLLECTED, value: find_fact(e.a.to_u32(), held) })
+            s.line = taken_line(e.a.to_u32())
+            s.line_age = 0.0
+            s.tongue_x = metres(e.x)
+            s.tongue_z = metres(e.y)
+            s.tongue_age = 0.0
+        }
+        if e.kind == rules.WAKED { s.waked += 1 }
+        if e.kind == rules.ECHOED {
+            s.ring_x = metres(e.x)
+            s.ring_z = metres(e.y)
+            s.ring_reach = e.a.to_f32() / rules.UNIT.to_f32()
+            s.ring_age = 0.0
+        }
         if e.kind == rules.DASHED { s.dashes += 1 }
         if e.kind == rules.SWEPT { s.sweeps += 1 }
         if e.kind == rules.FLARED {
@@ -404,7 +470,11 @@ priv fn take_events(mut s: Scene) {
             s.downs += 1
             s.fell = true
         }
-        if e.kind == rules.ROSE { s.rose = true }
+        if e.kind == rules.ROSE {
+            s.rose = true
+            s.line_age = LINE_SECONDS
+            s.tongue_age = TONGUE_SECONDS
+        }
     }
 }
 
@@ -412,6 +482,8 @@ priv fn take_events(mut s: Scene) {
 priv fn age_effects(mut s: Scene, dt: f32) {
     s.ring_age = std.f32.min(10.0, s.ring_age + dt)
     s.refused_age = std.f32.min(10.0, s.refused_age + dt)
+    s.line_age = std.f32.min(10.0, s.line_age + dt)
+    s.tongue_age = std.f32.min(10.0, s.tongue_age + dt)
     s.feel.age(dt)
 }
 
@@ -602,13 +674,15 @@ priv fn stone_places(world: rules.World) -> Vec<f32> {
 }
 
 priv fn colour_uniforms(mut k: web.GpuBuf) {
-    let full: [str; 7] = [
+    let full: [str; 8] = [
         "u_bob_full[0]", "u_bob_full[1]", "u_bob_full[2]", "u_bob_full[3]",
         "u_bob_full[4]", "u_bob_full[5]", "u_bob_full[6]",
+        "u_bob_full[7]",
     ]
-    let dim: [str; 7] = [
+    let dim: [str; 8] = [
         "u_bob_dim[0]", "u_bob_dim[1]", "u_bob_dim[2]", "u_bob_dim[3]",
         "u_bob_dim[4]", "u_bob_dim[5]", "u_bob_dim[6]",
+        "u_bob_dim[7]",
     ]
     for i in 0..BOB_COLOURS {
         let lit = bob_amounts(i, false)
@@ -750,7 +824,10 @@ pub fn Scene.picture(mut s: Scene, now_ms: f64, css_w: f32, css_h: f32, dpr: f32
     let count = s.world.bodies.len()
     if !s.made {
         s.corners = make(mut first, count)
-        if s.play { s.foe_corners = make_foes(mut first, s.corners.ant) }
+        if s.play {
+            s.foe_corners = make_foes(mut first, s.corners.ant)
+            s.find_corners = make_finds(mut first)
+        }
     }
     frame.add_kit(first)
 
@@ -804,6 +881,7 @@ pub fn Scene.picture(mut s: Scene, now_ms: f64, css_w: f32, css_h: f32, dpr: f32
             } else {
                 0
             }
+            draw_finds(mut k, s)
             draw_foes(mut k, s, blend, under_pointer)
         }
         draw_hero(mut k, s.pose, corners, s.feel.hurting())
@@ -827,7 +905,7 @@ pub fn Scene.picture(mut s: Scene, now_ms: f64, css_w: f32, css_h: f32, dpr: f32
             let flat = flat_view(css_width, css_height)
             over.uniform_mat4("u_view_proj", flat.at)
             over.uniform_3f("u_lean", 0.0, 0.0, 1.0)
-            let shown = hud(s.world.players[0], css_height, s.refused_age < 0.2)
+            let shown = hud(s.world.players[0], rules.most_life(s.world), css_height, s.refused_age < 0.2)
             draw_hud(mut over, shown, s.foe_corners)
         }
         frame.add_kit(over)
@@ -873,6 +951,7 @@ pub fn Scene.picture(mut s: Scene, now_ms: f64, css_w: f32, css_h: f32, dpr: f32
             frame.add_sounds(starts.view_of())
         }
         report(mut s, mut frame, ticked)
+        words(mut s, mut frame)
     }
     frame.into_vec()
 }
@@ -890,6 +969,25 @@ priv fn rim(s: Scene) -> f32 {
         }
     }
     std.f32.max(s.feel.rim(), 0.85 * std.f32.clamp(closed, 0.0, 1.0))
+}
+
+// The words over the picture, each sent when it changes.
+priv fn words(mut s: Scene, mut frame: Frame) {
+    let line: str = if s.line_age < LINE_SECONDS { s.line.clone() } else { "" }
+    if line != s.said_line {
+        frame.add_text(0, line)
+        s.said_line = line.clone()
+    }
+    let list = worn_list(s.world.loot.worn)
+    if list != s.said_list {
+        frame.add_text(1, list)
+        s.said_list = list.clone()
+    }
+    let labels = name_labels(s.world.loot.ground.view_of(), s.screen, s.pose.x, s.pose.z)
+    if labels != s.said_labels {
+        frame.add_text(2, labels)
+        s.said_labels = labels.clone()
+    }
 }
 
 // The counts and the recording's new lines, after a picture that ran ticks.
@@ -915,6 +1013,11 @@ priv fn report(mut s: Scene, mut frame: Frame, ticked: u32) {
     frame.add_fact(FACT_KILLS, s.kills)
     frame.add_fact(FACT_SWEEPS, s.sweeps)
     frame.add_fact(FACT_FLARES, s.flares)
+    // After the ticks, which say when.
+    for told in s.found {
+        frame.add_fact(told.code, told.value)
+    }
+    s.found.clear()
     if s.fell {
         frame.add_fact(FACT_FELL, s.downs)
         s.fell = false
@@ -937,7 +1040,9 @@ pub const STATE_VERSION: u32 = 2
 /// for each its number, kind, place and life; then what the feel shows: flashes,
 /// sparks, splashes, flying bodies, trailing shapes, the camera's shake (x, z),
 /// the hold left in milliseconds, holds so far, sound on, calm and sounds
-/// started. Empty without Bob.
+/// started; then the finds: the number worn in each of the three places, the
+/// most life, how many lie on the ground and for each its serial, number and
+/// place, the lines of ink, and the enemies they have struck. Empty without Bob.
 pub fn Scene.state(s: Scene) -> Vec<f64> {
     let out: Vec<f64> = []
     if !s.play { return out }
@@ -995,5 +1100,18 @@ pub fn Scene.state(s: Scene) -> Vec<f64> {
     out.push(if s.voices.on { 1.0 } else { 0.0 })
     out.push(if s.feel.calm { 1.0 } else { 0.0 })
     out.push(s.starts.to_f64())
+    for w in s.world.loot.worn {
+        out.push(w.no.to_f64())
+    }
+    out.push(rules.most_life(s.world).to_i64().to_f64())
+    out.push(s.world.loot.ground.len().to_f64())
+    for f in s.world.loot.ground {
+        out.push(f.serial.to_f64())
+        out.push(f.no.to_f64())
+        out.push(f.x.to_i64().to_f64())
+        out.push(f.y.to_i64().to_f64())
+    }
+    out.push(s.world.loot.wakes.len().to_f64())
+    out.push(s.waked.to_f64())
     out
 }

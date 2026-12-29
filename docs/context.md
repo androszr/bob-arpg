@@ -88,6 +88,11 @@ changing code; its rules `R1` onwards name the check for each.
   code a picture (median), 15 hit pauses and about 280 sounds in 20 s; aim 120
   met. Another program's load can make Chrome's visible window stall for 0.2 s at
   a time, on an empty page too; such a run says nothing about the game.
+- **Loot check.** `node tools/check-loot.mjs play | smooth | events`, by hand.
+  `play` uses real mouse and keys and saves a picture of each rank in
+  `build/loot-check/`; `smooth` is the feel check's run, whose arena now has 6
+  finds lying and every move change on. `?worn=<number>` starts the arena with
+  that find worn.
 - **No online build, on purpose.** If a Dark Army resync brings
   `.github/workflows/` back, remove it again.
 - **Planning check.** The preflight still holds template checks about money and

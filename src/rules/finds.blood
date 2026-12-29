@@ -1,0 +1,104 @@
+namespace rules
+
+// The twelve finds as data (docs/fight.md, "Finds"): a number that never changes
+// its meaning and is never used again, a rank, the place it is worn and, for six
+// of them, the range rolled when it drops.
+
+pub const PEBBLE: u32 = 0
+pub const SHELL: u32 = 1
+pub const PEARL: u32 = 2
+
+pub const BLADE: u64 = 0
+pub const BAND: u64 = 1
+pub const CHARM: u64 = 2
+
+pub const INK_WAKE: u32 = 1
+pub const TWIN_CUT: u32 = 2
+pub const LONG_REED: u32 = 3
+pub const ECHO_THROAT: u32 = 4
+pub const SPRING_LEG: u32 = 5
+pub const UNDERTOW: u32 = 6
+pub const WHETSTONE: u32 = 7
+pub const NICKED_EDGE: u32 = 8
+pub const REED_CORD: u32 = 9
+pub const OLD_HIDE: u32 = 10
+pub const DEEP_BREATH: u32 = 11
+pub const HIGH_WATER: u32 = 12
+pub const FINDS: u32 = 12
+
+pub fn find_rank(no: u32) -> u32 {
+    if no == INK_WAKE || no == TWIN_CUT || no == ECHO_THROAT || no == UNDERTOW { return PEARL }
+    if no == LONG_REED || no == SPRING_LEG || no == NICKED_EDGE || no == HIGH_WATER { return SHELL }
+    PEBBLE
+}
+
+pub fn find_place(no: u32) -> u64 {
+    if no == TWIN_CUT || no == LONG_REED || no == WHETSTONE || no == NICKED_EDGE { return BLADE }
+    if no == INK_WAKE || no == SPRING_LEG || no == REED_CORD || no == OLD_HIDE { return BAND }
+    CHARM
+}
+
+pub fn changes_move(no: u32) -> bool {
+    no >= INK_WAKE && no <= UNDERTOW
+}
+
+/// The lowest of the range rolled at a drop; 0 for a find with none.
+pub fn roll_low(no: u32) -> i32 {
+    if no == WHETSTONE { return 2 }
+    if no == NICKED_EDGE { return 8 }
+    if no == REED_CORD { return 6 }
+    if no == OLD_HIDE { return 15 }
+    if no == DEEP_BREATH { return 10 }
+    if no == HIGH_WATER { return 30 }
+    0
+}
+
+pub fn roll_high(no: u32) -> i32 {
+    if no == WHETSTONE { return 4 }
+    if no == NICKED_EDGE { return 12 }
+    if no == REED_CORD { return 10 }
+    if no == OLD_HIDE { return 30 }
+    if no == DEEP_BREATH { return 20 }
+    if no == HIGH_WATER { return 60 }
+    0
+}
+
+pub fn find_name(no: u32) -> str {
+    if no == INK_WAKE { return "Ink Wake" }
+    if no == TWIN_CUT { return "Twin Cut" }
+    if no == LONG_REED { return "Long Reed" }
+    if no == ECHO_THROAT { return "Echo Throat" }
+    if no == SPRING_LEG { return "Spring Leg" }
+    if no == UNDERTOW { return "Undertow" }
+    if no == WHETSTONE { return "Whetstone" }
+    if no == NICKED_EDGE { return "Nicked Edge" }
+    if no == REED_CORD { return "Reed Cord" }
+    if no == OLD_HIDE { return "Old Hide" }
+    if no == DEEP_BREATH { return "Deep Breath" }
+    if no == HIGH_WATER { return "High Water" }
+    ""
+}
+
+/// One short line saying what it does.
+pub fn find_line(no: u32) -> str {
+    if no == INK_WAKE { return "your dash leaves a cutting line of ink" }
+    if no == TWIN_CUT { return "every third sweep goes all the way round" }
+    if no == LONG_REED { return "your sweep reaches farther and narrower" }
+    if no == ECHO_THROAT { return "your flare sounds a second time" }
+    if no == SPRING_LEG { return "dash through three and dash again" }
+    if no == UNDERTOW { return "your flare pulls them in" }
+    if no == WHETSTONE { return "your sweep hits harder" }
+    if no == NICKED_EDGE { return "more heavy hits" }
+    if no == REED_CORD { return "you run faster" }
+    if no == OLD_HIDE { return "more life" }
+    if no == DEEP_BREATH { return "your flare is ready sooner" }
+    if no == HIGH_WATER { return "falls fill your tide faster" }
+    ""
+}
+
+/// The place's name.
+pub fn place_name(place: u64) -> str {
+    if place == BLADE { return "Blade" }
+    if place == BAND { return "Band" }
+    "Charm"
+}

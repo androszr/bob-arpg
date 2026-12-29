@@ -1,0 +1,46 @@
+namespace game
+
+test "the three ranks differ in outline, light and mark" {
+    let low = find_mesh(rules.PEBBLE)
+    let middle = find_mesh(rules.SHELL)
+    let high = find_mesh(rules.PEARL)
+    assert vertices(low) < vertices(middle) && vertices(middle) < vertices(high)
+    assert COLUMN[0] < COLUMN[1] && COLUMN[1] < COLUMN[2]
+}
+
+test "each rank has its own sound, longer the higher" {
+    assert sound_seconds(SOUND_DROP) < sound_seconds(SOUND_DROP + 1)
+    assert sound_seconds(SOUND_DROP + 1) < sound_seconds(SOUND_DROP + 2)
+    assert sound_variants(SOUND_PICK) == 1
+}
+
+test "what is worn is listed, a taken find is named, and near ones are named" {
+    let worn: [rules.Worn; 3] = [rules.Worn { no: 0, roll: 0 }, rules.Worn { no: 1, roll: 0 }, rules.Worn { no: 0, roll: 0 }]
+    assert worn_list(worn) == "Band: Ink Wake\n"
+    assert taken_line(1).starts_with("Ink Wake - ")
+    assert find_fact(1, 2) == 1 + 32 + 64 + 256
+    let screen = Screen { vp: view_proj(1.6, 0.0, 0.0), width: 1600.0, height: 1000.0 }
+    let ground: Vec<rules.Lying> = []
+    ground.push(rules.Lying { serial: 4, no: 7, roll: 2, x: rules.ARENA / 2 + 2000, y: rules.ARENA / 2, passed_over: false })
+    ground.push(rules.Lying { serial: 5, no: 2, roll: 0, x: rules.ARENA / 2 + 9000, y: rules.ARENA / 2, passed_over: false })
+    let said = name_labels(ground.view_of(), screen, 0.0, 0.0)
+    assert said.contains("Whetstone") && !said.contains("Twin Cut")
+    ground.push(rules.Lying { serial: 6, no: 9, roll: 6, x: rules.ARENA / 2 - 1000, y: rules.ARENA / 2, passed_over: false })
+    ground.push(rules.Lying { serial: 7, no: 10, roll: 20, x: rules.ARENA / 2 + 3000, y: rules.ARENA / 2, passed_over: false })
+    // Only the two nearest are named, so that names do not cover the fight.
+    let two = name_labels(ground.view_of(), screen, 0.0, 0.0)
+    assert two.contains("Reed Cord") && two.contains("Whetstone") && !two.contains("Old Hide")
+    let mid = project(screen.vp, metres(ground[0].x), 0.6, metres(ground[0].y))
+    let spot = Spot { x: (mid.x + 1.0) * 800.0, y: (1.0 - mid.y) * 500.0 }
+    assert find_at(ground.view_of(), screen, spot) == 4
+}
+
+test "a game with loot records it, and the line of a click on a find says which" {
+    let s = open_scene(1, 0, -1, false, true, true, false)
+    assert s.world.loot.on && s.kept.head.contains("\"loot\":true")
+    let quiet = open_scene(1, 0, -1, false, true, true, true)
+    assert !quiet.world.loot.on && !quiet.kept.head.contains("loot")
+    let o = rules.Order.to(1, 2)
+    o.find = 7
+    assert input_line(3, o).contains("\"find\":7")
+}

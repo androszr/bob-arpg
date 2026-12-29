@@ -57,6 +57,9 @@ pub struct Controls {
     /// The enemy the left press began on; 0 for the ground.
     pub foe: u32
     pub told_foe: u32
+    /// The find the left press began on, by its serial; 0 for none.
+    pub find: u32
+    pub told_find: u32
     pub told_stand: bool
     pub told_flare: bool
     pub told_aim_x: i32
@@ -69,7 +72,7 @@ pub fn Controls.new() -> Controls {
         pointer: none, seen: false, down: false, clicked: false, click: none,
         dash_down: false, dash: false, dash_at: none, dash_seen: false,
         told_held: false, told_x: 0, told_y: 0, told_stay: true, flare_down: false, flare: false,
-        stand_down: false, foe: 0, told_foe: 0, told_stand: false, told_flare: false, told_aim_x: 0,
+        stand_down: false, foe: 0, told_foe: 0, find: 0, told_find: 0, told_stand: false, told_flare: false, told_aim_x: 0,
         told_aim_y: 0,
     }
 }
@@ -156,8 +159,9 @@ priv fn under(screen: Screen, at: Spot, past: i32) -> Option<rules.Order> {
 
 /// The order for the next tick, when something is to be told. `hero_x` and
 /// `hero_y` stand in for the pointer before it was ever seen; `picked` is the
-/// enemy under a press not yet given. Takes the presses.
-pub fn Controls.order(mut c: Controls, screen: Screen, hero_x: i32, hero_y: i32, picked: u32) -> Option<rules.Order> {
+/// enemy under a press not yet given, and `found` the find there. Takes the
+/// presses.
+pub fn Controls.order(mut c: Controls, screen: Screen, hero_x: i32, hero_y: i32, picked: u32, found: u32) -> Option<rules.Order> {
     let click = c.clicked
     let dash = c.dash
     let flare = c.flare
@@ -167,8 +171,14 @@ pub fn Controls.order(mut c: Controls, screen: Screen, hero_x: i32, hero_y: i32,
     c.flare = false
 
     // Where a press began decides: a press on the ground never turns to attack.
-    if click { c.foe = picked }
-    if !wants { c.foe = 0 }
+    if click {
+        c.foe = picked
+        c.find = if picked != 0 { 0 } else { found }
+    }
+    if !wants {
+        c.foe = 0
+        c.find = 0
+    }
 
     let target: Option<rules.Order> = .None
     if wants { target = under(screen, if click { c.click } else { c.pointer }, 0) }
@@ -183,6 +193,7 @@ pub fn Controls.order(mut c: Controls, screen: Screen, hero_x: i32, hero_y: i32,
     order.held = c.down
     order.stand = wants && c.stand_down
     order.foe = if order.stand { 0 } else { c.foe }
+    order.find = if order.stand { 0 } else { c.find }
     order.flare = flare
     order.flare_held = c.flare_down
     if flare || c.flare_down {
@@ -209,13 +220,14 @@ pub fn Controls.order(mut c: Controls, screen: Screen, hero_x: i32, hero_y: i32,
     }
     // A held button over the same spot says nothing new.
     let same = !click && !dash && !flare && order.held == c.told_held && order.stand == c.told_stand
-        && order.foe == c.told_foe && order.flare_held == c.told_flare
+        && order.foe == c.told_foe && order.find == c.told_find && order.flare_held == c.told_flare
         && (!order.flare_held || (order.aim_x == c.told_aim_x && order.aim_y == c.told_aim_y))
         && (order.stay || (!c.told_stay && order.x == c.told_x && order.y == c.told_y))
     if same { return .None }
     c.told_held = order.held
     c.told_stand = order.stand
     c.told_foe = order.foe
+    c.told_find = order.find
     c.told_flare = order.flare_held
     c.told_aim_x = order.aim_x
     c.told_aim_y = order.aim_y

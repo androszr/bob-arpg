@@ -20,7 +20,9 @@ priv const EYE: u32 = 3
 priv const PUPIL: u32 = 4
 priv const STEEL: u32 = 5
 priv const OUTLINE: u32 = 6
-pub const BOB_COLOURS: u32 = 7
+/// His tongue, only while it is out.
+pub const TONGUE: u32 = 7
+pub const BOB_COLOURS: u32 = 8
 
 /// `g` body, `b` belly, `s` cheek or back line, `e` eye, `K` ink, `P` the
 /// sword's paper, `.` nothing. Column 14 above the arm is the sword at rest.
@@ -74,7 +76,7 @@ priv fn rgb(r: u32, g: u32, b: u32) -> Rgb {
 // Shade never takes a colour below three quarters of its brightness.
 priv const SHADE: f32 = 0.89
 
-/// Colour `i` of his (body, belly, cheek, eye, pupil, sword paper, outline), in
+/// Colour `i` of his (body, belly, cheek, eye, pupil, sword paper, outline, tongue), in
 /// full light or in shade.
 pub fn bob_colour(i: u32, shaded: bool) -> Rgb {
     let c = if i == BODY {
@@ -89,6 +91,8 @@ pub fn bob_colour(i: u32, shaded: bool) -> Rgb {
         rgb(17, 17, 17)
     } else if i == STEEL {
         Rgb { r: PAPER, g: PAPER, b: PAPER }
+    } else if i == TONGUE {
+        rgb(232, 122, 156)
     } else {
         Rgb { r: INK, g: INK, b: INK }
     }

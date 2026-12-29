@@ -3,7 +3,8 @@
 A recording is one run of the rules, written so that it can be played back with
 the same result: the seed, what was asked and when, and the fingerprint the state
 had at several moments. Recordings are plain JSON in
-`replays/crowd-*.json`, `replays/move-*.json` and `replays/fight-*.json`.
+`replays/crowd-*.json`, `replays/move-*.json`, `replays/fight-*.json` and
+`replays/loot-*.json`.
 
 Two readers follow this page: `src/rules/replay.blood` (the Blood tests, the
 native program in `tools/replay/` and the browser file) and
@@ -21,6 +22,7 @@ native program in `tools/replay/` and the browser file) and
 | `content` | text | no, `"crowd-1"` | the set of numbers the run was made with; left out means the first set, `crowd-1`, whatever the rules hold now. Every scene with Bob needs `fight-1` |
 | `bodies` | whole number up to 5,000 | yes | how many bodies start |
 | `heap` | true or false | no, `false` | every body starts on one spot |
+| `loot` | true or false | no, `false` | finds drop and are taken. Left out, the run has none, and its state, chances and fingerprints are those of before there were finds |
 | `inputs` | list of `{tick, x, y, …}` (below) | no, empty | what was asked, in tick order, only at ticks where something changed |
 | `expect` | list of `{tick, fingerprint}` | no, empty | the fingerprint after `tick` steps, in tick order |
 
@@ -51,6 +53,7 @@ as a JavaScript number. The Node side reads them with `BigInt`.
 | `flare` | false | a press of the right button |
 | `flare_held` | false | the right button is down; it stays so until an input says otherwise |
 | `foe` | 0 | the number of the enemy the left press began on; 0 for the ground |
+| `find` | 0 | the serial of the find on the ground the left press began on; 0 for none |
 
 The game records its own run in this format (`src/web/record.blood`), with a
 fingerprint every 300 ticks, and stops after 30 minutes. One logged after a

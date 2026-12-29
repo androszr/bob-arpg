@@ -46,13 +46,15 @@ pub struct Order {
     pub flare_held: bool
     /// The enemy the left press began on; 0 for the ground.
     pub foe: u32
+    /// The find the left press began on, by its serial; 0 for none.
+    pub find: u32
 }
 
 /// Run to (x, y).
 pub fn Order.to(x: i32, y: i32) -> Order {
     Order {
         x: x, y: y, player: 0, held: false, stay: false, dash: false, aim_x: 0, aim_y: 0,
-        stand: false, flare: false, flare_held: false, foe: 0,
+        stand: false, flare: false, flare_held: false, foe: 0, find: 0,
     }
 }
 
@@ -104,6 +106,8 @@ pub struct World {
     /// neighbours any enemy used in the newest tick.
     pub grid: Grid
     pub most_near: u32
+    /// Finds: off unless loot_on.
+    pub loot: Loot
 }
 
 /// `count` bodies placed by the seeded generator all over the arena. The goal
@@ -140,7 +144,7 @@ priv fn place(seed: u64, count: u32, heap: bool) -> World {
         tick: 0, rng: rng, goal_x: ARENA / 2, goal_y: ARENA / 2, bodies: bodies,
         players: [], posts: [], tune: Tune.start(), enemies: [], events: [], seed: seed, waves: false,
         rng_packs: stream(seed, 1), rng_fight: stream(seed, 2), next_id: 1, next_pack: 0, pack_no: 0,
-        uses: 0, start_x: ARENA / 2, start_y: ARENA / 2, grid: Grid.new(), most_near: 0,
+        uses: 0, start_x: ARENA / 2, start_y: ARENA / 2, grid: Grid.new(), most_near: 0, loot: Loot.new(seed),
     }
 }
 
@@ -157,6 +161,13 @@ priv fn scene(seed: u64, x: i32, y: i32) -> World {
 pub fn start_arena(seed: u64) -> World {
     let world = start_quiet(seed)
     world.waves = true
+    world
+}
+
+/// The arena with finds: the game as it is played.
+pub fn start_loot(seed: u64) -> World {
+    let world = start_arena(seed)
+    loot_on(mut world)
     world
 }
 
@@ -184,6 +195,25 @@ pub fn start_measure(seed: u64) -> World {
         let id = add_enemy(mut world, kind, at.x, at.y)
         if id != 0 && i % 3 != 0 { world.enemies[world.enemies.len() - 1].life = TOUGH }
     }
+    // Every move change at once, and the most finds on the ground, two of each
+    // rank, round him.
+    loot_on(mut world)
+    loot_every(mut world)
+    let easts: [i32; 6] = [3500, 2500, -2500, -3500, -1500, 1500]
+    let souths: [i32; 6] = [0, 2800, 2800, 0, -3000, -3000]
+    let shown: [u32; 6] = [WHETSTONE, LONG_REED, INK_WAKE, OLD_HIDE, SPRING_LEG, TWIN_CUT]
+    for k in 0..6u64 {
+        let _ = lay(mut world, shown[k], roll_low(shown[k]), hero.x + easts[k], hero.y + souths[k])
+    }
+    world
+}
+
+/// The arena with the find `no` worn from the start, for tools/check-loot.mjs.
+/// Never a run that is recorded for a check of the rules.
+pub fn start_worn(seed: u64, no: u32) -> World {
+    let world = start_arena(seed)
+    loot_on(mut world)
+    if no >= 1 && no <= FINDS { wear(mut world, no, roll_low(no)) }
     world
 }
 
@@ -390,7 +420,58 @@ pub fn fingerprint(world: World) -> u64 {
         h = mix_i32(h, b.radius)
     }
     if world.players.is_empty() { return h }
-    fingerprint_players(h, world)
+    let fight = fingerprint_players(h, world)
+    if !world.loot.on { return fight }
+    fingerprint_loot(fight, world.loot)
+}
+
+// Only with loot on, so that a run without it keeps its old numbers.
+priv fn fingerprint_loot(from: u64, loot: Loot) -> u64 {
+    let h = mix_flag(from, loot.every)
+    h = mix(h, loot.rng.state)
+    for w in loot.worn {
+        h = mix(h, w.no.to_u64())
+        h = mix_i32(h, w.roll)
+    }
+    h = mix(h, loot.ground.len())
+    for f in loot.ground {
+        h = mix(h, f.serial.to_u64())
+        h = mix(h, f.no.to_u64())
+        h = mix_i32(h, f.roll)
+        h = mix_i32(h, f.x)
+        h = mix_i32(h, f.y)
+        // Only when set, so that a run with no such find keeps its numbers.
+        if f.passed_over { h = mix(h, 1) }
+    }
+    h = mix(h, loot.next_serial.to_u64())
+    h = mix(h, loot.falls.to_u64())
+    h = mix(h, loot.drops.to_u64())
+    h = mix_flag(h, loot.moved)
+    h = mix_flag(h, loot.high)
+    h = mix(h, loot.wanted.to_u64())
+    h = mix(h, loot.sweeps.to_u64())
+    h = mix_flag(h, loot.round)
+    h = mix(h, loot.echo_left.to_u64())
+    h = mix_i32(h, loot.echo_reach)
+    h = mix(h, loot.wakes.len())
+    for w in loot.wakes {
+        h = mix(h, w.serial.to_u64())
+        h = mix_i32(h, w.x0)
+        h = mix_i32(h, w.y0)
+        h = mix_i32(h, w.x1)
+        h = mix_i32(h, w.y1)
+        h = mix(h, w.left.to_u64())
+    }
+    h = mix(h, loot.drawing.to_u64())
+    h = mix(h, loot.marked.len())
+    for key in loot.marked {
+        h = mix(h, key)
+    }
+    h = mix(h, loot.passed.len())
+    for id in loot.passed {
+        h = mix(h, id.to_u64())
+    }
+    mix_flag(h, loot.sprung)
 }
 
 priv fn mix_flag(h: u64, v: bool) -> u64 {
