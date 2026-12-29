@@ -42,9 +42,9 @@ The installer's own output:
 
 ```
 installer fingerprint: 274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3
-Installed blood 0.0.26 to /Users/robertandrosz/.blood/toolchains/v0.0.26
-Set default toolchain to 0.0.26 (/Users/robertandrosz/.blood/bin/blood)
-installed Blood 0.0.26 under /Users/robertandrosz/.blood
+Installed blood 0.0.26 to ~/.blood/toolchains/v0.0.26
+Set default toolchain to 0.0.26 (~/.blood/bin/blood)
+installed Blood 0.0.26 under ~/.blood
 ```
 
 It ran with a bare environment and its temporary folder under `build/download/`,

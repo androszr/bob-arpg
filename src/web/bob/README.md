@@ -12,8 +12,8 @@ the game not made by our own code.
 Copied unchanged from the goal folder
 `goals/2026-12-28-blood-arpg-proof/bob/`, which came out of a work project;
 nothing else was taken from it. His back and his sword are our own drawing
-(`docs/look.md`, "Bob"). Before the game is ever shown in public, the person
-checks that Bob may be used in it.
+(`docs/look.md`, "Bob"). On 29 December 2026 the person allowed Bob's pictures
+to be public.
 
 Colours: body #2e7d3a, belly #6ec46e, cheeks #45a04f, eyes #d4eed4, pupils
 #111111.
