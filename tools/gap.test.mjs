@@ -1,7 +1,9 @@
 // The browser side of our own orders: what it refuses, and what it carries out.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FACT, readFact, runGap, splitFrame } from '../web/gap.js';
+import {
+  FACT, RECORD, joinRecord, keepRecord, newRecord, readFact, readRecord, runGap, splitFrame,
+} from '../web/gap.js';
 
 const u32 = (n) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
 const part = (kind, body) => [kind, ...u32(body.length), ...body];
@@ -81,4 +83,44 @@ test('a fact part gives its code and its number', () => {
   assert.equal(part0.kind, FACT);
   assert.deepEqual(readFact(part0.bytes), { code: 1, value: 300 });
   assert.throws(() => readFact(new Uint8Array(u32(1))), /cut off/);
+});
+
+test('a record part gives its stream and its text', () => {
+  const [part0] = splitFrame(new Uint8Array(part(3, [1, 123, 125])));
+  assert.equal(part0.kind, RECORD);
+  assert.deepEqual(readRecord(part0.bytes), { stream: 1, text: '{}' });
+});
+
+test('the kept lines join into one recording, with the end mark last and once', () => {
+  const kept = newRecord();
+  assert.equal(joinRecord(kept), '');
+  keepRecord(kept, { stream: 0, text: '"format":1,"seed":"1"' });
+  keepRecord(kept, { stream: 1, text: '{"tick":0,"x":1,"y":2}' });
+  keepRecord(kept, { stream: 2, text: '{"tick":0,"fingerprint":"a"}' });
+  keepRecord(kept, { stream: 2, text: '{"tick":300,"fingerprint":"b"}' });
+  keepRecord(kept, { stream: 3, text: '{"tick":300,"fingerprint":"b"}' });
+  assert.deepEqual(JSON.parse(joinRecord(kept)), {
+    format: 1,
+    seed: '1',
+    ticks: 300,
+    inputs: [{ tick: 0, x: 1, y: 2 }],
+    expect: [{ tick: 0, fingerprint: 'a' }, { tick: 300, fingerprint: 'b' }],
+  });
+});
+
+test('a crash inside a tick: the recording runs to the ticks that were about to run', () => {
+  const kept = newRecord();
+  keepRecord(kept, { stream: 0, text: '"format":1' });
+  keepRecord(kept, { stream: 2, text: '{"tick":0,"fingerprint":"a"}' });
+  keepRecord(kept, { stream: 1, text: '{"tick":0,"x":1,"y":2}' });
+  keepRecord(kept, { stream: 4, text: '2' });
+  // No picture with a tick was finished: the start's mark is the last one.
+  assert.deepEqual(JSON.parse(joinRecord(kept)), {
+    format: 1, ticks: 2, inputs: [{ tick: 0, x: 1, y: 2 }], expect: [{ tick: 0, fingerprint: 'a' }],
+  });
+  keepRecord(kept, { stream: 3, text: '{"tick":2,"fingerprint":"b"}' });
+  keepRecord(kept, { stream: 4, text: '7' });
+  const crashed = JSON.parse(joinRecord(kept));
+  assert.equal(crashed.ticks, 7);
+  assert.deepEqual(crashed.expect.map((m) => m.tick), [0, 2]);
 });

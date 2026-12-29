@@ -95,7 +95,7 @@ The rules package's public surface is five kinds of call:
 
 | Kind | Today |
 |---|---|
-| start | `rules.start`, and `rules.start_heap` for one test case |
+| start | `rules.start_arena`; `rules.start` and `rules.start_heap` for a crowd with no player; `rules.start_run` for the trial scene |
 | step | `rules.step` with a list of `rules.Order` |
 | view | reading the public fields of `rules.World` without changing them |
 | save and load | not built |
@@ -116,14 +116,19 @@ only what the page or a check calls.
 
 Where today's code differs:
 
-- `src/web/scene.blood` chooses the point the crowd chases (a circle). That is a
-  trial of step 03. Step 08 replaces it with the player's inputs.
 - `probe`, `replay`, `crowd_new`, `crowd_tick` and `crowd_drop` are exports for
   the checks and timing, not for play. All five stay, because
   `tools/parity.mjs` and `tools/draw-check.mjs` call them; the loader may not
   (case R10).
-- There is no input, sound or save code yet. Counting has one fact from Blood,
-  "the first picture was made".
+- There is no sound or save code yet.
+- The page with `?bodies=` or `?freeze=` shows the picture checks' crowd of ants,
+  which walks to the middle; without them it shows Bob in the arena.
+
+The loader passes pointer and keys to `scene_input` and calls `scene_ask`
+before `scene_frame`; `scene_state` is read only
+by checks. The run's recording reaches the page a line at a time as frame parts
+(`src/web/record.blood`), what a tick is told before it runs, so that it
+survives a crash in that tick.
 
 ## What crosses between the parts
 
@@ -134,7 +139,7 @@ Blood's memory layout. Rules take and give whole numbers. Positions are in
 | Message | From | To | How often | Shape |
 |---|---|---|---|---|
 | Raw pointer and keys | loader | drawing and app | as they happen | numbers: kind, window position or key |
-| Player inputs for a tick: move target, held, dash, skill, aim, turned number | drawing and app | rules | every tick they change | flat list stamped with tick and player number; today `rules.Order` holds only the target |
+| Player inputs for a tick: move target, held, dash, skill, aim, turned number | drawing and app | rules | every tick they change | `rules.Order`: player number, target, held, dash and its aim; skill and turned numbers are not there yet |
 | Tick call | drawing and app | rules | 60 a second | `rules.step` with the tick's orders |
 | Read-only view of the state | rules | drawing and app | every picture | the public fields of `rules.World` |
 | Events of the tick: hit, death, drop, pick-up, dash | rules | drawing and app | every tick | flat list: kind and whole numbers |
@@ -232,7 +237,7 @@ dot folders) and under `src/` needs a row.
 |---|---|---|---|
 | `src/rules/` | the rules and their tests | Blood's standard library only | yes |
 | `src/web/` | drawing and app, the exports, their tests | `src/rules/`, `vendor/blood-web/` | yes |
-| `src/web/bob/` | Bob's pictures, the one art not made by our own code | `src/web/` | no (step 08) |
+| `src/web/bob/` | Bob's pictures, the one art not made by our own code | `src/web/` | yes |
 | `web/` | the page, the loader and the counter | the browser file's exports | yes |
 | `replays/` | recordings and expected answers | nothing | yes |
 | `tools/` | gates, checks, the native replay program, the program of fault 4424 | all of the above; nothing uses `tools/` | yes |
@@ -303,7 +308,7 @@ Each of its checks is also run against a planted bad example.
 | R8 | One command builds for the browser, with 128-bit SIMD off set inside it; a file with vector instructions is refused | `bash tools/build.sh` | exists |
 | R9 | Every recording gives the same fingerprints in the tests, the native program and the browser file | `bash tools/test.sh` | exists |
 | R10 | No game decision is made in `web/` | `node --test tools/skeleton.test.mjs` | exists |
-| R11 | No game decision is made in `src/web/`; the trial circle of step 03 is the one exception until step 08 | `node --test tools/skeleton.test.mjs` | exists: orders are given only by the trial circle and the timing export. Step 08 tightens it |
+| R11 | No game decision is made in `src/web/` | `node --test tools/skeleton.test.mjs` | exists: orders are made only from pointer and keys (`input.blood`) and by the timing export |
 | R12 | Every outside package has a written reason why Blood cannot do its job | `node --test tools/skeleton.test.mjs` | exists |
 | R13 | Nothing is sent over the network | `node --test tools/skeleton.test.mjs` | exists, and `node tools/play_check.mjs open` watches the requests Chrome makes |
 | R14 | The picture's colours are set only in `src/web/palette.blood` and the shaders write amounts of light; Bob's pictures, those we draw in his grid and his tongue effect are exempt and carry their own colours | `node --test tools/skeleton.test.mjs` | exists |

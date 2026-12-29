@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "name": "move-hold-dash",
+  "scene": "arena",
+  "content": "move-1",
+  "seed": "8",
+  "ticks": 900,
+  "bodies": 0,
+  "inputs": [
+    {"tick":0,"x":30000,"y":20480,"held":true},
+    {"tick":30,"x":30000,"y":20480,"held":true,"dash":true,"ax":30000,"ay":20480},
+    {"tick":70,"x":30500,"y":22000,"held":true},
+    {"tick":74,"x":30500,"y":22000,"held":true,"dash":true,"ax":30500,"ay":22000},
+    {"tick":150,"x":39000,"y":20480,"held":true},
+    {"tick":260,"x":39000,"y":20480,"held":true,"dash":true,"ax":40960,"ay":20480},
+    {"tick":279,"x":39000,"y":20480,"held":true,"dash":true,"ax":40960,"ay":30000},
+    {"tick":300,"x":20480,"y":7168,"held":true},
+    {"tick":420,"x":29696,"y":24000,"held":true},
+    {"tick":520,"x":29696,"y":24000,"stay":true},
+    {"tick":560,"x":29696,"y":28672,"dash":true,"ax":29696,"ay":28672},
+    {"tick":620,"x":12288,"y":13312,"held":true},
+    {"tick":700,"x":12288,"y":13312,"held":true,"dash":true,"ax":12288,"ay":13312}
+  ],
+  "expect": [
+    {"tick":0,"fingerprint":"c1ee95a20e6d7b54"},
+    {"tick":300,"fingerprint":"f4717137e2060847"},
+    {"tick":600,"fingerprint":"ef8e9695b447fe45"},
+    {"tick":900,"fingerprint":"a4c927408f1bd676"}
+  ]
+}

@@ -101,7 +101,7 @@ function aroundEyes(flat, empty, reach) {
 // Plays every recording with the browser file, inside the page.
 async function recordings() {
   const replays = `${ROOT}replays/`;
-  const crowd = readdirSync(replays).filter((n) => /^crowd-.*\.json$/.test(n)).sort()
+  const crowd = readdirSync(replays).filter((n) => /^(crowd|move|fight)-.*\.json$/.test(n)).sort()
     .map((name) => ({ name, text: readFileSync(replays + name, 'utf8') }));
   const probes = readProbes(readFileSync(`${replays}probe.json`, 'utf8'));
   await chrome.goto(`${address(server)}?bodies=0&freeze=0`);

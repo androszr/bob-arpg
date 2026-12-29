@@ -6,7 +6,8 @@ namespace rules
 // field by field; tools/replay-file.mjs is the Node reader of the same format.
 
 priv const FORMAT: u64 = 1
-priv const MAX_TICKS: u32 = 100000
+// Thirty minutes, the longest run the game records.
+priv const MAX_TICKS: u32 = 108000
 /// A fingerprint is always taken this often, whatever the file lists.
 pub const EVERY: u32 = 300
 /// The first set of numbers. A recording that names none was made with it, and
@@ -21,6 +22,18 @@ pub struct Asked {
     pub tick: u32
     pub x: i32
     pub y: i32
+    @std.Json(default)
+    pub player: u32
+    @std.Json(default)
+    pub held: bool
+    @std.Json(default)
+    pub stay: bool
+    @std.Json(default)
+    pub dash: bool
+    @std.Json(default)
+    pub ax: i32
+    @std.Json(default)
+    pub ay: i32
 }
 
 @derive(std.Json)
@@ -34,6 +47,9 @@ pub struct Recording {
     pub format: u32
     @std.Json(default)
     pub name: str
+    /// "crowd" (or left out), "arena" or "run".
+    @std.Json(default)
+    pub scene: str
     pub seed: str
     pub ticks: u32
     @std.Json(default)
@@ -65,7 +81,7 @@ priv fn refused(code: u32, why: str) -> ReplayError {
 
 pub fn Recording.empty() -> Recording {
     Recording {
-        format: 1, name: "", seed: "0", ticks: 0, content: "", bodies: 0, heap: false,
+        format: 1, name: "", scene: "", seed: "0", ticks: 0, content: "", bodies: 0, heap: false,
         inputs: [], expect: [],
     }
 }
@@ -82,7 +98,15 @@ pub fn read(bytes: [u8]) -> Recording fails { ReplayError } {
         std.json.Bad { .. } => fail refused(1, "not a readable recording")
     }
     if file.content.is_empty() { file.content = FIRST_CONTENT.clone() }
-    if file.content != CONTENT { fail refused(9, "made with other numbers than these rules hold") }
+    if file.scene.is_empty() { file.scene = "crowd" }
+    let numbers = if file.scene == "crowd" {
+        CONTENT
+    } else if file.scene == "arena" || file.scene == "run" {
+        MOVE_CONTENT
+    } else {
+        fail refused(10, "a scene these rules do not know")
+    }
+    if file.content != numbers { fail refused(9, "made with other numbers than these rules hold") }
     if file.bodies > MAX_BODIES { fail refused(4, "too many bodies") }
     if file.ticks > MAX_TICKS { fail refused(5, "too many ticks") }
     let _ = seed_of(file.seed)?
@@ -123,7 +147,15 @@ priv fn seed_of(text: str) -> u64 fails { ReplayError } {
 pub fn play(bytes: [u8]) -> Vec<Reached> fails { ReplayError } {
     let file = read(bytes)?
     let seed = seed_of(file.seed)?
-    let world = if file.heap { start_heap(seed, file.bodies) } else { start(seed, file.bodies) }
+    let world = if file.scene == "arena" {
+        start_arena(seed)
+    } else if file.scene == "run" {
+        start_run(seed)
+    } else if file.heap {
+        start_heap(seed, file.bodies)
+    } else {
+        start(seed, file.bodies)
+    }
 
     let reached: Vec<Reached> = []
     let orders: Vec<Order> = []
@@ -138,9 +170,11 @@ pub fn play(bytes: [u8]) -> Vec<Reached> fails { ReplayError } {
         if tick == file.ticks { break }
         orders.clear()
         while next_input < file.inputs.len() && file.inputs[next_input].tick == tick {
-            let asked_x = file.inputs[next_input].x
-            let asked_y = file.inputs[next_input].y
-            orders.push(Order { x: asked_x, y: asked_y })
+            let asked = file.inputs[next_input]
+            orders.push(Order {
+                x: asked.x, y: asked.y, player: asked.player, held: asked.held, stay: asked.stay,
+                dash: asked.dash, aim_x: asked.ax, aim_y: asked.ay,
+            })
             next_input += 1
         }
         step(mut world, orders)

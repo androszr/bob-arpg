@@ -48,7 +48,7 @@ pub fn crowd_tick(handle: u64, x: i32, y: i32) -> u32 {
     if move taken is .Some(w) {
         let world = w
         let orders: Vec<rules.Order> = []
-        orders.push(rules.Order { x: x, y: y })
+        orders.push(rules.Order.to(x, y))
         rules.step(mut world, orders)
         let tick = world.tick
         if std.hot.try_box_put(handle, move world).is_none() { return tick }
@@ -77,20 +77,40 @@ pub fn root(flag: u32) -> u64 {
     if flag == 0x53434e45u32 {
         let out: [u8; 16] = [0; 16]
         let handle = scene_open(1, 0, -1, 0)
-        let written = scene_frame(handle, 0.0, 1.0, 1.0, 1.0, mut out)
-        if scene_close(handle) { return written.to_u64() }
+        let asked = scene_input(handle, 0, 0.0, 0.0)
+        let written = scene_ask(handle, 0.0, mut out) + scene_frame(handle, 0.0, 1.0, 1.0, 1.0, mut out)
+            + scene_state(handle, mut out)
+        if scene_close(handle) && asked { return written.to_u64() }
     }
     0
 }
 
 /// The page's scene. `freeze` of 0 or more stops it at that tick; bit 1 of
-/// `flags` draws the bodies in the opposite order, bit 2 leaves out the glow.
-/// Answers a handle, or 0.
+/// `flags` draws the bodies in the opposite order, bit 2 leaves out the glow,
+/// bit 3 is the game: Bob in the arena, with no crowd. Answers a handle, or 0.
 @export("scene_open")
 pub fn scene_open(seed: u64, bodies: u32, freeze: i32, flags: u32) -> u64 {
-    let scene = open_scene(seed, bodies, freeze, flags & 1 != 0, flags & 2 == 0)
+    let scene = open_scene(seed, bodies, freeze, flags & 1 != 0, flags & 2 == 0, flags & 4 != 0)
     if std.hot.try_box_new(move scene) is .Ok(handle) { return handle }
     0
+}
+
+/// Before the picture for `now_ms`: writes the recording's lines for the ticks
+/// it will run into `out` and answers their length, as `scene_frame` does.
+@export("scene_ask")
+pub fn scene_ask(handle: u64, now_ms: f64, mut out: [u8]) -> i64 {
+    let taken = std.hot.try_box_take<Scene>(handle)
+    if move taken is .Some(held) {
+        let scene = held
+        let bytes = scene.prepare(now_ms)
+        if std.hot.try_box_put(handle, move scene).is_some() { return -1 }
+        if bytes.len() > out.len() { return -100 }
+        for i in 0..bytes.len() {
+            out[i] = bytes[i]
+        }
+        return bytes.len().to_i64()
+    }
+    -1
 }
 
 /// Writes the next picture into `out` and answers its length; -1 for a bad
@@ -107,6 +127,38 @@ pub fn scene_frame(handle: u64, now_ms: f64, css_w: f32, css_h: f32, dpr: f32, m
             out[i] = bytes[i]
         }
         return bytes.len().to_i64()
+    }
+    -1
+}
+
+/// A pointer or key event: a kind (input.blood) and, for the pointer, its place
+/// in CSS pixels on the canvas. Answers whether the handle was good.
+@export("scene_input")
+pub fn scene_input(handle: u64, kind: u32, x: f32, y: f32) -> bool {
+    let taken = std.hot.try_box_take<Scene>(handle)
+    if move taken is .Some(held) {
+        let scene = held
+        scene.input(kind, x, y)
+        return std.hot.try_box_put(handle, move scene).is_none()
+    }
+    false
+}
+
+/// Writes the read-out for the checks (Scene.state) into `out` as little-endian
+/// 64-bit floats and answers how many; -1 for a bad handle, -100 when `out` is
+/// too small. Changes nothing.
+@export("scene_state")
+pub fn scene_state(handle: u64, mut out: [u8]) -> i64 {
+    let taken = std.hot.try_box_take<Scene>(handle)
+    if move taken is .Some(held) {
+        let scene = held
+        let numbers = scene.state()
+        if std.hot.try_box_put(handle, move scene).is_some() { return -1 }
+        if numbers.len() * 8 > out.len() { return -100 }
+        for i in 0..numbers.len() {
+            put(mut out, i * 8, std.f64.to_bits(numbers[i]))
+        }
+        return numbers.len().to_i64()
     }
     -1
 }

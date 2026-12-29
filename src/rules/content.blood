@@ -1,0 +1,31 @@
+namespace rules
+
+// The numbers a fight is made of, and the arena's layout (docs/fight.md). Places
+// are in 1/1024 m, times in ticks of 1/60 s. A change to a number that changes
+// what a recording reaches changes MOVE_CONTENT.
+
+/// The set of numbers a recording of a scene with Bob was made with.
+pub const MOVE_CONTENT: str = "move-1"
+
+pub const HERO_RADIUS: i32 = 430
+/// 9.0 m a second.
+pub const RUN_SPEED: i32 = 154
+/// About 44 m a second.
+pub const DASH_STEP: i32 = 748
+pub const DASH_TICKS: u32 = 10
+/// Counted from the first tick of one dash to the first tick of the next.
+pub const DASH_WAIT: u32 = 25
+/// How long a dash pressed too early is remembered.
+pub const DASH_EARLY: u32 = 6
+
+/// The arena's round obstacles. Each leaves room for Bob to the next one and to
+/// the edge; the last is the thinnest. None stands within 8 m of the middle.
+pub fn arena_posts() -> Vec<Post> {
+    let posts: Vec<Post> = []
+    posts.push(Post { x: 12288, y: 13312, r: 922 })
+    posts.push(Post { x: 29696, y: 15360, r: 1434 })
+    posts.push(Post { x: 15360, y: 30720, r: 1229 })
+    posts.push(Post { x: 20480, y: 7168, r: 1024 })
+    posts.push(Post { x: 29696, y: 28672, r: 614 })
+    posts
+}

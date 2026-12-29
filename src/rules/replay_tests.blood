@@ -115,7 +115,7 @@ test "too many bodies are refused" {
 }
 
 test "too many ticks are refused" {
-    assert refusal(r#"{"format":1,"seed":"4","bodies":3,"ticks":100001}"#) == "too many ticks"
+    assert refusal(r#"{"format":1,"seed":"4","bodies":3,"ticks":108001}"#) == "too many ticks"
 }
 
 test "a seed that is not a number is refused" {
@@ -140,4 +140,31 @@ test "hexadecimal text keeps every digit" {
     assert hex16(0) == "0000000000000000"
     assert hex16(255) == "00000000000000ff"
     assert hex16(std.u64.MAX) == "ffffffffffffffff"
+}
+
+test "the click recording" {
+    provide { std.sys.Host } {
+        assert matches("replays/move-click.json")
+    }
+}
+
+test "the hold and dash recording" {
+    provide { std.sys.Host } {
+        assert matches("replays/move-hold-dash.json")
+    }
+}
+
+test "the straight run recording" {
+    provide { std.sys.Host } {
+        assert matches("replays/fight-run.json")
+    }
+}
+
+test "each scene takes its own set of numbers" {
+    let arena = r#"{"format":1,"scene":"arena","content":"move-1","seed":"4","bodies":0,"ticks":5}"#
+    assert last_print(arena) != 0
+    let old = r#"{"format":1,"scene":"arena","seed":"4","bodies":0,"ticks":5}"#
+    assert refusal(old) == "made with other numbers than these rules hold"
+    let odd = r#"{"format":1,"scene":"moon","seed":"4","bodies":0,"ticks":5}"#
+    assert refusal(odd) == "a scene these rules do not know"
 }

@@ -1,8 +1,10 @@
 // The page: asks Blood for each picture and carries it out. Nothing here knows
 // about the game; facts.js only names what to count.
 import { applyGpu } from './blood-gpu.js';
-import { factFound, loadFailed } from './facts.js';
-import { FACT, readFact, runGap, splitFrame } from './gap.js';
+import { factFound, loadFailed, runEnded, runResumed } from './facts.js';
+import {
+  FACT, RECORD, joinRecord, keepRecord, newRecord, readFact, readRecord, runGap, splitFrame,
+} from './gap.js';
 
 const ROOM = 2 * 1024 * 1024;
 const canvas = document.getElementById('scene');
@@ -13,9 +15,13 @@ function held(name, fallback, lo, hi) {
   const asked = Number.parseInt(query.get(name) ?? '', 10);
   return Number.isNaN(asked) ? fallback : Math.min(hi, Math.max(lo, asked));
 }
-const bodies = held('bodies', 300, 0, 5000);
+const bodies = held('bodies', 0, 0, 5000);
 const freeze = held('freeze', -1, -1, 3600);
-const flags = (held('reverse', 0, 0, 1) === 1 ? 1 : 0) | (held('glow', 1, 0, 1) === 0 ? 2 : 0);
+// The picture checks and the measurement ask for a crowd; without that it is
+// the game.
+const play = !query.has('bodies') && !query.has('freeze');
+const flags = (held('reverse', 0, 0, 1) === 1 ? 1 : 0) | (held('glow', 1, 0, 1) === 0 ? 2 : 0)
+  | (play ? 4 : 0);
 
 let running = true;
 // Whether a picture has been drawn; a failure before that is a failed load.
@@ -23,6 +29,9 @@ let opened = false;
 let size = null;
 let gl = null;
 const targets = new Map();
+const kept = newRecord();
+// The events since the last picture that was drawn: what a crash would lose.
+let unseen = [];
 
 function fail(message, reload = false) {
   running = false;
@@ -36,6 +45,50 @@ function fail(message, reload = false) {
   note.hidden = false;
 }
 
+// The numbers of the events, as src/web/input.blood reads them.
+const INPUT = {
+  down: 1, move: 2, up: 3, dashDown: 4, dashUp: 5, release: 6, hidden: 7, pointerLost: 8,
+};
+
+function listen(send) {
+  const at = (kind, event) => {
+    const box = canvas.getBoundingClientRect();
+    send(kind, event.clientX - box.left, event.clientY - box.top);
+  };
+  canvas.addEventListener('pointerdown', (event) => {
+    canvas.setPointerCapture(event.pointerId);
+    if (event.button === 0) at(INPUT.down, event);
+  });
+  // While another button is down, the left one's press and release come as a
+  // move that names the button.
+  canvas.addEventListener('pointermove', (event) => {
+    if (event.button !== 0) at(INPUT.move, event);
+    else at((event.buttons & 1) !== 0 ? INPUT.down : INPUT.up, event);
+  });
+  canvas.addEventListener('pointerup', (event) => { if (event.button === 0) at(INPUT.up, event); });
+  for (const name of ['pointercancel', 'lostpointercapture']) {
+    canvas.addEventListener(name, () => send(INPUT.pointerLost, 0, 0));
+  }
+  window.addEventListener('contextmenu', (event) => event.preventDefault());
+  window.addEventListener('keydown', (event) => {
+    if (event.code !== 'Space') return;
+    event.preventDefault();
+    if (!event.repeat) send(INPUT.dashDown, 0, 0);
+  });
+  window.addEventListener('keyup', (event) => {
+    if (event.code !== 'Space') return;
+    event.preventDefault();
+    send(INPUT.dashUp, 0, 0);
+  });
+  window.addEventListener('blur', () => send(INPUT.release, 0, 0));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') send(INPUT.hidden, 0, 0);
+  });
+  window.addEventListener('pagehide', () => runEnded());
+  // A page that has stopped (a crash, lost graphics) starts no run again.
+  window.addEventListener('pageshow', (event) => { if (event.persisted && running) runResumed(); });
+}
+
 // An error that says why the game could not start (web/facts.js).
 function because(reason, error) {
   return Object.assign(error, { reason });
@@ -44,6 +97,8 @@ function because(reason, error) {
 function failedToStart(error) {
   if (!opened) loadFailed(error.reason);
   console.error(error);
+  // A crash in the browser says little, so the run is written out to repeat it.
+  if (joinRecord(kept)) console.log('recording', joinRecord(kept), 'then', JSON.stringify(unseen));
   fail(error.message);
 }
 
@@ -60,10 +115,25 @@ async function start() {
   const room = game.blood_alloc(ROOM, 16) >>> 0;
   if (scene === 0n || room === 0) throw new Error('The scene could not be opened.');
 
+  if (play) {
+    listen((kind, x, y) => {
+      if (!running) return;
+      unseen.push([kind, Math.round(x), Math.round(y)]);
+      game.scene_input(scene, kind, x, y);
+    });
+  }
+
   // One picture. Answers the milliseconds spent in Blood and in the browser.
   function draw(now) {
     const css = size ?? { width: window.innerWidth, height: window.innerHeight };
     const before = performance.now();
+    // First what this picture's ticks will be told, so that the recording
+    // holds it even if one of them crashes.
+    const told = Number(game.scene_ask(scene, now, room, ROOM));
+    if (told < 0) throw new Error(`The scene could not be asked (${told}).`);
+    for (const part of splitFrame(new Uint8Array(game.memory.buffer, room, told))) {
+      if (part.kind === RECORD) keepRecord(kept, readRecord(part.bytes));
+    }
     const length = Number(game.scene_frame(scene, now, css.width, css.height,
       window.devicePixelRatio, room, ROOM));
     const between = performance.now();
@@ -73,6 +143,8 @@ async function start() {
     for (const part of splitFrame(new Uint8Array(game.memory.buffer, room, length))) {
       if (part.kind === FACT) {
         facts.push(readFact(part.bytes));
+      } else if (part.kind === RECORD) {
+        keepRecord(kept, readRecord(part.bytes));
       } else if (part.kind === 0) {
         applyGpu(canvas, part.bytes, contextEvent);
         if (canvas.dataset.bwGpu === 'none') throw because('no_webgl', new Error('This browser has no WebGL2.'));
@@ -84,6 +156,7 @@ async function start() {
     const done = performance.now();
     // Only now is the picture drawn, so only now is a fact about it true.
     opened = true;
+    unseen = [];
     for (const { code, value } of facts) factFound(code, value, done);
     return { blood: between - before, browser: done - between };
   }
@@ -101,9 +174,18 @@ async function start() {
 
   requestAnimationFrame(loop);
 
+  // Blood's read-out for the checks, as numbers; [] without Bob.
+  function state() {
+    const length = Number(game.scene_state(scene, room, ROOM));
+    if (length < 0) throw new Error(`The scene gave no state (${length}).`);
+    return Array.from(new Float64Array(game.memory.buffer.slice(room, room + 8 * length)));
+  }
+
   // For the picture checks and the measurement (tools/).
   return {
     draw,
+    state,
+    record: () => joinRecord(kept),
     context: () => gl ?? canvas.getContext('webgl2'),
     canvas,
     stop: () => { running = false; },

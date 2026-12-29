@@ -19,10 +19,53 @@ pub struct Seen {
     pub depth: f32
 }
 
-/// The camera looks down at the middle of the arena from this angle.
-pub const PITCH: f32 = 0.96
-pub const FAR_AWAY: f32 = 30.0
-priv const FIELD: f32 = 0.60
+// docs/look.md, "Camera and size": a fixed slanted view that never turns and
+// leads a little toward where Bob runs.
+
+/// The tilt down, and the turn about the upright axis.
+pub const PITCH: f32 = 0.90
+pub const YAW: f32 = 0.70
+pub const FAR_AWAY: f32 = 24.0
+priv const FIELD: f32 = 0.50
+/// The point looked at is this high above the ground.
+pub const AIM_HEIGHT: f32 = 0.75
+// The lead at full run speed, and the time the camera takes to follow.
+priv const LEAD: f32 = 1.2
+priv const LAG: f32 = 0.2
+/// Bob's run speed in metres a second.
+pub const FULL_SPEED: f32 = 9.02
+
+/// The point of the ground the camera looks at.
+@derive(Copy)
+pub struct Camera {
+    pub x: f32
+    pub z: f32
+}
+
+pub fn Camera.at(x: f32, z: f32) -> Camera {
+    Camera { x: x, z: z }
+}
+
+/// Moves the camera for `dt` seconds toward its aim: Bob's place (x, z), a
+/// further speed times the lag ahead to cancel the trail, and the lead. A dash
+/// pulls no harder than a run.
+pub fn Camera.follow(mut c: Camera, dt: f32, x: f32, z: f32, vx: f32, vz: f32) {
+    let speed = std.f32.sqrt(vx * vx + vz * vz)
+    let held = if speed > FULL_SPEED { FULL_SPEED / speed } else { 1.0 }
+    let ahead = (LAG + LEAD / FULL_SPEED) * held
+    let want_x = x + vx * ahead
+    let want_z = z + vz * ahead
+    let share = 1.0 - std.f32.exp(-dt / LAG)
+    c.x += (want_x - c.x) * share
+    c.z += (want_z - c.z) * share
+}
+
+/// A place on the ground.
+@derive(Copy)
+pub struct Ground {
+    pub x: f32
+    pub z: f32
+}
 
 pub fn Mat4.identity() -> Mat4 {
     let m = Mat4 { at: [0.0; 16] }
@@ -58,28 +101,57 @@ pub fn perspective(field: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
     m
 }
 
-/// Where the eye stands: back and up from the origin.
-pub fn eye_y() -> f32 { FAR_AWAY * std.f32.sin(PITCH) }
-
-pub fn eye_z() -> f32 { FAR_AWAY * std.f32.cos(PITCH) }
-
-// The view from that eye toward the origin. There is no roll, so the camera's
-// right is the world's x.
-priv fn look() -> Mat4 {
-    let s = std.f32.sin(PITCH)
-    let c = std.f32.cos(PITCH)
-    let m = Mat4.identity()
-    m.at[5] = c
-    m.at[6] = s
-    m.at[9] = -s
-    m.at[10] = c
-    m.at[14] = -FAR_AWAY
-    m
+/// Where the eye stands when the camera looks at (x, z).
+pub fn eye(x: f32, z: f32) -> [f32; 3] {
+    let flat = FAR_AWAY * std.f32.cos(PITCH)
+    [x + flat * std.f32.sin(YAW), AIM_HEIGHT + FAR_AWAY * std.f32.sin(PITCH), z + flat * std.f32.cos(YAW)]
 }
 
-/// From the world to the screen, for a picture of this width over height.
-pub fn view_proj(aspect: f32) -> Mat4 {
-    mul(perspective(FIELD, aspect, 1.0, 100.0), look())
+// The view from that eye: move the aim to the origin, turn about the upright
+// axis, tilt, and stand back.
+priv fn look(x: f32, z: f32) -> Mat4 {
+    let shift = Mat4.identity()
+    shift.at[12] = -x
+    shift.at[13] = -AIM_HEIGHT
+    shift.at[14] = -z
+    let turn = Mat4.identity()
+    turn.at[0] = std.f32.cos(YAW)
+    turn.at[2] = std.f32.sin(YAW)
+    turn.at[8] = -std.f32.sin(YAW)
+    turn.at[10] = std.f32.cos(YAW)
+    let tilt = Mat4.identity()
+    tilt.at[5] = std.f32.cos(PITCH)
+    tilt.at[6] = std.f32.sin(PITCH)
+    tilt.at[9] = -std.f32.sin(PITCH)
+    tilt.at[10] = std.f32.cos(PITCH)
+    tilt.at[14] = -FAR_AWAY
+    mul(tilt, mul(turn, shift))
+}
+
+/// From the world to the screen, looking at (x, z), for a picture of this width
+/// over height.
+pub fn view_proj(aspect: f32, x: f32, z: f32) -> Mat4 {
+    mul(perspective(FIELD, aspect, 1.0, 100.0), look(x, z))
+}
+
+/// The place on the ground under a point of the screen (-1 to 1 each way, up is
+/// positive). None when the ray from the eye never comes down to it.
+pub fn ground_at(vp: Mat4, nx: f32, ny: f32) -> Option<Ground> {
+    let back = inverse(vp)
+    if back is .Some(inv) {
+        let near = project(inv, nx, ny, -1.0)
+        let far = project(inv, nx, ny, 1.0)
+        let ay = near.y
+        let by = far.y
+        if by >= ay - 0.000001 { return .None }
+        let t = ay / (ay - by)
+        if t < 0.0 { return .None }
+        return .Some(Ground {
+            x: near.x + (far.x - near.x) * t,
+            z: near.depth + (far.depth - near.depth) * t,
+        })
+    }
+    .None
 }
 
 /// Gauss-Jordan with the largest pivot. None when there is no inverse.

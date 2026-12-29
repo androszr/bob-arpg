@@ -5,6 +5,15 @@ import { track } from './analytics.js';
 
 // The codes of the facts Blood reports in a frame (src/web/scene.blood).
 export const FACT_FIRST_PICTURE = 1;
+export const FACT_RUN_STARTED = 2;
+export const FACT_RUN_TICKS = 3;
+export const FACT_MOVE_ORDERS = 4;
+export const FACT_DASHES = 5;
+
+const PLACES = { 1: 'arena' };
+// The run now being played: its ticks and counts, as Blood last said them.
+let run = null;
+const none = () => ({ ticks: 0, moveOrders: 0, dashes: 0 });
 
 const REASONS = ['no_webgl', 'module_failed', 'start_failed'];
 
@@ -14,9 +23,44 @@ export function factFound(code, value, ms) {
     case FACT_FIRST_PICTURE:
       track("game_opened", { load_ms: Math.round(ms) });
       break;
+    case FACT_RUN_STARTED:
+      run = { ...none(), place: PLACES[value] ?? 'arena', from: none(), ended: false };
+      track("run_started", { place: run.place });
+      break;
+    case FACT_RUN_TICKS:
+      if (run) run.ticks = value;
+      break;
+    case FACT_MOVE_ORDERS:
+      if (run) run.moveOrders = value;
+      break;
+    case FACT_DASHES:
+      if (run) run.dashes = value;
+      break;
     default:
       break;
   }
+}
+
+// The page is going away. `duration_ms` is the time played, at 60 ticks a
+// second, so a hidden tab does not count.
+export function runEnded() {
+  if (!run || run.ended) return;
+  track("run_ended", {
+    reason: 'closed',
+    duration_ms: Math.round(((run.ticks - run.from.ticks) * 1000) / 60),
+    move_orders: run.moveOrders - run.from.moveOrders,
+    dashes: run.dashes - run.from.dashes,
+  });
+  run.ended = true;
+}
+
+// The page came back from the back/forward cache: what is played from here on
+// is counted as a run of its own.
+export function runResumed() {
+  if (!run || !run.ended) return;
+  run.from = { ticks: run.ticks, moveOrders: run.moveOrders, dashes: run.dashes };
+  run.ended = false;
+  track("run_started", { place: run.place });
 }
 
 export function loadFailed(reason) {

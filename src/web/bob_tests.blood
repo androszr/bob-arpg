@@ -1,0 +1,66 @@
+namespace game
+
+priv fn light(v: f32) -> f32 {
+    if v <= 0.04045 { return v / 12.92 }
+    std.f32.pow((v + 0.055) / 1.055, 2.4)
+}
+
+priv fn luminance(c: Rgb) -> f32 {
+    0.2126 * light(c.r) + 0.7152 * light(c.g) + 0.0722 * light(c.b)
+}
+
+priv fn contrast(a: f32, b: f32) -> f32 {
+    let hi = if a > b { a } else { b }
+    let lo = if a > b { b } else { a }
+    (hi + 0.05) / (lo + 0.05)
+}
+
+test "his body stands out from paper and ink, also in shade" {
+    let body = bob_colour(0, false)
+    let shaded = bob_colour(0, true)
+    let paper = light(PAPER)
+    let ink = light(INK)
+    assert contrast(luminance(body), paper) >= 3.0 && contrast(luminance(body), ink) >= 3.0
+    assert contrast(luminance(shaded), ink) >= 3.0 && contrast(luminance(shaded), paper) >= 3.0
+    for i in 0..5u32 {
+        assert luminance(bob_colour(i, true)) >= 0.75 * luminance(bob_colour(i, false))
+    }
+}
+
+test "no colour of his glows: one channel of each is at or below paper" {
+    for i in 0..5u32 {
+        let c = bob_colour(i, false)
+        assert c.r <= PAPER || c.g <= PAPER || c.b <= PAPER
+    }
+}
+
+test "running up the picture shows his back, down and standing his face" {
+    // `toward` is how much of the way leads down the picture.
+    assert shows_back(-1.0, true, false)
+    assert !shows_back(1.0, true, true)
+    assert !shows_back(0.0, false, true)
+    // Sideways he keeps the side he shows.
+    assert shows_back(0.1, true, true) && !shows_back(-0.1, true, false)
+}
+
+test "he turns at most a quarter of the way" {
+    assert turn_offset(1.0, true, false) <= std.f32.PI / 4.0 + 0.001
+    assert turn_offset(1.0, true, false) > 0.0
+    assert turn_offset(1.0, true, true) < 0.0
+    assert turn_offset(1.0, false, false) == 0.0
+}
+
+test "facing blends along the shorter way round" {
+    let half = shortest(3.0, -3.0, 0.5)
+    assert std.f32.abs(std.f32.abs(half) - std.f32.PI) < 0.01
+    assert std.f32.abs(shortest(0.2, 0.6, 0.5) - 0.4) < 0.001
+}
+
+test "both pictures of him are one body with a sword" {
+    for back in [false, true] {
+        let body = bob_body(back)
+        let sword = bob_sword(back)
+        assert vertices(body) > 0 && vertices(sword) > 0
+    }
+    assert vertices(bob_trail()) > 0
+}

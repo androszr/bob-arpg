@@ -2,7 +2,7 @@ namespace rules
 
 priv fn run_toward(mut world: World, x: i32, y: i32, ticks: u32) {
     let orders: Vec<Order> = []
-    orders.push(Order { x: x, y: y })
+    orders.push(Order.to(x, y))
     for _ in 0..ticks {
         step(mut world, orders)
     }

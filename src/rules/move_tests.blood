@@ -1,0 +1,312 @@
+namespace rules
+
+priv fn one(order: Order) -> Vec<Order> {
+    let orders: Vec<Order> = []
+    orders.push(order)
+    orders
+}
+
+priv fn give(mut world: World, order: Order) {
+    let orders = one(order)
+    step(mut world, orders)
+}
+
+priv fn wait_for(mut world: World, ticks: u32) {
+    let none: Vec<Order> = []
+    for _ in 0..ticks {
+        step(mut world, none)
+    }
+}
+
+// An arena with nothing in it, Bob in the middle.
+priv fn open_floor() -> World {
+    let world = start_arena(1)
+    world.posts.clear()
+    world
+}
+
+priv fn dash_order(x: i32, y: i32) -> Order {
+    let order = Order.to(x, y)
+    order.stay = true
+    order.dash = true
+    order.aim_x = x
+    order.aim_y = y
+    order
+}
+
+priv fn held_order(x: i32, y: i32) -> Order {
+    let order = Order.to(x, y)
+    order.held = true
+    order
+}
+
+priv fn far_from(p: Player, x: i32, y: i32) -> i32 {
+    length(p.x - x, p.y - y)
+}
+
+// Whether Bob is inside the arena and clear of every post.
+priv fn clear(world: World) -> bool {
+    let p = world.players[0]
+    if p.x < HERO_RADIUS || p.x > ARENA - HERO_RADIUS { return false }
+    if p.y < HERO_RADIUS || p.y > ARENA - HERO_RADIUS { return false }
+    for post in world.posts {
+        if length(p.x - post.x, p.y - post.y) < post.r + HERO_RADIUS { return false }
+    }
+    true
+}
+
+test "a click is reached exactly and Bob stays there" {
+    let world = open_floor()
+    give(mut world, Order.to(24000, 21000))
+    wait_for(mut world, 60)
+    assert world.players[0].x == 24000 && world.players[0].y == 21000
+    assert !world.players[0].running
+    for _ in 0..30u32 {
+        wait_for(mut world, 1)
+        assert world.players[0].x == 24000 && world.players[0].y == 21000
+    }
+}
+
+test "a target where Bob stands, and one closer than a tick" {
+    let world = open_floor()
+    let x = world.players[0].x
+    let y = world.players[0].y
+    give(mut world, Order.to(x, y))
+    assert world.players[0].x == x && !world.players[0].running
+    give(mut world, Order.to(x + 100, y))
+    assert world.players[0].x == x + 100 && !world.players[0].running
+}
+
+test "a new target while running takes over on the next tick" {
+    let world = open_floor()
+    give(mut world, Order.to(30000, 20480))
+    let x = world.players[0].x
+    give(mut world, held_order(x, 30000))
+    assert world.players[0].x == x
+    assert world.players[0].y == 20480 + RUN_SPEED
+}
+
+test "a diagonal is as fast as a straight line" {
+    let world = open_floor()
+    give(mut world, Order.to(35000, 35000))
+    let went = far_from(world.players[0], 20480, 20480)
+    assert went >= RUN_SPEED - 2 && went <= RUN_SPEED
+}
+
+test "the arena edge and a post are slid along" {
+    let world = open_floor()
+    world.players[0].x = HERO_RADIUS
+    give(mut world, Order.to(-5000, 20480))
+    give(mut world, held_order(0, 30000))
+    assert world.players[0].x == HERO_RADIUS
+    assert world.players[0].y > 20480
+    let round = open_floor()
+    round.posts.push(Post { x: 22000, y: 20600, r: 900 })
+    give(mut round, Order.to(28000, 20480))
+    wait_for(mut round, 120)
+    assert clear(round)
+    assert round.players[0].x == 28000 && round.players[0].y == 20480
+}
+
+test "a target outside the arena or inside a post is moved to free ground" {
+    let world = start_arena(1)
+    give(mut world, Order.to(-100000, 100000))
+    assert world.players[0].goal_x == HERO_RADIUS
+    assert world.players[0].goal_y == ARENA - HERO_RADIUS
+    let post = world.posts[0]
+    give(mut world, Order.to(post.x + 5, post.y))
+    let p = world.players[0]
+    assert length(p.goal_x - post.x, p.goal_y - post.y) >= post.r + HERO_RADIUS
+    assert length(p.goal_x - post.x, p.goal_y - post.y) <= post.r + HERO_RADIUS + 4
+}
+
+test "the arena's posts leave room between each other and the edge" {
+    let posts = arena_posts()
+    assert posts.len() >= 3
+    for i in 0..posts.len() {
+        let a = posts[i]
+        assert a.x - a.r > 2 * HERO_RADIUS && a.x + a.r < ARENA - 2 * HERO_RADIUS
+        assert a.y - a.r > 2 * HERO_RADIUS && a.y + a.r < ARENA - 2 * HERO_RADIUS
+        for j in (i + 1)..posts.len() {
+            let b = posts[j]
+            assert length(a.x - b.x, a.y - b.y) > a.r + b.r + 2 * HERO_RADIUS
+        }
+    }
+}
+
+test "200 seeded runs never end outside the arena or inside a post" {
+    for seed in 0..200u64 {
+        let rng = std.rand.seeded(seed)
+        let world = start_arena(seed)
+        for tick in 0..400u32 {
+            let orders: Vec<Order> = []
+            if tick % 40 == 0 {
+                let which = rng.range_i32(0, 5)
+                let post = world.posts[which.to_i64().to_u64() % world.posts.len()]
+                let far = rng.range_i32(-3000, ARENA + 3000)
+                let at_post = tick % 80 == 0
+                let x = if at_post { post.x } else { far }
+                let y = if at_post { post.y } else { rng.range_i32(-3000, ARENA + 3000) }
+                orders.push(held_order(x, y))
+            }
+            if tick % 27 == 0 {
+                let post = world.posts[tick.to_u64() % world.posts.len()]
+                orders.push(dash_order(post.x, post.y))
+            }
+            step(mut world, orders)
+            assert clear(world)
+        }
+    }
+}
+
+test "a dash covers 7480 in 10 ticks and waits 25" {
+    let world = open_floor()
+    world.players[0].x = 10000
+    give(mut world, dash_order(11024, 20480))
+    assert world.players[0].dashing
+    wait_for(mut world, 9)
+    assert world.players[0].x == 10000 + 7480
+    wait_for(mut world, 1)
+    assert !world.players[0].dashing
+    assert world.players[0].ready_at == DASH_WAIT
+}
+
+test "a press 6 ticks early goes out when ready, 7 ticks early does nothing" {
+    for early in [6u32, 7] {
+        let world = open_floor()
+        world.players[0].x = 4000
+        give(mut world, dash_order(40000, 20480))
+        wait_for(mut world, DASH_WAIT - early - 1)
+        give(mut world, dash_order(40000, 20480))
+        let after = world.players[0].x
+        wait_for(mut world, early - 1)
+        assert world.players[0].x == after
+        wait_for(mut world, 12)
+        let went = world.players[0].x - after
+        if early == 6 { assert went == 7480 } else { assert went == 0 }
+    }
+}
+
+test "with a long dash and a short wait the next starts as the first ends" {
+    let world = open_floor()
+    world.players[0].x = 1000
+    world.tune.dash_ticks = 16
+    world.tune.dash_wait = 10
+    give(mut world, dash_order(40000, 20480))
+    wait_for(mut world, 9)
+    give(mut world, dash_order(40000, 20480))
+    wait_for(mut world, 5)
+    let first = world.players[0].x
+    assert first == 1000 + 16 * DASH_STEP
+    wait_for(mut world, 1)
+    assert world.players[0].x == first + DASH_STEP
+}
+
+test "with the pointer on Bob he dashes the way he faces" {
+    let world = open_floor()
+    give(mut world, Order.to(20480, 22000))
+    wait_for(mut world, 30)
+    give(mut world, dash_order(20480 + 100, 22000))
+    wait_for(mut world, 9)
+    assert world.players[0].x == 20480
+    assert world.players[0].y == 22000 + 7480
+}
+
+test "a dash stops at the edge and ends on time" {
+    let world = open_floor()
+    world.players[0].x = ARENA - 2000
+    give(mut world, dash_order(ARENA, 20480))
+    wait_for(mut world, 9)
+    assert world.players[0].x == ARENA - HERO_RADIUS
+    wait_for(mut world, 1)
+    assert !world.players[0].dashing
+}
+
+test "a dash straight at the thinnest post does not pass through" {
+    let posts = arena_posts()
+    let thinnest = posts[0]
+    for post in posts {
+        if post.r < thinnest.r { thinnest = post }
+    }
+    for back in [600i32, 900, 1500, 3000] {
+        let world = start_arena(1)
+        world.players[0].x = thinnest.x - back - thinnest.r
+        world.players[0].y = thinnest.y
+        give(mut world, dash_order(thinnest.x, thinnest.y))
+        wait_for(mut world, 12)
+        assert world.players[0].x < thinnest.x
+        assert clear(world)
+    }
+}
+
+test "after a dash Bob carries on to the held target" {
+    let world = open_floor()
+    give(mut world, held_order(30000, 20480))
+    give(mut world, dash_order(20480, 30000))
+    wait_for(mut world, 200)
+    assert world.players[0].x == 30000 && world.players[0].y == 20480
+}
+
+test "a straight run is 9 metres a second" {
+    let world = start_run(1)
+    give(mut world, held_order(35840, 20480))
+    wait_for(mut world, 59)
+    let at = world.players[0].x
+    wait_for(mut world, 120)
+    assert world.players[0].x - at == 120 * RUN_SPEED
+}
+
+test "the arena's fingerprint takes in Bob" {
+    let a = start_arena(1)
+    let b = start_arena(1)
+    assert fingerprint(a) == fingerprint(b)
+    b.players[0].ready_at = 3
+    assert fingerprint(a) != fingerprint(b)
+}
+
+test "an early press with the pointer on the running Bob dashes the way he faces" {
+    let world = open_floor()
+    world.players[0].x = 4000
+    give(mut world, dash_order(40000, 20480))
+    wait_for(mut world, 9)
+    give(mut world, Order.to(40000, 20480))
+    wait_for(mut world, DASH_WAIT - DASH_EARLY - 11)
+    // Six ticks early, with the pointer on him; he runs on past that spot.
+    give(mut world, dash_order(world.players[0].x, 20480))
+    wait_for(mut world, DASH_EARLY - 1)
+    let before = world.players[0].x
+    wait_for(mut world, DASH_TICKS)
+    assert world.players[0].x == before + 7480
+}
+
+test "an early press just ahead of the running Bob keeps the direction it was pressed with" {
+    let world = open_floor()
+    world.players[0].x = 4000
+    give(mut world, dash_order(40000, 20480))
+    wait_for(mut world, 9)
+    give(mut world, Order.to(40000, 20480))
+    wait_for(mut world, DASH_WAIT - DASH_EARLY - 11)
+    // Six ticks early, 600 ahead of him; he runs past that spot before it goes.
+    give(mut world, dash_order(world.players[0].x + 600, 20480))
+    wait_for(mut world, DASH_EARLY - 1)
+    let before = world.players[0].x
+    wait_for(mut world, DASH_TICKS)
+    assert world.players[0].x == before + 7480
+}
+
+test "at the edge a dash still goes toward a pointer outside the arena" {
+    let world = open_floor()
+    world.players[0].x = ARENA - HERO_RADIUS
+    world.players[0].face_x = -UNIT
+    world.players[0].face_y = 0
+    give(mut world, dash_order(ARENA + 3000, 20480))
+    wait_for(mut world, 9)
+    // The pointer is past the edge, not on him: he does not dash back.
+    assert world.players[0].x == ARENA - HERO_RADIUS
+    // Mostly out and a little down: he keeps that way, sliding only a little.
+    let near = open_floor()
+    near.players[0].x = ARENA - 2048
+    give(mut near, dash_order(ARENA + 10000, 20480 + 3000))
+    assert near.players[0].dash_x > 3 * near.players[0].dash_y
+    assert near.players[0].dash_y > 0
+}

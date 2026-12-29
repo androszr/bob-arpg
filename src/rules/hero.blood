@@ -1,0 +1,189 @@
+namespace rules
+
+// Bob: running to a spot, the dash, and the arena he cannot leave. Every number
+// is a whole one, so a run repeats exactly.
+
+/// A round obstacle.
+@derive(Copy)
+pub struct Post {
+    pub x: i32
+    pub y: i32
+    pub r: i32
+}
+
+/// The numbers that can differ from world to world.
+@derive(Copy)
+pub struct Tune {
+    pub run_speed: i32
+    pub dash_step: i32
+    pub dash_ticks: u32
+    pub dash_wait: u32
+}
+
+pub fn Tune.start() -> Tune {
+    Tune { run_speed: RUN_SPEED, dash_step: DASH_STEP, dash_ticks: DASH_TICKS, dash_wait: DASH_WAIT }
+}
+
+@derive(Copy)
+pub struct Player {
+    pub x: i32
+    pub y: i32
+    pub prev_x: i32
+    pub prev_y: i32
+    /// The way he last went, about UNIT long.
+    pub face_x: i32
+    pub face_y: i32
+    pub goal_x: i32
+    pub goal_y: i32
+    pub running: bool
+    pub held: bool
+    /// Whether this tick's movement was a dash. Step 09: he cannot be hit then.
+    pub dashing: bool
+    /// Ticks of the dash still to come.
+    pub dash_left: u32
+    pub dash_x: i32
+    pub dash_y: i32
+    /// The first tick the next dash may start on.
+    pub ready_at: u32
+    /// A dash asked for and not yet started: when, and which way. The way is
+    /// the offset from Bob to the pointer at the press; zero is the way he
+    /// faces.
+    pub pressed: bool
+    pub pressed_at: u32
+    pub way_x: i32
+    pub way_y: i32
+}
+
+pub fn Player.at(x: i32, y: i32) -> Player {
+    Player {
+        x: x, y: y, prev_x: x, prev_y: y, face_x: 0, face_y: UNIT, goal_x: x, goal_y: y,
+        running: false, held: false, dashing: false, dash_left: 0, dash_x: 0, dash_y: 0,
+        ready_at: 0, pressed: false, pressed_at: 0, way_x: 0, way_y: 0,
+    }
+}
+
+// Parts of a dash movement are no longer than this, so that nothing is jumped.
+priv const PART: i32 = 256
+// Held against something, a tick that moves less than this has stopped.
+priv const STUCK: i32 = 8
+
+priv fn keep_in(v: i32) -> i32 {
+    clamp_i32(v.to_i64(), HERO_RADIUS, ARENA - HERO_RADIUS)
+}
+
+/// The nearest spot Bob can stand on: inside the edge and clear of every post.
+pub fn free_spot(x: i32, y: i32, posts: [Post]) -> Vec2 {
+    let at = Vec2 { x: keep_in(x), y: keep_in(y) }
+    for post in posts {
+        let dx = at.x - post.x
+        let dy = at.y - post.y
+        let far = length(dx, dy)
+        let reach = post.r + HERO_RADIUS
+        if far >= reach { continue }
+        // Two over, so that rounding down never leaves him inside.
+        let out = reach + 2
+        if far == 0 {
+            at.x = keep_in(post.x + out)
+        } else {
+            at.x = keep_in(post.x + (dx.to_i64() * out.to_i64() / far.to_i64()).to_i32())
+            at.y = keep_in(post.y + (dy.to_i64() * out.to_i64() / far.to_i64()).to_i32())
+        }
+    }
+    at
+}
+
+priv fn face(mut p: Player, dx: i32, dy: i32) {
+    let far = length(dx, dy)
+    if far == 0 { return }
+    p.face_x = (dx.to_i64() * UNIT.to_i64() / far.to_i64()).to_i32()
+    p.face_y = (dy.to_i64() * UNIT.to_i64() / far.to_i64()).to_i32()
+}
+
+/// Takes what was asked of Bob for the tick `tick`.
+pub fn take(mut p: Player, order: Order, tick: u32, posts: [Post]) {
+    p.held = order.held
+    if !order.stay {
+        let spot = free_spot(order.x, order.y, posts)
+        p.goal_x = spot.x
+        p.goal_y = spot.y
+        p.running = spot.x != p.x || spot.y != p.y
+    }
+    if order.dash {
+        p.pressed = true
+        p.pressed_at = tick
+        // The way is settled now, not the spot: he may have run past the spot
+        // by the time the dash starts.
+        // The aim may lie past the edge: held to it, the way would bend, and at
+        // the edge itself it would seem to be on him.
+        let dx = clamp_i32(order.aim_x.to_i64(), -ARENA, 2 * ARENA) - p.x
+        let dy = clamp_i32(order.aim_y.to_i64(), -ARENA, 2 * ARENA) - p.y
+        // With the pointer on Bob he dashes the way he faces.
+        let on_him = length(dx, dy) <= HERO_RADIUS
+        p.way_x = if on_him { 0 } else { dx }
+        p.way_y = if on_him { 0 } else { dy }
+    }
+}
+
+priv fn start_dash(mut p: Player, tick: u32, tune: Tune) {
+    // A way of zero length leaves him facing as he was.
+    let dx = p.way_x
+    let dy = p.way_y
+    face(mut p, dx, dy)
+    p.dash_x = p.face_x
+    p.dash_y = p.face_y
+    p.dash_left = tune.dash_ticks
+    p.ready_at = tick + tune.dash_wait
+    p.pressed = false
+}
+
+priv fn dash_on(mut p: Player, tune: Tune, posts: [Post]) {
+    let vx = (p.dash_x.to_i64() * tune.dash_step.to_i64() / UNIT.to_i64()).to_i32()
+    let vy = (p.dash_y.to_i64() * tune.dash_step.to_i64() / UNIT.to_i64()).to_i32()
+    let parts = (tune.dash_step + PART - 1) / PART
+    for k in 0..parts {
+        let step_x = vx * (k + 1) / parts - vx * k / parts
+        let step_y = vy * (k + 1) / parts - vy * k / parts
+        let spot = free_spot(p.x + step_x, p.y + step_y, posts)
+        p.x = spot.x
+        p.y = spot.y
+    }
+    p.dash_left -= 1
+    p.dashing = true
+}
+
+priv fn run_on(mut p: Player, speed: i32, posts: [Post]) {
+    let dx = p.goal_x - p.x
+    let dy = p.goal_y - p.y
+    face(mut p, dx, dy)
+    // What is left is at most a tick's movement: land on it and stop.
+    if length(dx, dy) <= speed {
+        p.x = p.goal_x
+        p.y = p.goal_y
+        p.running = false
+        return
+    }
+    let by = toward(dx, dy, speed)
+    let spot = free_spot(p.x + by.x, p.y + by.y, posts)
+    let moved = length(spot.x - p.x, spot.y - p.y)
+    p.x = spot.x
+    p.y = spot.y
+    if moved < STUCK && !p.held {
+        p.goal_x = p.x
+        p.goal_y = p.y
+        p.running = false
+    }
+}
+
+/// One tick of Bob's movement.
+pub fn move_player(mut p: Player, tick: u32, tune: Tune, posts: [Post]) {
+    p.prev_x = p.x
+    p.prev_y = p.y
+    p.dashing = false
+    if p.pressed && tick - p.pressed_at > DASH_EARLY { p.pressed = false }
+    if p.pressed && p.dash_left == 0 && tick >= p.ready_at { start_dash(mut p, tick, tune) }
+    if p.dash_left > 0 {
+        dash_on(mut p, tune, posts)
+    } else if p.running {
+        run_on(mut p, tune.run_speed, posts)
+    }
+}

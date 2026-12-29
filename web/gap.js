@@ -5,6 +5,8 @@ const KIT = 0;
 const GAP = 1;
 // A game fact to count, not a drawing order (web/facts.js).
 export const FACT = 2;
+// A line of the run's recording to keep (src/web/record.blood).
+export const RECORD = 3;
 // How many 32-bit numbers follow each order's byte.
 const OPERANDS = { 1: 4, 2: 3, 3: 1, 4: 4, 5: 2, 6: 2, 7: 2 };
 
@@ -16,7 +18,7 @@ export function splitFrame(bytes) {
     if (at + 5 > bytes.length) throw new Error('frame: a part is cut off');
     const kind = bytes[at];
     const length = view.getUint32(at + 1, true);
-    if (kind !== KIT && kind !== GAP && kind !== FACT) throw new Error(`frame: unknown part ${kind}`);
+    if (kind !== KIT && kind !== GAP && kind !== FACT && kind !== RECORD) throw new Error(`frame: unknown part ${kind}`);
     if (at + 5 + length > bytes.length) throw new Error('frame: a part is cut off');
     parts.push({ kind, bytes: bytes.subarray(at + 5, at + 5 + length) });
     at += 5 + length;
@@ -29,6 +31,37 @@ export function readFact(bytes) {
   if (bytes.length !== 8) throw new Error('frame: a fact is cut off');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   return { code: view.getUint32(0, true), value: view.getUint32(4, true) };
+}
+
+// A record part is the stream's byte and then text: 0 the head, 1 an input,
+// 2 an expected fingerprint, 3 the newest tick and its fingerprint, 4 the tick
+// the run is about to reach, sent before those ticks are run.
+export function readRecord(bytes) {
+  if (bytes.length < 1) throw new Error('frame: a record is cut off');
+  return { stream: bytes[0], text: new TextDecoder().decode(bytes.slice(1)) };
+}
+
+export const newRecord = () => ({ head: '', inputs: [], marks: [], end: '', until: 0 });
+
+export function keepRecord(kept, { stream, text }) {
+  if (stream === 0) kept.head = text;
+  else if (stream === 1) kept.inputs.push(text);
+  else if (stream === 2) kept.marks.push(text);
+  else if (stream === 3) kept.end = text;
+  else if (stream === 4) kept.until = Number(text);
+}
+
+// The lines as one recording (docs/replay-format.md); '' before there is one.
+// After a crash in a tick it runs to the ticks that were about to run, so that
+// playing it meets the crash; the last expected answer is then before its end.
+export function joinRecord({ head, inputs, marks, end, until }) {
+  const last = end || marks.at(-1);
+  if (!head || !last) return '';
+  const reached = JSON.parse(last).tick;
+  const ticks = Math.max(reached, until);
+  if (ticks === 0) return '';
+  const expect = marks.filter((mark) => JSON.parse(mark).tick < reached).concat(last);
+  return `{${head},"ticks":${ticks},"inputs":[${inputs.join(',')}],"expect":[${expect.join(',')}]}`;
 }
 
 function needFloatTargets(gl) {

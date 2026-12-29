@@ -1,7 +1,8 @@
 namespace game
 
-// One picture from the crowd. The first also carries the shaders, the meshes and
-// the targets. Whole numbers of the rules become fractions here and nowhere else.
+// One picture: the arena with Bob, or the crowd the picture checks measure. The
+// first also carries the shaders, the meshes and the targets. Whole numbers of
+// the rules become fractions here (and the other way in input.blood).
 
 pub const MAX_CROWD: u32 = 5000
 /// The latest tick a frozen picture can be asked for: one minute.
@@ -12,9 +13,6 @@ pub const LAMP_HEIGHT: f32 = 3.2
 /// graphics can do.
 pub const SAMPLES: u32 = 4
 
-// The goal walks once round the lamp in this many ticks, at this distance.
-priv const LAP: u32 = 720
-priv const ORBIT: f32 = 6144.0
 // The radius the ant's mesh is drawn for, in the rules' units.
 priv const ANT_RADIUS: f32 = 384.0
 priv const NUMBERS_EACH: u32 = 6
@@ -30,10 +28,32 @@ priv const GROUND_MESH: u32 = 3
 priv const GROUND_PLACES: u32 = 4
 priv const LAMP_MESH: u32 = 5
 priv const LAMP_PLACES: u32 = 6
+priv const STONE_MESH: u32 = 7
+priv const STONE_PLACES: u32 = 8
+priv const EDGE_MESH: u32 = 9
+// Bob's front and back, his two swords at rest and the trailing one.
+priv const BODY_MESH: u32 = 10
+priv const BACK_MESH: u32 = 11
+priv const SWORD_MESH: u32 = 12
+priv const SWORD_BACK_MESH: u32 = 13
+priv const TRAIL_MESH: u32 = 14
+priv const BOB_PLACES: u32 = 15
+priv const TRAIL_PLACES: u32 = 16
+
+/// He leans back toward the camera, so that his pixels read square.
+priv const LEAN: f32 = 0.6
+/// How long a click's mark shows, in seconds.
+priv const MARK_SECONDS: f32 = 0.4
 
 /// The code of the fact "the first picture of a scene was made"; its number is
 /// the bodies in it.
 pub const FACT_FIRST_PICTURE: u32 = 1
+/// Bob first stands somewhere: the number is the place, 1 for the arena.
+pub const FACT_RUN_STARTED: u32 = 2
+/// How far the run is, in ticks; its move orders and dashes so far.
+pub const FACT_RUN_TICKS: u32 = 3
+pub const FACT_MOVE_ORDERS: u32 = 4
+pub const FACT_DASHES: u32 = 5
 
 priv const CANVAS: u32 = 0
 priv const SCENE: u32 = 1
@@ -43,8 +63,55 @@ priv const HALF_B: u32 = 4
 priv const QUARTER_A: u32 = 5
 priv const QUARTER_B: u32 = 6
 
+/// How Bob is drawn now: where, which way and how high.
+@derive(Copy)
+pub struct Pose {
+    pub x: f32
+    pub z: f32
+    pub height: f32
+    pub tall: f32
+    pub back: bool
+    /// The turn of his picture about the upright axis.
+    pub turn: f32
+    /// The way he goes, for the trailing sword.
+    pub way_x: f32
+    pub way_z: f32
+    pub hopping: bool
+}
+
+/// How many corners each uploaded mesh has, counted once.
+@derive(Copy)
+pub struct Corners {
+    pub ant: u32
+    pub ground: u32
+    pub lamp: u32
+    pub stone: u32
+    pub edge: u32
+    pub body: u32
+    pub back: u32
+    pub sword: u32
+    pub over: u32
+    pub trail: u32
+}
+
+/// An order and the tick that will take it.
+@derive(Copy)
+pub struct Due {
+    pub tick: u32
+    pub order: rules.Order
+}
+
 pub struct Scene {
+    /// Whether the coming picture's ticks are already asked, and what they are
+    /// told: how many, the blend after them and the seconds that passed.
+    pub prepared: bool
+    pub due: Vec<Due>
+    pub ticks: u32
+    pub blend: f32
+    pub seconds: f32
+    pub corners: Corners
     pub world: rules.World
+    pub seed: u64
     pub clock: Clock
     pub frozen: bool
     pub reverse: bool
@@ -52,38 +119,232 @@ pub struct Scene {
     pub made: bool
     pub width: u32
     pub height: u32
+    /// Bob in the arena, rather than the checks' crowd.
+    pub play: bool
+    pub controls: Controls
+    pub camera: Camera
+    /// What the last picture showed; a pointer is read through it.
+    pub screen: Screen
+    pub pose: Pose
+    pub phase: f32
+    /// Bob's facing before the newest tick.
+    pub face_x: i32
+    pub face_y: i32
+    /// The time of the last picture, or -1 after a pause.
+    pub last_ms: f64
+    pub mark_x: f32
+    pub mark_z: f32
+    pub mark_age: f32
+    pub move_orders: u32
+    pub dashes: u32
+    /// Orders that do not come from the pointer, taken one a tick; tests fill it.
+    pub asked: Vec<rules.Order>
+    pub kept: Kept
+    /// Lines of the recording not yet in a frame.
+    pub new_inputs: Vec<str>
+    pub new_marks: Vec<str>
 }
 
-priv fn goal_at(tick: u32) -> rules.Order {
-    let angle = std.f32.TAU * (tick % LAP).to_f32() / LAP.to_f32()
-    let middle = (rules.ARENA / 2).to_f32()
-    rules.Order {
-        x: (middle + ORBIT * std.f32.cos(angle)).to_i32(),
-        y: (middle + ORBIT * std.f32.sin(angle)).to_i32(),
-    }
-}
-
-priv fn run_tick(mut world: rules.World) {
-    let orders: Vec<rules.Order> = []
-    orders.push(goal_at(world.tick))
-    rules.step(mut world, orders)
-}
-
-/// A scene of `bodies` bodies. `freeze` of 0 or more stops it at that tick.
-pub fn open_scene(seed: u64, bodies: u32, freeze: i32, reverse: bool, glow: bool) -> Scene {
+/// A scene: the arena with Bob when `play`, else a crowd of `bodies` walking to
+/// the middle. `freeze` of 0 or more stops it at that tick.
+pub fn open_scene(seed: u64, bodies: u32, freeze: i32, reverse: bool, glow: bool, play: bool) -> Scene {
     let count = if bodies > MAX_CROWD { MAX_CROWD } else { bodies }
-    let world = rules.start(seed, count)
+    let world = if play { rules.start_arena(seed) } else { rules.start(seed, count) }
     let frozen = freeze >= 0
     if frozen {
         let stop = if freeze.to_u32() > MAX_FREEZE { MAX_FREEZE } else { freeze.to_u32() }
+        let none: Vec<rules.Order> = []
         for _ in 0..stop {
-            run_tick(mut world)
+            rules.step(mut world, none)
         }
     }
-    Scene {
-        world: move world, clock: Clock.new(), frozen: frozen, reverse: reverse,
-        glow: glow, made: false, width: 0, height: 0,
+    let kept = Kept.new()
+    let new_marks: Vec<str> = []
+    if play {
+        kept.head = head_line(seed)
+        let first = mark_line(0, rules.fingerprint(world))
+        kept.marks.push(first.clone())
+        kept.end = first.clone()
+        new_marks.push(first)
     }
+    let start = Camera.at(0.0, 0.0)
+    let corners = Corners {
+        ant: 0, ground: 0, lamp: 0, stone: 0, edge: 0, body: 0, back: 0, sword: 0, over: 0, trail: 0,
+    }
+    Scene {
+        prepared: false, due: [], ticks: 0, blend: 1.0, seconds: 0.0, corners: corners, world: move world, seed: seed, clock: Clock.new(), frozen: frozen, reverse: reverse,
+        glow: glow, made: false, width: 0, height: 0, play: play, controls: Controls.new(),
+        camera: start, screen: Screen { vp: Mat4.identity(), width: 0.0, height: 0.0 },
+        pose: Pose {
+            x: 0.0, z: 0.0, height: 0.0, tall: 1.0, back: false, turn: 0.0,
+            way_x: 0.0, way_z: 1.0, hopping: false,
+        },
+        phase: 0.0, face_x: 0, face_y: rules.UNIT, last_ms: -1.0, mark_x: 0.0, mark_z: 0.0,
+        mark_age: 1.0, move_orders: 0, dashes: 0, asked: [], kept: move kept,
+        new_inputs: [], new_marks: move new_marks,
+    }
+}
+
+/// A pointer or key event (input.blood).
+pub fn Scene.input(mut s: Scene, kind: u32, x: f32, y: f32) {
+    if !s.play { return }
+    s.controls.event(kind, x, y)
+    if kind == INPUT_HIDDEN {
+        // On return the first picture runs no tick and nothing jumps.
+        s.clock = Clock.new()
+        s.last_ms = -1.0
+    }
+}
+
+priv fn metres(units: i32) -> f32 {
+    (units - rules.ARENA / 2).to_f32() / rules.UNIT.to_f32()
+}
+
+priv fn record_input(mut s: Scene, tick: u32, order: rules.Order) {
+    if tick >= RECORD_TICKS { return }
+    let line = input_line(tick, order)
+    s.kept.inputs.push(line.clone())
+    s.new_inputs.push(line)
+}
+
+// What the tick `tick` will be told. `hero` is Bob before the picture's ticks.
+priv fn ask_tick(mut s: Scene, tick: u32, hero: rules.Player) {
+    let orders: Vec<rules.Order> = []
+    let clicked = s.controls.clicked
+    let said = s.controls.order(s.screen, hero.x, hero.y)
+    if said is .Some(order) {
+        if clicked && !order.stay {
+            s.move_orders += 1
+            s.mark_x = metres(order.x)
+            s.mark_z = metres(order.y)
+            s.mark_age = 0.0
+        }
+        orders.push(order)
+    }
+    if !s.asked.is_empty() {
+        let queued = s.asked[0]
+        orders.push(queued)
+        let rest: Vec<rules.Order> = []
+        for i in 1..s.asked.len() {
+            rest.push(s.asked[i])
+        }
+        s.asked = move rest
+    }
+    for order in orders {
+        record_input(mut s, tick, order)
+        s.due.push(Due { tick: tick, order: order })
+    }
+}
+
+// Settles, once a picture, how many ticks it runs and what each is told, and
+// writes that down before any of them runs.
+priv fn plan(mut s: Scene, now_ms: f64) {
+    if s.prepared { return }
+    s.prepared = true
+    s.ticks = 0
+    s.blend = 1.0
+    s.seconds = 0.0
+    if s.frozen { return }
+    s.seconds = passed_seconds(mut s, now_ms)
+    let passed = s.clock.advance(now_ms)
+    s.ticks = passed.ticks
+    s.blend = passed.blend
+    if !s.play { return }
+    let hero = s.world.players[0]
+    for i in 0..passed.ticks {
+        ask_tick(mut s, s.world.tick + i, hero)
+    }
+}
+
+/// Asks what the picture for `now_ms` will run, and returns the recording's new
+/// lines as a frame, for the page to keep before `picture` runs the ticks.
+pub fn Scene.prepare(mut s: Scene, now_ms: f64) -> Vec<u8> {
+    plan(mut s, now_ms)
+    let frame = Frame.new()
+    for line in s.new_inputs {
+        frame.add_record(RECORD_INPUT, line)
+    }
+    s.new_inputs.clear()
+    if s.play && s.ticks > 0 {
+        let reach = s.world.tick + s.ticks
+        let until = "${if reach > RECORD_TICKS { RECORD_TICKS } else { reach }}"
+        frame.add_record(RECORD_UNTIL, until)
+    }
+    frame.into_vec()
+}
+
+// One tick: the rules' step with what it was told, and what is counted from it.
+priv fn run_tick(mut s: Scene) {
+    let tick = s.world.tick
+    let orders: Vec<rules.Order> = []
+    for due in s.due {
+        if due.tick == tick { orders.push(due.order) }
+    }
+    if s.play {
+        let hero = s.world.players[0]
+        s.face_x = hero.face_x
+        s.face_y = hero.face_y
+    }
+    let ready = if s.play { s.world.players[0].ready_at } else { 0 }
+    rules.step(mut s.world, orders)
+    if !s.play { return }
+    if s.world.players[0].ready_at != ready { s.dashes += 1 }
+    let now = s.world.tick
+    if now <= RECORD_TICKS {
+        let mark = mark_line(now, rules.fingerprint(s.world))
+        s.kept.end = mark.clone()
+        s.kept.end_tick = now
+        if now % rules.EVERY == 0 {
+            s.kept.marks.push(mark.clone())
+            s.new_marks.push(mark)
+        }
+    }
+}
+
+// Where Bob is drawn, how he is turned and how high he hops.
+priv fn pose_hero(mut s: Scene, blend: f32) {
+    let hero = s.world.players[0]
+    let x = metres(hero.prev_x) + (metres(hero.x) - metres(hero.prev_x)) * blend
+    let z = metres(hero.prev_y) + (metres(hero.y) - metres(hero.prev_y)) * blend
+    let before = std.f32.atan2(s.face_y.to_f32(), s.face_x.to_f32())
+    let after = std.f32.atan2(hero.face_y.to_f32(), hero.face_x.to_f32())
+    let angle = shortest(before, after, blend)
+    let way_x = std.f32.cos(angle)
+    let way_z = std.f32.sin(angle)
+    let moving = hero.dashing || hero.x != hero.prev_x || hero.y != hero.prev_y
+    let toward = way_x * std.f32.sin(YAW) + way_z * std.f32.cos(YAW)
+    let right = way_x * std.f32.cos(YAW) - way_z * std.f32.sin(YAW)
+    let back = shows_back(toward, moving, s.pose.back)
+    let went_x = x - s.pose.x
+    let went_z = z - s.pose.z
+    let went = std.f32.sqrt(went_x * went_x + went_z * went_z)
+    let hop = if hero.dashing {
+        let ticks = s.world.tune.dash_ticks.to_f32()
+        let done = ticks - hero.dash_left.to_f32() - 1.0 + blend
+        s.phase = 0.0
+        dash_hop(done / std.f32.max(ticks, 1.0))
+    } else if moving {
+        s.phase = s.phase + std.f32.min(went, 1.0) / HOP_LENGTH
+        s.phase = s.phase - std.f32.floor(s.phase)
+        run_hop(s.phase)
+    } else {
+        s.phase = 0.0
+        Hop { height: 0.0, tall: 1.0 }
+    }
+    s.pose = Pose {
+        x: x, z: z, height: hop.height, tall: hop.tall, back: back,
+        turn: turn_offset(right, moving, back), way_x: way_x, way_z: way_z,
+        hopping: moving,
+    }
+}
+
+// Seconds since the last picture, held short.
+priv fn passed_seconds(mut s: Scene, now_ms: f64) -> f32 {
+    let dt: f64 = if s.last_ms < 0.0 || !std.f64.is_finite(now_ms) { 0.0 } else { now_ms - s.last_ms }
+    if std.f64.is_finite(now_ms) { s.last_ms = now_ms }
+    if dt <= 0.0 { return 0.0 }
+    if dt > 100.0 { return 0.1 }
+    dt.to_f32() / 1000.0
 }
 
 priv fn held_dpr(dpr: f32) -> f32 {
@@ -141,13 +402,13 @@ priv fn upload(mut k: web.GpuBuf, id: u32, numbers: [f32], changes: bool) {
     k.create_buffer(id, bytes.view_of(), changes)
 }
 
-// The one place of a thing that stands still in the middle.
+// The one place of a thing that stands still.
 priv fn middle_place(height: f32) -> [f32; 6] {
     [0.0, 0.0, 1.0, 0.0, 1.0, height]
 }
 
 // Shaders, meshes and buffers, sent once.
-priv fn make(mut k: web.GpuBuf, count: u64) {
+priv fn make(mut k: web.GpuBuf, count: u64) -> Corners {
     k.create_program(SCENE_PROGRAM, SCENE_VERT, SCENE_FRAG)
     k.create_frag_program(BRIGHT_PROGRAM, BRIGHT_FRAG)
     k.create_frag_program(BLUR_PROGRAM, BLUR_FRAG)
@@ -158,6 +419,10 @@ priv fn make(mut k: web.GpuBuf, count: u64) {
     upload(mut k, GROUND_MESH, floor.data.view_of(), false)
     let light = lamp()
     upload(mut k, LAMP_MESH, light.data.view_of(), false)
+    let corners = make_arena(mut k)
+    corners.ant = vertices(ants)
+    corners.ground = vertices(floor)
+    corners.lamp = vertices(light)
     let floor_place = middle_place(0.0)
     upload(mut k, GROUND_PLACES, floor_place, false)
     let lamp_place = middle_place(LAMP_HEIGHT)
@@ -169,6 +434,93 @@ priv fn make(mut k: web.GpuBuf, count: u64) {
         room.push(0.0)
     }
     upload(mut k, ANT_PLACES, room.view_of(), true)
+    corners
+}
+
+// Bob, the stones and the arena's edge.
+priv fn make_arena(mut k: web.GpuBuf) -> Corners {
+    let stones = stone()
+    upload(mut k, STONE_MESH, stones.data.view_of(), false)
+    let rim = edge((rules.ARENA / 2).to_f32() / rules.UNIT.to_f32())
+    upload(mut k, EDGE_MESH, rim.data.view_of(), false)
+    let front = bob_body(false)
+    upload(mut k, BODY_MESH, front.data.view_of(), false)
+    let back = bob_body(true)
+    upload(mut k, BACK_MESH, back.data.view_of(), false)
+    let sword = bob_sword(false)
+    upload(mut k, SWORD_MESH, sword.data.view_of(), false)
+    let over = bob_sword(true)
+    upload(mut k, SWORD_BACK_MESH, over.data.view_of(), false)
+    let trail = bob_trail()
+    upload(mut k, TRAIL_MESH, trail.data.view_of(), false)
+    let none = middle_place(0.0)
+    upload(mut k, BOB_PLACES, none, true)
+    upload(mut k, TRAIL_PLACES, none, true)
+    Corners {
+        ant: 0, ground: 0, lamp: 0, stone: vertices(stones), edge: vertices(rim), body: vertices(front),
+        back: vertices(back), sword: vertices(sword), over: vertices(over), trail: vertices(trail),
+    }
+}
+
+// The stones stand where the rules' posts are.
+priv fn stone_places(world: rules.World) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for post in world.posts {
+        out.push(metres(post.x))
+        out.push(metres(post.y))
+        out.push(1.0)
+        out.push(0.0)
+        out.push(post.r.to_f32() / rules.UNIT.to_f32())
+        out.push(0.0)
+    }
+    out
+}
+
+priv fn colour_uniforms(mut k: web.GpuBuf) {
+    let full: [str; 7] = [
+        "u_bob_full[0]", "u_bob_full[1]", "u_bob_full[2]", "u_bob_full[3]",
+        "u_bob_full[4]", "u_bob_full[5]", "u_bob_full[6]",
+    ]
+    let dim: [str; 7] = [
+        "u_bob_dim[0]", "u_bob_dim[1]", "u_bob_dim[2]", "u_bob_dim[3]",
+        "u_bob_dim[4]", "u_bob_dim[5]", "u_bob_dim[6]",
+    ]
+    for i in 0..BOB_COLOURS {
+        let lit = bob_amounts(i, false)
+        k.uniform_3f(full[i.to_u64()], lit.r, lit.g, lit.b)
+        let shade = bob_amounts(i, true)
+        k.uniform_3f(dim[i.to_u64()], shade.r, shade.g, shade.b)
+    }
+}
+
+priv fn one_place(mut k: web.GpuBuf, id: u32, x: f32, z: f32, fx: f32, fz: f32, height: f32) {
+    let at: [f32; 6] = [x, z, fx, fz, 1.0, height]
+    let bytes = bytes_of(at)
+    k.update_buffer(id, 0, bytes.view_of())
+}
+
+priv fn draw_hero(mut k: web.GpuBuf, pose: Pose, corners: Corners) {
+    // Turned so that his picture's front looks back along the camera.
+    let yaw = YAW + pose.turn
+    one_place(mut k, BOB_PLACES, pose.x, pose.z, std.f32.cos(yaw), -std.f32.sin(yaw), pose.height)
+    k.uniform_2f("u_squash", pose.tall, 2.0 - pose.tall)
+    k.uniform_3f("u_lean", LEAN, std.f32.sin(YAW), std.f32.cos(YAW))
+    let body = if pose.back { BACK_MESH } else { BODY_MESH }
+    draw(mut k, body, BOB_PLACES, if pose.back { corners.back } else { corners.body }, 1)
+    // From behind his sword stays over his shoulder; seen from the front it
+    // rests beside him and trails behind in a hop.
+    if pose.back {
+        draw(mut k, SWORD_BACK_MESH, BOB_PLACES, corners.over, 1)
+    } else if !pose.hopping {
+        draw(mut k, SWORD_MESH, BOB_PLACES, corners.sword, 1)
+    }
+    if pose.hopping && !pose.back {
+        one_place(mut k, TRAIL_PLACES, pose.x, pose.z, pose.way_x, pose.way_z, pose.height)
+        k.uniform_2f("u_squash", 1.0, 1.0)
+        draw(mut k, TRAIL_MESH, TRAIL_PLACES, corners.trail, 1)
+    }
+    k.uniform_2f("u_squash", 1.0, 1.0)
+    k.uniform_3f("u_lean", 0.0, std.f32.sin(YAW), std.f32.cos(YAW))
 }
 
 // Draws one mesh once for each place. Every slot is bound each time, because the
@@ -227,13 +579,31 @@ priv fn glow_passes(mut f: Frame, width: u32, height: u32) {
 
 /// The frame for page time `now_ms` on a canvas of this size.
 pub fn Scene.picture(mut s: Scene, now_ms: f64, css_w: f32, css_h: f32, dpr: f32) -> Vec<u8> {
-    let blend: f32 = 1.0
-    if !s.frozen {
-        let passed = s.clock.advance(now_ms)
-        for _ in 0..passed.ticks {
-            run_tick(mut s.world)
-        }
-        blend = passed.blend
+    plan(mut s, now_ms)
+    for _ in 0..s.ticks {
+        run_tick(mut s)
+    }
+    s.prepared = false
+    s.due.clear()
+    let ticked = s.ticks
+    let blend = s.blend
+    let dt = s.seconds
+    // Where the paper is pale and the camera looks.
+    let centre = Camera.at(0.0, 0.0)
+    let lamp_x: f32 = 0.0
+    let lamp_z: f32 = 0.0
+    if s.play {
+        pose_hero(mut s, blend)
+        let hero = s.world.players[0]
+        let running = hero.x != hero.prev_x || hero.y != hero.prev_y
+        let vx: f32 = if running { (metres(hero.x) - metres(hero.prev_x)) * 60.0 } else { 0.0 }
+        let vz: f32 = if running { (metres(hero.y) - metres(hero.prev_y)) * 60.0 } else { 0.0 }
+        if !s.made { s.camera = Camera.at(s.pose.x, s.pose.z) }
+        s.camera.follow(dt, s.pose.x, s.pose.z, vx, vz)
+        s.mark_age = std.f32.min(1.0, s.mark_age + dt / MARK_SECONDS)
+        centre = s.camera
+        lamp_x = s.pose.x + 1.2
+        lamp_z = s.pose.z + 0.6
     }
     let width = pixels(css_w, dpr)
     let height = pixels(css_h, dpr)
@@ -243,7 +613,7 @@ pub fn Scene.picture(mut s: Scene, now_ms: f64, css_w: f32, css_h: f32, dpr: f32
     let first = web.GpuBuf.new()
     first.resize(held_css(css_w, dpr), held_css(css_h, dpr), held_dpr(dpr))
     let count = s.world.bodies.len()
-    if !s.made { make(mut first, count) }
+    if !s.made { s.corners = make(mut first, count) }
     frame.add_kit(first)
 
     let open_target = Gap.new()
@@ -266,16 +636,33 @@ pub fn Scene.picture(mut s: Scene, now_ms: f64, css_w: f32, css_h: f32, dpr: f32
     let moved = bytes_of(moving.view_of())
     k.update_buffer(ANT_PLACES, 0, moved.view_of())
     k.use_program(SCENE_PROGRAM)
-    let view = view_proj(width.to_f32() / height.to_f32())
+    let view = view_proj(width.to_f32() / height.to_f32(), centre.x, centre.z)
+    s.screen = Screen { vp: view, width: held_css(css_w, dpr), height: held_css(css_h, dpr) }
     k.uniform_mat4("u_view_proj", view.at)
-    k.uniform_3f("u_lamp", 0.0, LAMP_HEIGHT, 0.0)
-    k.uniform_3f("u_eye", 0.0, eye_y(), eye_z())
-    let floor = ground()
-    draw(mut k, GROUND_MESH, GROUND_PLACES, vertices(floor), 1)
-    let ants = ant()
-    draw(mut k, ANT_MESH, ANT_PLACES, vertices(ants), count.to_u32())
-    let light = lamp()
-    draw(mut k, LAMP_MESH, LAMP_PLACES, vertices(light), 1)
+    k.uniform_3f("u_lamp", lamp_x, LAMP_HEIGHT, lamp_z)
+    let from = eye(centre.x, centre.z)
+    k.uniform_3f("u_eye", from[0], from[1], from[2])
+    k.uniform_3f("u_pale", s.pose.x, s.pose.z, 0.0)
+    let spot: f32 = if s.play { 0.55 - 0.15 * std.f32.min(s.pose.height, 1.0) } else { 0.0 }
+    k.uniform_3f("u_spot", s.pose.x, s.pose.z, spot)
+    k.uniform_3f("u_mark", s.mark_x, s.mark_z, s.mark_age)
+    let half: f32 = if s.play { (rules.ARENA / 2).to_f32() / rules.UNIT.to_f32() } else { 0.0 }
+    k.uniform_1f("u_half", half)
+    k.uniform_2f("u_squash", 1.0, 1.0)
+    k.uniform_3f("u_lean", 0.0, std.f32.sin(YAW), std.f32.cos(YAW))
+    colour_uniforms(mut k)
+    let corners = s.corners
+    draw(mut k, GROUND_MESH, GROUND_PLACES, corners.ground, 1)
+    draw(mut k, ANT_MESH, ANT_PLACES, corners.ant, count.to_u32())
+    if s.play {
+        let at_posts = stone_places(s.world)
+        if first_picture { upload(mut k, STONE_PLACES, at_posts.view_of(), false) }
+        draw(mut k, STONE_MESH, STONE_PLACES, corners.stone, s.world.posts.len().to_u32())
+        draw(mut k, EDGE_MESH, GROUND_PLACES, corners.edge, 1)
+        draw_hero(mut k, s.pose, corners)
+    } else {
+        draw(mut k, LAMP_MESH, LAMP_PLACES, corners.lamp, 1)
+    }
     frame.add_kit(k)
 
     let close_target = Gap.new()
@@ -303,6 +690,66 @@ pub fn Scene.picture(mut s: Scene, now_ms: f64, css_w: f32, css_h: f32, dpr: f32
     last.uniform_3f("u_white", GLOW_WHITE, GLOW_WHITE, GLOW_WHITE)
     last.draw_fullscreen()
     frame.add_kit(last)
-    if first_picture { frame.add_fact(FACT_FIRST_PICTURE, count.to_u32()) }
+    if first_picture {
+        frame.add_fact(FACT_FIRST_PICTURE, count.to_u32())
+        if s.play {
+            frame.add_fact(FACT_RUN_STARTED, 1)
+            frame.add_record(RECORD_HEAD, s.kept.head)
+        }
+    }
+    if s.play { report(mut s, mut frame, ticked) }
     frame.into_vec()
+}
+
+// The counts and the recording's new lines, after a picture that ran ticks.
+priv fn report(mut s: Scene, mut frame: Frame, ticked: u32) {
+    for line in s.new_inputs {
+        frame.add_record(RECORD_INPUT, line)
+    }
+    s.new_inputs.clear()
+    for line in s.new_marks {
+        frame.add_record(RECORD_MARK, line)
+    }
+    s.new_marks.clear()
+    if ticked == 0 { return }
+    frame.add_record(RECORD_END, s.kept.end)
+    frame.add_fact(FACT_RUN_TICKS, s.world.tick)
+    frame.add_fact(FACT_MOVE_ORDERS, s.move_orders)
+    frame.add_fact(FACT_DASHES, s.dashes)
+}
+
+/// The version of the read-out below.
+pub const STATE_VERSION: u32 = 1
+
+/// A flat record for the checks: the version, the tick, Bob's place, his drawn
+/// place and target (rules' units), whether he runs and dashes, the dash's ticks
+/// left and when it is ready, the camera's matrix (16 numbers), the
+/// fingerprint's low and high halves, and the screen's size. Empty without Bob.
+pub fn Scene.state(s: Scene) -> Vec<f64> {
+    let out: Vec<f64> = []
+    if !s.play { return out }
+    let hero = s.world.players[0]
+    let middle = (rules.ARENA / 2).to_f64()
+    let unit = rules.UNIT.to_f64()
+    out.push(STATE_VERSION.to_f64())
+    out.push(s.world.tick.to_f64())
+    out.push(hero.x.to_i64().to_f64())
+    out.push(hero.y.to_i64().to_f64())
+    out.push(s.pose.x.to_f64() * unit + middle)
+    out.push(s.pose.z.to_f64() * unit + middle)
+    out.push(hero.goal_x.to_i64().to_f64())
+    out.push(hero.goal_y.to_i64().to_f64())
+    out.push(if hero.running { 1.0 } else { 0.0 })
+    out.push(if hero.dashing { 1.0 } else { 0.0 })
+    out.push(hero.dash_left.to_f64())
+    out.push(hero.ready_at.to_f64())
+    for i in 0..16u64 {
+        out.push(s.screen.vp.at[i].to_f64())
+    }
+    let print = rules.fingerprint(s.world)
+    out.push((print % 4294967296).to_f64())
+    out.push((print / 4294967296).to_f64())
+    out.push(s.screen.width.to_f64())
+    out.push(s.screen.height.to_f64())
+    out
 }

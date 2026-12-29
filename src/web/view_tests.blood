@@ -5,7 +5,7 @@ priv fn near(a: f32, b: f32, within: f32) -> bool {
 }
 
 test "a matrix times its inverse is the identity" {
-    let m = view_proj(1.6)
+    let m = view_proj(1.6, 0.0, 0.0)
     let back = inverse(m)
     assert back is .Some(_)
     if back is .Some(inv) {
@@ -23,15 +23,18 @@ test "a matrix with no inverse says so" {
 }
 
 test "the point the camera looks at lands in the middle of the screen" {
-    let p = project(view_proj(1.6), 0.0, 0.0, 0.0)
+    let p = project(view_proj(1.6, 3.0, -4.0), 3.0, AIM_HEIGHT, -4.0)
     assert near(p.x, 0.0, 0.001)
     assert near(p.y, 0.0, 0.001)
     assert p.depth > -1.0 && p.depth < 1.0
 }
 
-test "right is right, up the arena is up the screen, and nearer is nearer" {
-    let vp = view_proj(1.6)
-    assert project(vp, 5.0, 0.0, 0.0).x > 0.1
-    assert project(vp, 0.0, 0.0, -5.0).y > 0.1
-    assert project(vp, 0.0, 0.0, 5.0).depth < project(vp, 0.0, 0.0, -5.0).depth
+test "the camera is turned: its right and its far are not the arena's axes" {
+    let vp = view_proj(1.6, 0.0, 0.0)
+    let c = std.f32.cos(YAW)
+    let s = std.f32.sin(YAW)
+    // To the camera's right, away from it, and toward it.
+    assert project(vp, 5.0 * c, 0.0, -5.0 * s).x > 0.1
+    assert project(vp, -5.0 * s, 0.0, -5.0 * c).y > 0.1
+    assert project(vp, 5.0 * s, 0.0, 5.0 * c).depth < project(vp, -5.0 * s, 0.0, -5.0 * c).depth
 }

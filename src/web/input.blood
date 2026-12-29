@@ -1,0 +1,161 @@
+namespace game
+
+// Pointer and keys, kept between pictures and handed to the next tick. A spot
+// under the pointer becomes whole numbers of the rules here, once.
+
+pub const INPUT_DOWN: u32 = 1
+pub const INPUT_MOVE: u32 = 2
+pub const INPUT_UP: u32 = 3
+pub const INPUT_DASH_DOWN: u32 = 4
+pub const INPUT_DASH_UP: u32 = 5
+/// Focus lost: nothing is held any more.
+pub const INPUT_RELEASE: u32 = 6
+/// The tab is hidden: as above, and the game pauses.
+pub const INPUT_HIDDEN: u32 = 7
+/// The pointer is lost: the button is up, keys stay.
+pub const INPUT_POINTER_LOST: u32 = 8
+
+/// A place in CSS pixels from the canvas's top left.
+@derive(Copy)
+pub struct Spot {
+    pub x: f32
+    pub y: f32
+}
+
+pub struct Controls {
+    pub pointer: Spot
+    pub seen: bool
+    pub down: bool
+    /// A press not yet given to a tick, and where it was.
+    pub clicked: bool
+    pub click: Spot
+    pub dash_down: bool
+    /// A dash press not yet given to a tick, and where the pointer was.
+    pub dash: bool
+    pub dash_at: Spot
+    pub dash_seen: bool
+    /// What a tick was last told about the button and the target.
+    pub told_held: bool
+    pub told_x: i32
+    pub told_y: i32
+    pub told_stay: bool
+}
+
+pub fn Controls.new() -> Controls {
+    let none = Spot { x: 0.0, y: 0.0 }
+    Controls {
+        pointer: none, seen: false, down: false, clicked: false, click: none,
+        dash_down: false, dash: false, dash_at: none, dash_seen: false,
+        told_held: false, told_x: 0, told_y: 0, told_stay: true,
+    }
+}
+
+priv fn held_pixel(v: f32) -> f32 {
+    if !std.f32.is_finite(v) { return 0.0 }
+    std.f32.clamp(v, -100000.0, 100000.0)
+}
+
+pub fn Controls.event(mut c: Controls, kind: u32, x: f32, y: f32) {
+    let spot = Spot { x: held_pixel(x), y: held_pixel(y) }
+    if kind == INPUT_DOWN {
+        c.pointer = spot
+        c.seen = true
+        c.down = true
+        c.clicked = true
+        c.click = spot
+    } else if kind == INPUT_MOVE {
+        c.pointer = spot
+        c.seen = true
+    } else if kind == INPUT_UP {
+        c.pointer = spot
+        c.down = false
+    } else if kind == INPUT_DASH_DOWN {
+        // A key that repeats is still down and asks for nothing.
+        if !c.dash_down {
+            c.dash = true
+            c.dash_at = c.pointer
+            c.dash_seen = c.seen
+        }
+        c.dash_down = true
+    } else if kind == INPUT_DASH_UP {
+        c.dash_down = false
+    } else if kind == INPUT_RELEASE || kind == INPUT_HIDDEN {
+        c.down = false
+        c.dash_down = false
+        c.clicked = false
+        c.dash = false
+    } else if kind == INPUT_POINTER_LOST {
+        c.down = false
+    }
+}
+
+/// What the screen showed last: its camera and size in CSS pixels.
+@derive(Copy)
+pub struct Screen {
+    pub vp: Mat4
+    pub width: f32
+    pub height: f32
+}
+
+// A place of the ground in the rules' units, at most `past` outside the arena.
+priv fn units(metres: f32, past: i32) -> i32 {
+    let middle = (rules.ARENA / 2).to_f32()
+    let v = metres * rules.UNIT.to_f32() + middle
+    if !std.f32.is_finite(v) { return rules.ARENA / 2 }
+    std.f32.floor(std.f32.clamp(v, (-past).to_f32(), (rules.ARENA + past).to_f32()) + 0.5).to_i32()
+}
+
+priv fn under(screen: Screen, at: Spot, past: i32) -> Option<rules.Order> {
+    if screen.width < 1.0 || screen.height < 1.0 { return .None }
+    let nx = at.x / screen.width * 2.0 - 1.0
+    let ny = 1.0 - at.y / screen.height * 2.0
+    let hit = ground_at(screen.vp, nx, ny)
+    if hit is .Some(g) { return .Some(rules.Order.to(units(g.x, past), units(g.z, past))) }
+    .None
+}
+
+/// The order for the next tick, when something is to be told. `hero_x` and
+/// `hero_y` stand in for the pointer before it was ever seen. Takes the presses.
+pub fn Controls.order(mut c: Controls, screen: Screen, hero_x: i32, hero_y: i32) -> Option<rules.Order> {
+    let click = c.clicked
+    let dash = c.dash
+    let wants = c.down || click
+    c.clicked = false
+    c.dash = false
+
+    let target: Option<rules.Order> = .None
+    if wants { target = under(screen, if click { c.click } else { c.pointer }, 0) }
+
+    let order = rules.Order.to(c.told_x, c.told_y)
+    order.stay = true
+    if target is .Some(t) {
+        order.x = t.x
+        order.y = t.y
+        order.stay = false
+    }
+    order.held = c.down
+    if dash {
+        order.dash = true
+        order.aim_x = hero_x
+        order.aim_y = hero_y
+        if c.dash_seen {
+            // Past the edge too, so that the way is the one to the pointer.
+            let aim = under(screen, c.dash_at, rules.ARENA)
+            if aim is .Some(a) {
+                order.aim_x = a.x
+                order.aim_y = a.y
+            }
+        }
+    }
+    // A held button over the same spot says nothing new.
+    let same = !click && !dash && order.held == c.told_held
+        && (order.stay || (!c.told_stay && order.x == c.told_x && order.y == c.told_y))
+    if same { return .None }
+    c.told_held = order.held
+    if !order.stay {
+        c.told_x = order.x
+        c.told_y = order.y
+        c.told_stay = false
+    }
+    .Some(order)
+}

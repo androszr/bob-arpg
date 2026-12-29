@@ -3,8 +3,9 @@
 Written 29 December 2026. The later steps build and tune the fight from this file.
 [`architecture.md`](architecture.md) wins where the two differ. This file decides
 when something happens and how long it lasts; [`look.md`](look.md) decides how it
-appears inside that time. Nothing here is built yet, and none of our own figures
-is measured: they are starting targets. Desktop Chrome only; there is no mobile
+appears inside that time. Built so far: running, the dash and the arena they are
+played in. `Move speed` is held by a test; the other figures of ours are not
+measured: they are starting targets. Desktop Chrome only; there is no mobile
 behaviour.
 
 Time is counted in ticks, 60 a second. Places and distances are whole numbers in
@@ -207,6 +208,12 @@ Click or hold to move. Every input goes to the next tick. Bob runs 154 a tick,
   the passages. A click on a wall means the nearest floor.
 - The browser's menu on the right button is switched off over the game.
 - A controller comes after the proof.
+
+## The arena of the proof
+
+Until the fight has enemies, the arena is the 40 m square with five round
+posts, radius 0.6 to 1.4 m, none within 8 m of the middle
+(`src/rules/content.blood`). Bob starts in the middle.
 
 ## Skills
 

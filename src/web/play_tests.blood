@@ -1,0 +1,249 @@
+namespace game
+
+priv fn playing() -> Scene {
+    open_scene(1, 0, -1, false, true, true)
+}
+
+priv fn paint(mut s: Scene, now_ms: f64) {
+    let _ = s.picture(now_ms, 1280.0, 800.0, 2.0)
+}
+
+// The recording as web/gap.js joins it.
+priv fn joined(k: Kept) -> str {
+    let out = "{"
+    out.push(k.head)
+    out.push(",\"ticks\":")
+    std.text.push_u64(mut out, k.end_tick.to_u64())
+    out.push(",\"inputs\":[")
+    let inputs = std.text.join(k.inputs, ",")
+    out.push(inputs)
+    out.push("],\"expect\":[")
+    for mark in k.marks {
+        if mark == k.end { continue }
+        out.push(mark)
+        out.push(",")
+    }
+    out.push(k.end)
+    out.push("]}")
+    out
+}
+
+// Pictures at the given gaps (which add up to 200 ms, 12 ticks), with the same
+// things asked every 200 ms.
+priv fn run_at(gaps: [f64]) -> u64 {
+    let s = playing()
+    paint(mut s, 0.0)
+    let now: f64 = 0.0
+    for block in 0..20u32 {
+        if block % 5 == 0 {
+            let order = rules.Order.to(15000 + 900 * rules.clamp_i32(block.to_u64().to_i64(), 0, 100), 26000)
+            s.asked.push(order)
+        }
+        if block % 7 == 3 {
+            let order = rules.Order.to(30000, 12000)
+            order.dash = true
+            order.aim_x = 30000
+            order.aim_y = 12000
+            s.asked.push(order)
+        }
+        for gap in gaps {
+            now += gap
+            paint(mut s, now)
+        }
+    }
+    assert s.world.tick >= 239 && s.world.tick <= 240
+    rules.fingerprint(s.world)
+}
+
+test "30, 60, 120 and uneven pictures give the same fight" {
+    let slow: Vec<f64> = []
+    let usual: Vec<f64> = []
+    let fast: Vec<f64> = []
+    for i in 0..6u32 { slow.push(200.0 / 6.0) }
+    for i in 0..12u32 { usual.push(200.0 / 12.0) }
+    for i in 0..24u32 { fast.push(200.0 / 24.0) }
+    let uneven: [f64; 6] = [5.0, 48.0, 17.0, 61.0, 9.0, 60.0]
+    let want = run_at(usual.view_of())
+    assert run_at(slow.view_of()) == want
+    assert run_at(fast.view_of()) == want
+    assert run_at(uneven) == want
+}
+
+test "ten seconds in one picture give at most 5 ticks" {
+    let s = playing()
+    paint(mut s, 0.0)
+    paint(mut s, 10000.0)
+    assert s.world.tick == 5
+}
+
+test "back from a hidden tab nothing jumps" {
+    let s = playing()
+    paint(mut s, 0.0)
+    paint(mut s, 100.0)
+    let tick = s.world.tick
+    s.input(INPUT_HIDDEN, 0.0, 0.0)
+    paint(mut s, 60000.0)
+    assert s.world.tick == tick
+    paint(mut s, 60017.0)
+    assert s.world.tick == tick + 1
+}
+
+test "a press and release between two ticks counts once" {
+    let s = playing()
+    paint(mut s, 0.0)
+    s.input(INPUT_DOWN, 900.0, 400.0)
+    s.input(INPUT_UP, 900.0, 400.0)
+    paint(mut s, 17.0)
+    assert s.move_orders == 1
+    assert s.world.players[0].running
+    let goal = s.world.players[0].goal_x
+    paint(mut s, 34.0)
+    assert s.move_orders == 1
+    assert s.world.players[0].goal_x == goal
+}
+
+test "a still pointer held down keeps steering as the camera moves" {
+    let s = playing()
+    paint(mut s, 0.0)
+    s.input(INPUT_DOWN, 1100.0, 400.0)
+    paint(mut s, 17.0)
+    let first = s.world.players[0].goal_x
+    for i in 2..90u32 { paint(mut s, i.to_f64() * 17.0) }
+    assert s.world.players[0].goal_x != first
+    assert s.world.players[0].running
+    assert s.move_orders == 1
+}
+
+test "a held space bar gives one dash" {
+    let s = playing()
+    paint(mut s, 0.0)
+    for i in 1..90u32 {
+        s.input(INPUT_DASH_DOWN, 0.0, 0.0)
+        paint(mut s, i.to_f64() * 17.0)
+    }
+    assert s.dashes == 1
+    s.input(INPUT_DASH_UP, 0.0, 0.0)
+    s.input(INPUT_DASH_DOWN, 0.0, 0.0)
+    paint(mut s, 90.0 * 17.0)
+    assert s.dashes == 2
+}
+
+test "losing focus lets go of everything" {
+    let s = playing()
+    paint(mut s, 0.0)
+    s.input(INPUT_DOWN, 1100.0, 400.0)
+    paint(mut s, 17.0)
+    s.input(INPUT_RELEASE, 0.0, 0.0)
+    for i in 2..200u32 { paint(mut s, i.to_f64() * 17.0) }
+    assert !s.world.players[0].running && !s.world.players[0].held
+}
+
+test "a projected ground point comes back within one rules unit" {
+    let middle = (rules.ARENA / 2).to_f32()
+    let unit = rules.UNIT.to_f32()
+    // Looking at the arena's middle, off it, and near two opposite edges.
+    for look in [0u32, 1, 2, 3] {
+        let fx: f32 = if look == 0 { 0.0 } else if look == 1 { 2.0 } else if look == 2 { 18.0 } else { -18.0 }
+        let fz: f32 = if look == 0 { 0.0 } else if look == 1 { -3.0 } else if look == 2 { 18.0 } else { -18.0 }
+        let screen = Screen { vp: view_proj(1.6, fx, fz), width: 1280.0, height: 800.0 }
+        // The centre and the four corners of the picture.
+        for spot in [0u32, 1, 2, 3, 4] {
+            let nx: f32 = if spot == 0 { 0.0 } else if spot % 2 == 0 { -0.99 } else { 0.99 }
+            let ny: f32 = if spot == 0 { 0.0 } else if spot > 2 { -0.99 } else { 0.99 }
+            let near = ground_at(screen.vp, nx, ny)
+            assert near is .Some(_)
+            if near is .Some(g) {
+                // A whole point of the rules there, held inside the arena.
+                let x = rules.clamp_i32((g.x * unit + middle).to_i64(), 0, rules.ARENA)
+                let y = rules.clamp_i32((g.z * unit + middle).to_i64(), 0, rules.ARENA)
+                let seen = project(screen.vp, (x.to_f32() - middle) / unit, 0.0, (y.to_f32() - middle) / unit)
+                let at = Spot { x: (seen.x + 1.0) * 640.0, y: (1.0 - seen.y) * 400.0 }
+                let back = under(screen, at, 0)
+                assert back is .Some(_)
+                if back is .Some(order) {
+                    assert order.x - x >= -1 && order.x - x <= 1
+                    assert order.y - y >= -1 && order.y - y <= 1
+                }
+            }
+        }
+    }
+    assert ground_at(view_proj(1.6, 0.0, 0.0), 0.0, 10.0) is .None
+}
+
+test "the camera follows the same at 60 and at 120 pictures a second" {
+    let slow = Camera.at(0.0, 0.0)
+    let fast = Camera.at(0.0, 0.0)
+    for i in 1..121u32 {
+        slow.follow(1.0 / 60.0, 9.0 * i.to_f32() / 60.0, 0.0, 9.0, 0.0)
+    }
+    for i in 1..241u32 {
+        fast.follow(1.0 / 120.0, 9.0 * i.to_f32() / 120.0, 0.0, 9.0, 0.0)
+    }
+    assert std.f32.abs(slow.x - fast.x) < 0.1
+    // It settles a lead of 1.2 m ahead of Bob.
+    assert std.f32.abs(slow.x - (18.0 + 1.2)) < 0.15
+}
+
+test "the recording of a run plays back to the same fingerprint" {
+    let s = playing()
+    paint(mut s, 0.0)
+    s.input(INPUT_DOWN, 1000.0, 300.0)
+    for i in 1..40u32 { paint(mut s, i.to_f64() * 17.0) }
+    s.input(INPUT_DASH_DOWN, 0.0, 0.0)
+    s.input(INPUT_UP, 1000.0, 300.0)
+    for i in 40..420u32 { paint(mut s, i.to_f64() * 17.0) }
+    let text = joined(s.kept)
+    let got = rules.play(std.bytes.of_str(text)) catch { rules.ReplayError { .. } => Vec.new<rules.Reached>() }
+    assert got.len() > 0
+    assert got[got.len() - 1].tick == s.world.tick
+    assert got[got.len() - 1].fingerprint == rules.fingerprint(s.world)
+}
+
+// The streams of the record parts of a frame, in order.
+priv fn streams(frame: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let at: u64 = 0
+    loop {
+        if at + 6 > frame.len() { break }
+        if frame[at] == PART_RECORD { out.push(frame[at + 5]) }
+        let long: u64 = frame[at + 1].to_u64() + frame[at + 2].to_u64() * 256
+            + frame[at + 3].to_u64() * 65536 + frame[at + 4].to_u64() * 16777216
+        at += 5 + long
+    }
+    out
+}
+
+test "what a tick is told is in the recording before the tick runs" {
+    let s = playing()
+    paint(mut s, 0.0)
+    s.input(INPUT_DOWN, 900.0, 400.0)
+    let frame = s.prepare(34.0)
+    assert s.world.tick == 0
+    let sent = streams(frame.view_of())
+    assert sent.len() == 2
+    assert sent[0] == RECORD_INPUT && sent[1] == RECORD_UNTIL
+    assert s.kept.inputs.len() == 1
+    // The picture then runs those two ticks and sends the line no second time.
+    let after = s.picture(34.0, 1280.0, 800.0, 2.0)
+    assert s.world.tick == 2
+    assert s.kept.inputs.len() == 1
+    for stream in streams(after.view_of()) {
+        assert stream != RECORD_INPUT
+    }
+}
+
+test "at the arena's edge the dash goes toward a pointer beyond it" {
+    let s = playing()
+    s.world.players[0].x = rules.ARENA - 430
+    s.world.players[0].prev_x = rules.ARENA - 430
+    s.world.players[0].face_x = -rules.UNIT
+    s.world.players[0].face_y = 0
+    paint(mut s, 0.0)
+    // Three metres past the edge, level with him.
+    let seen = project(s.screen.vp, 23.0, 0.0, 0.0)
+    s.input(INPUT_MOVE, (seen.x + 1.0) * 640.0, (1.0 - seen.y) * 400.0)
+    s.input(INPUT_DASH_DOWN, 0.0, 0.0)
+    paint(mut s, 17.0)
+    assert s.dashes == 1
+    assert s.world.players[0].dash_x > 1000
+}
