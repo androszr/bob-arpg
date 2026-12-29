@@ -436,6 +436,14 @@ priv fn splashed(enemies: [rules.Enemy], x: f32, z: f32) -> u64 {
     splash_places(f, pose, enemies, 1.0).len() / 6
 }
 
+test "no point of a splash reaches Bob's pale ring" {
+    let none: Vec<rules.Enemy> = []
+    // Bob stands at -15, -15. The splash is 0.4, its longest point 0.46, the
+    // ring 0.6.
+    assert splashed(none.view_of(), -13.97, -15.0) == 0
+    assert splashed(none.view_of(), -13.92, -15.0) == 1
+}
+
 test "no splash lies under a warning ring or a charge wedge" {
     let w = rules.start_swing(1)
     let _ = rules.add_enemy(mut w, rules.BEETLE, 26000, 20480)

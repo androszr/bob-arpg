@@ -315,9 +315,10 @@ pub fn splash_places(feel: Feel, pose: Pose, enemies: [rules.Enemy], blend: f32)
         let size = m.size * std.f32.min(1.0, (MARK_LIFE - m.age) / MARK_FADE)
         let dx = m.x - pose.x
         let dz = m.z - pose.z
-        let clear = CLEAR_AROUND + size
+        let reach = size * SPLASH_REACH
+        let clear = CLEAR_AROUND + reach
         if size <= 0.0 || dx * dx + dz * dz < clear * clear { continue }
-        if on_warning(enemies, blend, m.x, m.z, size * SPLASH_REACH) { continue }
+        if on_warning(enemies, blend, m.x, m.z, reach) { continue }
         put_place(mut out, m.x, m.z, m.fx, m.fz, size, 0.008)
     }
     out
