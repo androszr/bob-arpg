@@ -95,7 +95,7 @@ The rules package's public surface is five kinds of call:
 
 | Kind | Today |
 |---|---|
-| start | `rules.start_arena`; `rules.start` and `rules.start_heap` for a crowd with no player; `rules.start_run` for the trial scene |
+| start | `rules.start_arena` and `rules.start_quiet` (no packs); `rules.start` and `rules.start_heap` for a crowd with no player; `rules.start_run`, `rules.start_swing` and `rules.start_pack` for the trial scenes |
 | step | `rules.step` with a list of `rules.Order` |
 | view | reading the public fields of `rules.World` without changing them |
 | save and load | not built |
@@ -139,10 +139,10 @@ Blood's memory layout. Rules take and give whole numbers. Positions are in
 | Message | From | To | How often | Shape |
 |---|---|---|---|---|
 | Raw pointer and keys | loader | drawing and app | as they happen | numbers: kind, window position or key |
-| Player inputs for a tick: move target, held, dash, skill, aim, turned number | drawing and app | rules | every tick they change | `rules.Order`: player number, target, held, dash and its aim; skill and turned numbers are not there yet |
+| Player inputs for a tick: move target, held, dash, skill, aim, turned number | drawing and app | rules | every tick they change | `rules.Order`: player number, target, held, dash and flare with their aim, Shift, the enemy pressed on; turned numbers are not there yet |
 | Tick call | drawing and app | rules | 60 a second | `rules.step` with the tick's orders |
 | Read-only view of the state | rules | drawing and app | every picture | the public fields of `rules.World` |
-| Events of the tick: hit, death, drop, pick-up, dash | rules | drawing and app | every tick | flat list: kind and whole numbers |
+| Events of the tick: hit, fall, warning, sweep, flare, dash, Bob hurt, down and up; drop and pick-up later | rules | drawing and app | every tick | `rules.World.events`: kind and whole numbers, not in the fingerprint |
 | Fingerprint | rules | checks | every 300 ticks of a recording and at listed ticks | one 64-bit number, stored as 16 hexadecimal digits |
 | Recording | file in `replays/` | rules | in checks | plain JSON with a version: seed, inputs by tick, expected fingerprints (`docs/replay-format.md`) |
 | Save bytes | rules and app | loader, browser storage | between places | our own versioned bytes |

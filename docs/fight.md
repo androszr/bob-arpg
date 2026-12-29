@@ -3,8 +3,9 @@
 Written 29 December 2026. The later steps build and tune the fight from this file.
 [`architecture.md`](architecture.md) wins where the two differ. This file decides
 when something happens and how long it lasts; [`look.md`](look.md) decides how it
-appears inside that time. Built so far: running, the dash and the arena they are
-played in. `Move speed` is held by a test; the other figures of ours are not
+appears inside that time. Built so far: running, the dash, the sweep, the flare,
+the three bugs, falls and coming back, and the arena they are played in (step 09;
+champions are not built). `Move speed` is held by a test; the other figures of ours are not
 measured: they are starting targets. Desktop Chrome only; there is no mobile
 behaviour.
 
@@ -211,9 +212,23 @@ Click or hold to move. Every input goes to the next tick. Bob runs 154 a tick,
 
 ## The arena of the proof
 
-Until the fight has enemies, the arena is the 40 m square with five round
+The arena is the 40 m square with five round
 posts, radius 0.6 to 1.4 m, none within 8 m of the middle
-(`src/rules/content.blood`). Bob starts in the middle.
+(`src/rules/content.blood`). Bob starts in the middle. A pack arrives clear of
+the posts.
+
+Choices made while building step 09 (each cheap to change):
+
+- An enemy keeps apart first from the neighbours deepest inside it, then from
+  those that only touch, within each group by cell and number; without this, two
+  on one spot stayed there.
+- An enemy's step loses the part that pushes against its neighbours, so those
+  behind do not crush those in front.
+- A push stops at the first stone or edge it meets; it does not slide along it.
+- The arena that starts again keeps the run's clock and goes on numbering
+  enemies.
+- The scenes `quiet` (the arena without packs, for the checks of running) and
+  `run` hold no enemies.
 
 ## Skills
 

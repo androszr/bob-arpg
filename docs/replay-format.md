@@ -15,10 +15,10 @@ native program in `tools/replay/` and the browser file) and
 |---|---|---|---|
 | `format` | whole number | yes | the version of this format; it is 1 |
 | `name` | text | no, `""` | what the recording is called |
-| `scene` | text | no, `"crowd"` | `crowd`: bodies walking to a point; `arena`: Bob among the arena's posts; `run`: the trial scene of `docs/fight.md` |
+| `scene` | text | no, `"crowd"` | `crowd`: bodies walking to a point; `arena`: Bob among the arena's posts, with packs arriving; `quiet`: the same with no packs; `run`, `swing`, `pack`: the trial scenes of `docs/fight.md` |
 | `seed` | text of a whole number up to 64 bits | yes | the seed of the run |
 | `ticks` | whole number up to 108,000 (30 minutes) | yes | how many ticks the run has, 60 a second |
-| `content` | text | no, `"crowd-1"` | the set of numbers the run was made with; left out means the first set, `crowd-1`, whatever the rules hold now. `arena` and `run` need `move-1` |
+| `content` | text | no, `"crowd-1"` | the set of numbers the run was made with; left out means the first set, `crowd-1`, whatever the rules hold now. Every scene with Bob needs `fight-1` |
 | `bodies` | whole number up to 5,000 | yes | how many bodies start |
 | `heap` | true or false | no, `false` | every body starts on one spot |
 | `inputs` | list of `{tick, x, y, …}` (below) | no, empty | what was asked, in tick order, only at ticks where something changed |
@@ -46,7 +46,11 @@ as a JavaScript number. The Node side reads them with `BigInt`.
 | `held` | false | the button is down; it stays so until an input says otherwise |
 | `stay` | false | `x` and `y` are not a new target |
 | `dash` | false | a press of the dash |
-| `ax`, `ay` | 0 | where the dash is aimed; it may lie outside the arena |
+| `ax`, `ay` | 0 | where the dash and the flare are aimed; it may lie outside the arena |
+| `stand` | false | Shift is down: `x` and `y` say where to sweep, not where to run; stays until an input says otherwise |
+| `flare` | false | a press of the right button |
+| `flare_held` | false | the right button is down; it stays so until an input says otherwise |
+| `foe` | 0 | the number of the enemy the left press began on; 0 for the ground |
 
 The game records its own run in this format (`src/web/record.blood`), with a
 fingerprint every 300 ticks, and stops after 30 minutes. One logged after a

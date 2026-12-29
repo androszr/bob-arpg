@@ -1,7 +1,7 @@
 namespace game
 
 priv fn playing() -> Scene {
-    open_scene(1, 0, -1, false, true, true)
+    open_scene(1, 0, -1, false, true, true, false)
 }
 
 priv fn paint(mut s: Scene, now_ms: f64) {
@@ -246,4 +246,113 @@ test "at the arena's edge the dash goes toward a pointer beyond it" {
     paint(mut s, 17.0)
     assert s.dashes == 1
     assert s.world.players[0].dash_x > 1000
+}
+
+// Where an enemy's body is on the screen.
+priv fn on_screen(s: Scene, e: rules.Enemy) -> Spot {
+    let seen = project(s.screen.vp, metres(e.x), 0.3, metres(e.y))
+    Spot { x: (seen.x + 1.0) * 640.0, y: (1.0 - seen.y) * 400.0 }
+}
+
+// A scene with the first pack arrived and on the picture.
+priv fn crowded() -> Scene {
+    let s = playing()
+    for i in 0..200u32 { paint(mut s, i.to_f64() * 17.0) }
+    s
+}
+
+test "a press on an enemy attacks it, and a press on the ground stays on the ground" {
+    let s = crowded()
+    assert !s.world.enemies.is_empty()
+    let e = s.world.enemies[0]
+    let spot = on_screen(s, e)
+    assert foe_at(s.world.enemies.view_of(), s.screen, spot) != 0
+    assert foe_at(s.world.enemies.view_of(), s.screen, Spot { x: -500.0, y: -500.0 }) == 0
+    s.input(INPUT_DOWN, spot.x, spot.y)
+    paint(mut s, 200.0 * 17.0)
+    assert s.world.players[0].hunting || s.sweeps > 0
+    assert s.move_orders == 0
+}
+
+test "the right button flares once a press, and Shift sweeps where he stands" {
+    let s = playing()
+    paint(mut s, 0.0)
+    s.input(INPUT_FLARE_DOWN, 900.0, 300.0)
+    paint(mut s, 17.0)
+    s.input(INPUT_FLARE_UP, 900.0, 300.0)
+    for i in 2..30u32 { paint(mut s, i.to_f64() * 17.0) }
+    assert s.flares == 1
+    s.input(INPUT_STAND_DOWN, 0.0, 0.0)
+    s.input(INPUT_DOWN, 1100.0, 400.0)
+    let x = s.world.players[0].x
+    for i in 30..90u32 { paint(mut s, i.to_f64() * 17.0) }
+    assert s.sweeps >= 3
+    assert s.world.players[0].x == x
+    s.input(INPUT_RELEASE, 0.0, 0.0)
+    for i in 90..120u32 { paint(mut s, i.to_f64() * 17.0) }
+    let done = s.sweeps
+    for i in 120..160u32 { paint(mut s, i.to_f64() * 17.0) }
+    assert s.sweeps == done
+    // What was asked is in the recording and plays to the same state.
+    let text = joined(s.kept)
+    let got = rules.play(std.bytes.of_str(text)) catch { rules.ReplayError { .. } => Vec.new<rules.Reached>() }
+    assert got.len() > 0
+    assert got[got.len() - 1].fingerprint == rules.fingerprint(s.world)
+}
+
+test "the read-out counts the enemies on the picture, and the checks can leave them out" {
+    let s = crowded()
+    let numbers = s.state()
+    assert numbers[0] == 2.0
+    let alive = numbers[32]
+    assert alive == s.world.enemies.len().to_f64()
+    assert numbers[33] <= alive
+    assert numbers[42] == alive
+    assert numbers.len() == 43 + 5 * s.world.enemies.len()
+    s.input(INPUT_SHOW, 1.0, 0.0)
+    paint(mut s, 200.0 * 17.0)
+    assert s.show == 1
+}
+
+test "a fall and the restart after it count no dash" {
+    let s = playing()
+    paint(mut s, 0.0)
+    s.input(INPUT_DASH_DOWN, 0.0, 0.0)
+    for i in 1..40u32 { paint(mut s, i.to_f64() * 17.0) }
+    assert s.dashes == 1
+    s.world.players[0].unharmed = 0
+    s.world.players[0].hurt_wait = 0
+    rules.strike_hero(mut s.world, 1000)
+    for i in 40..140u32 { paint(mut s, i.to_f64() * 17.0) }
+    assert !s.world.players[0].down && s.world.players[0].ready_at == 0
+    assert s.dashes == 1
+}
+
+// The farthest right and highest a mesh reaches, among corners right of `past`.
+priv fn highest_past(m: Mesh, past: f32) -> f32 {
+    let top: f32 = -100.0
+    for i in 0..(m.data.len() / STRIDE) {
+        if m.data[i * STRIDE] > past && m.data[i * STRIDE + 1] > top { top = m.data[i * STRIDE + 1] }
+    }
+    top
+}
+
+test "the sword's outline is its own, drawn only when the sword is" {
+    // Past his arm's end only the sword is high up.
+    assert highest_past(bob_outline(false), 1.05) <= 0.96
+    assert highest_past(sword_outline(false), 1.05) > 1.8
+    assert highest_past(sword_outline(true), 0.0) > 1.8
+}
+
+test "a beetle that warns lowers its horn" {
+    let w = rules.start_swing(1)
+    let _ = rules.add_enemy(mut w, rules.BEETLE, 26000, 20480)
+    let none: Vec<Dying> = []
+    let up = foe_places(w.enemies.view_of(), none.view_of(), rules.BEETLE, 1.0, 0.0, false)
+    assert up.len() == 6
+    w.enemies[0].state = rules.WARNING
+    w.enemies[0].timer = 20
+    assert foe_places(w.enemies.view_of(), none.view_of(), rules.BEETLE, 1.0, 0.0, false).is_empty()
+    assert foe_places(w.enemies.view_of(), none.view_of(), rules.BEETLE, 1.0, 0.0, true).len() == 6
+    assert highest_past(beetle(true), 0.6) < highest_past(beetle(false), 0.6) - 0.3
 }

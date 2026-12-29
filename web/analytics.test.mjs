@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createTracker, KEY, OFF_KEY, RECENT_CAP } from './analytics.js';
 import {
-  FACT_DASHES, FACT_FIRST_PICTURE, FACT_MOVE_ORDERS, FACT_RUN_STARTED, FACT_RUN_TICKS,
+  FACT_DASHES, FACT_FELL, FACT_FIRST_PICTURE, FACT_FLARES, FACT_KILLS, FACT_MOVE_ORDERS, FACT_REVIVED,
+  FACT_SWEEPS, FACT_RUN_STARTED, FACT_RUN_TICKS,
   factFound, loadFailed, runEnded, runResumed,
 } from './facts.js';
 
@@ -153,4 +154,32 @@ test('a page restored after it was left counts the rest of the run as its own', 
   assert.deepEqual(got.map((r) => r.event), ['run_started', 'run_ended', 'run_started', 'run_ended']);
   assert.deepEqual(got.filter((r) => r.event === 'run_ended')
     .map((r) => [r.props.duration_ms, r.props.move_orders, r.props.dashes]), [[10000, 4, 2], [5000, 3, 1]]);
+});
+
+test('a fall ends the run as died, and getting up again starts the next one', () => {
+  const held = memory();
+  globalThis.localStorage = held;
+  const said = (ticks, kills, sweeps, flares) => {
+    factFound(FACT_RUN_TICKS, ticks, 0);
+    factFound(FACT_KILLS, kills, 0);
+    factFound(FACT_SWEEPS, sweeps, 0);
+    factFound(FACT_FLARES, flares, 0);
+  };
+  factFound(FACT_RUN_STARTED, 1, 0);
+  said(600, 9, 20, 1);
+  factFound(FACT_FELL, 1, 0);
+  // Leaving the page while he is down counts nothing again.
+  runEnded();
+  runResumed();
+  said(636, 9, 20, 1);
+  factFound(FACT_REVIVED, 60, 0);
+  said(1236, 14, 29, 1);
+  runEnded();
+  const got = JSON.parse(held.held.get(KEY)).recent;
+  assert.deepEqual(got.map((r) => r.event),
+    ['run_started', 'run_ended', 'hero_revived', 'run_started', 'run_ended']);
+  assert.deepEqual(got.filter((r) => r.event === 'run_ended')
+    .map((r) => [r.props.reason, r.props.duration_ms, r.props.kills, r.props.sweeps, r.props.flares]),
+  [['died', 10000, 9, 20, 1], ['closed', 10000, 5, 9, 0]]);
+  assert.equal(got[2].props.wait_ms, 1000);
 });

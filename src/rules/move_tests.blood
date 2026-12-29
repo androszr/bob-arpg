@@ -20,7 +20,7 @@ priv fn wait_for(mut world: World, ticks: u32) {
 
 // An arena with nothing in it, Bob in the middle.
 priv fn open_floor() -> World {
-    let world = start_arena(1)
+    let world = start_quiet(1)
     world.posts.clear()
     world
 }

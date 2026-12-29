@@ -1,8 +1,8 @@
 {
   "format": 1,
   "name": "move-hold-dash",
-  "scene": "arena",
-  "content": "move-1",
+  "scene": "quiet",
+  "content": "fight-1",
   "seed": "8",
   "ticks": 900,
   "bodies": 0,
@@ -22,9 +22,9 @@
     {"tick":700,"x":12288,"y":13312,"held":true,"dash":true,"ax":12288,"ay":13312}
   ],
   "expect": [
-    {"tick":0,"fingerprint":"c1ee95a20e6d7b54"},
-    {"tick":300,"fingerprint":"f4717137e2060847"},
-    {"tick":600,"fingerprint":"ef8e9695b447fe45"},
-    {"tick":900,"fingerprint":"a4c927408f1bd676"}
+    {"tick":0,"fingerprint":"5cc6ae4f9c76460b"},
+    {"tick":300,"fingerprint":"56a2619033baa2aa"},
+    {"tick":600,"fingerprint":"71f5b776e08104b8"},
+    {"tick":900,"fingerprint":"630d2155aa7f4123"}
   ]
 }

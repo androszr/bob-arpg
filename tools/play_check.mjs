@@ -6,7 +6,9 @@
 //
 // Cases: open, keep (stopping play with Control-C, or by closing its terminal,
 // loses nothing that was stored), move (clicks, the held button, the dash and a
-// recorded run, with real pointer and key events). Step 09 adds more.
+// recorded run, with real pointer and key events, in the arena without
+// enemies), fight (a hundred bugs, the sweep, the flare, a fall and coming back,
+// a recorded fight, the time of a tick; saves pictures in build/fight-check).
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -71,8 +73,15 @@ const RUN_A_TICK = 154;
 const DASH = 7480;
 
 function decode(a) {
-  if (a[0] !== 1) throw new Error(`the read-out has version ${a[0]}, this check reads 1`);
+  if (a[0] !== 2) throw new Error(`the read-out has version ${a[0]}, this check reads 2`);
+  const enemies = [];
+  for (let i = 0; i < a[42]; i += 1) {
+    const [id, kind, x, y, life] = a.slice(43 + 5 * i, 48 + 5 * i);
+    enemies.push({ id, kind, x, y, life });
+  }
   return {
+    enemies, alive: a[32], inside: a[33], kills: a[34], life: a[35], state: a[36], sweeps: a[37],
+    flares: a[38], tide: a[39], wait: a[40], falls: a[41],
     tick: a[1], x: a[2], y: a[3], drawnX: a[4], drawnY: a[5], goalX: a[6], goalY: a[7],
     running: a[8] === 1, dashing: a[9] === 1, ready: a[11], matrix: a.slice(12, 28),
     print: (BigInt(a[29]) * 4294967296n + BigInt(a[28])).toString(16).padStart(16, '0'),
@@ -88,14 +97,29 @@ function onScreen(at, x, y) {
   return [(part(0) / part(3) + 1) / 2 * at.width, (1 - part(1) / part(3)) / 2 * at.height];
 }
 
-async function moving({ chrome, base, report }) {
-  const out = `${ROOT}build/move-check`;
-  rmSync(out, { recursive: true, force: true });
-  mkdirSync(out, { recursive: true });
-  await chrome.goto(base);
-  await unlessGone(chrome.run('window.ready'), chrome.gone);
-  await wait(800);
+// Stops the page and plays what it recorded with the Blood reader, built for
+// this Mac, and with the browser file under Node.
+async function recorded(chrome, out, name, check, report) {
+  const end = decode(await chrome.run('(window.game.stop(), window.game.state())'));
+  const text = await chrome.run('window.game.record()');
+  writeFileSync(`${out}/${name}.json`, text);
+  // The folder holds this one recording under a name the checks play.
+  const recording = JSON.parse(text);
+  const last = recording.expect.at(-1);
+  const run = (command, args) => spawnSync(command, args, { cwd: ROOT, encoding: 'utf8' });
+  const native = run('bash', ['-c', 'source tools/env.sh && cd "$ROOT" && mkdir -p build/native '
+    + '&& "$BLOOD" build replay.main -o build/native/replay']);
+  const byReader = run(process.execPath, ['tools/parity.mjs', '--crowd', out, '--native', 'build/native/replay']);
+  const byBrowser = run(process.execPath, ['tools/parity.mjs', '--crowd', out]);
+  process.stdout.write(`native: ${byReader.stdout}${byReader.stderr}browser file: ${byBrowser.stdout}${byBrowser.stderr}`);
+  report(check, native.status === 0 && byReader.status === 0 && byBrowser.status === 0
+    && last.tick === end.tick && last.fingerprint === end.print,
+  `${recording.ticks} ticks, ${recording.inputs.length} inputs, ${recording.inputs.filter((i) => i.dash).length} dashes; `
+    + `live ${end.print} at tick ${end.tick}, recorded ${last.fingerprint}`);
+}
 
+// Real pointer and key events, and the read-out, for one page.
+function driver(chrome) {
   const state = async () => decode(await chrome.run('window.game.state()'));
   const until = async (what, met) => {
     for (let tries = 0; tries < 600; tries += 1) {
@@ -123,6 +147,22 @@ async function moving({ chrome, base, report }) {
   const space = (type, autoRepeat = false) => chrome.send('Input.dispatchKeyEvent',
     { type, code: 'Space', key: ' ', windowsVirtualKeyCode: 32, autoRepeat });
   const far = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
+
+  return { state, until, ticks, settled, mouse, hover, press, release, click, space, far };
+}
+
+async function moving({ chrome, base, report }) {
+  const out = `${ROOT}build/move-check`;
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(out, { recursive: true });
+  // The arena without enemies: running and dashing alone.
+  await chrome.goto(`${base}?quiet=1`);
+  await unlessGone(chrome.run('window.ready'), chrome.gone);
+  await wait(800);
+
+  const {
+    state, until, ticks, settled, mouse, hover, press, release, click, space, far,
+  } = driver(chrome);
 
   const { width: w, height: h } = await state();
 
@@ -169,7 +209,8 @@ async function moving({ chrome, base, report }) {
   const aimed = await state();
   const after = await ticks(60);
   await right('mouseReleased', 0);
-  report('2b both buttons', far(calm, both) > 30 * RUN_A_TICK
+  // The right button is the flare: Bob runs at half speed while it lasts.
+  report('2b both buttons', far(calm, both) > 25 * RUN_A_TICK
     && after.goalX === aimed.goalX && after.goalY === aimed.goalY,
   `${(far(calm, both) / UNIT).toFixed(2)} m with the right button down; let go, the target `
     + `${after.goalX === aimed.goalX && after.goalY === aimed.goalY ? 'stays' : 'STILL FOLLOWS the pointer'}`);
@@ -293,21 +334,7 @@ async function moving({ chrome, base, report }) {
   writeFileSync(`${out}/arena.png`, Buffer.from(whole1.data, 'base64'));
 
   // 5. The recorded run, played by the Blood reader and by the browser file.
-  const end = decode(await chrome.run('(window.game.stop(), window.game.state())'));
-  const text = await chrome.run('window.game.record()');
-  writeFileSync(`${out}/move-live.json`, text);
-  const recording = JSON.parse(text);
-  const last = recording.expect.at(-1);
-  const run = (command, args) => spawnSync(command, args, { cwd: ROOT, encoding: 'utf8' });
-  const native = run('bash', ['-c', 'source tools/env.sh && cd "$ROOT" && mkdir -p build/native '
-    + '&& "$BLOOD" build replay.main -o build/native/replay']);
-  const byReader = run(process.execPath, ['tools/parity.mjs', '--crowd', out, '--native', 'build/native/replay']);
-  const byBrowser = run(process.execPath, ['tools/parity.mjs', '--crowd', out]);
-  process.stdout.write(`native: ${byReader.stdout}${byReader.stderr}browser file: ${byBrowser.stdout}${byBrowser.stderr}`);
-  report('5 recorded', native.status === 0 && byReader.status === 0 && byBrowser.status === 0
-    && last.tick === end.tick && last.fingerprint === end.print,
-  `${recording.ticks} ticks, ${recording.inputs.length} inputs, ${recording.inputs.filter((i) => i.dash).length} dashes; `
-    + `live ${end.print} at tick ${end.tick}, recorded ${last.fingerprint}`);
+  await recorded(chrome, out, 'move-live', '5 recorded', report);
 
   // 6. How fast the pictures came.
   const median = times[times.length >> 1];
@@ -325,8 +352,217 @@ async function moving({ chrome, base, report }) {
   report('errors', chrome.errors.length === 0, chrome.errors.join(' | ') || 'none');
 }
 
+const FLARE = 6349;
+const FLARE_FULL = 9523;
+const MIDDLE = ARENA / 2;
+// The kinds of input, src/web/input.blood.
+const IN = { down: 1, up: 3 };
+
+// Every picture's read-out, collected in the page until `window.enough`.
+const SAMPLE = `(() => {
+  window.samples = [];
+  window.enough = false;
+  const read = () => {
+    window.samples.push(window.game.state());
+    if (window.samples.length < 4000 && !window.enough) requestAnimationFrame(read);
+  };
+  read();
+})()`;
+
+async function fighting({ chrome, base, report }) {
+  const out = `${ROOT}build/fight-check`;
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(out, { recursive: true });
+  await chrome.goto(base);
+  await unlessGone(chrome.run('window.ready'), chrome.gone);
+  await wait(500);
+
+  const {
+    state, until, ticks, mouse, hover, press, release, click, far,
+  } = driver(chrome);
+  const { width: w, height: h } = await state();
+  const samples = async () => (await chrome.run('(window.enough = true, window.samples)')).map(decode);
+  const round = (now, turn, metres) => onScreen(now,
+    MIDDLE + Math.cos(turn) * metres * UNIT, MIDDLE + Math.sin(turn) * metres * UNIT);
+
+  // 1. Running a ring round the middle, so that the bugs gather and Bob lasts.
+  let most = { inside: 0, alive: 0 };
+  for (let turn = 0; turn < 90 && most.inside < 100; turn += 1) {
+    const now = await state();
+    await click(...round(now, turn * 1.05, 5));
+    for (let i = 0; i < 4; i += 1) {
+      await ticks(8);
+      const seen = await state();
+      if (seen.inside > most.inside) most = seen;
+      if (seen.inside >= 100) break;
+    }
+  }
+  report('1 crowd', most.inside >= 100, `${most.inside} living enemies inside the picture, ${most.alive} alive`);
+  const picture = await chrome.send('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(`${out}/crowd.png`, Buffer.from(picture.data, 'base64'));
+  const gaps = await chrome.run(`new Promise((done) => {
+    const gaps = [];
+    let last;
+    const next = (time) => {
+      if (last !== undefined) gaps.push([time - last, window.game.state()[33]]);
+      last = time;
+      if (gaps.length < 120) requestAnimationFrame(next);
+      else done(gaps);
+    };
+    requestAnimationFrame(next);
+  })`);
+
+  // A press at the enemy nearest to Bob.
+  const nearest = (now) => [...now.enemies].sort((a, b) => far(now, a) - far(now, b))[0];
+  const settle = () => until('Bob up and bugs near him', (now) => now.state === 0
+    && now.enemies.filter((e) => far(now, e) < 5 * UNIT).length >= 3);
+
+  // 2. A press on an enemy, held; then Shift and the button.
+  const first = await settle();
+  const target = nearest(first);
+  const spot = onScreen(first, target.x, target.y);
+  await hover(...spot);
+  await press(...spot);
+  const hit = await ticks(75);
+  await release(...spot);
+  const shift = (type) => chrome.send('Input.dispatchKeyEvent',
+    { type, code: 'ShiftLeft', key: 'Shift', windowsVirtualKeyCode: 16 });
+  await ticks(20);
+  await shift('rawKeyDown');
+  await hover(w * 0.7, h * 0.4);
+  await press(w * 0.7, h * 0.4);
+  const stood = await ticks(4);
+  const swept = await ticks(60);
+  await release(w * 0.7, h * 0.4);
+  await shift('keyUp');
+  report('2 sweep', hit.sweeps > first.sweeps && hit.kills > first.kills && far(stood, swept) === 0
+    && swept.sweeps >= stood.sweeps + 3,
+  `held on an enemy: ${hit.sweeps - first.sweeps} sweeps, ${hit.kills - first.kills} felled; `
+    + `Shift held: ${swept.sweeps - stood.sweeps} sweeps, Bob moved ${far(stood, swept)}`);
+
+  // 3. The right button with the flare ready.
+  const ready = await until('the flare and bugs near him', (now) => now.state === 0 && now.wait === 0
+    && now.enemies.filter((e) => far(now, e) < 5 * UNIT).length >= 3);
+  await chrome.run(SAMPLE);
+  const right = (type, buttons) => mouse(type, w * 0.7, h * 0.4, { button: 'right', buttons });
+  await right('mousePressed', 2);
+  await right('mouseReleased', 0);
+  await ticks(30);
+  const seen = await samples();
+  const at = seen.findIndex((now) => now.flares > ready.flares);
+  const [before, after] = [seen[at - 1], seen[at]];
+  let reached = 0;
+  let missed = 0;
+  if (before) {
+    const radius = before.tide >= 1000 ? FLARE_FULL : FLARE;
+    const still = new Map(after.enemies.map((e) => [e.id, e]));
+    for (const e of before.enemies.filter((foe) => far(before, foe) < radius - 300)) {
+      reached += 1;
+      if (still.has(e.id) && still.get(e.id).life >= e.life) missed += 1;
+    }
+  }
+  report('3 flare', reached > 0 && missed === 0,
+    `${reached} enemies in its radius, ${reached - missed} of them hurt or felled`);
+
+  // 4. Standing still he falls; with the button held he is soon moving again.
+  await hover(w * 0.75, h * 0.6);
+  await chrome.run(SAMPLE);
+  // Packs have to arrive and close in first, which takes some seconds.
+  for (let tries = 0; (await state()).state !== 1; tries += 1) {
+    if (tries === 360) throw new Error('standing still, Bob did not fall in a minute');
+    await ticks(10);
+  }
+  await press(w * 0.75, h * 0.6);
+  await ticks(100);
+  await release(w * 0.75, h * 0.6);
+  const all = await samples();
+  const fall = all.slice(all.findIndex((now) => now.state === 1));
+  const down = fall[0].tick;
+  const up = fall.find((now) => now.state === 0);
+  const moving = fall.find((now) => now.state === 0 && (now.x !== MIDDLE || now.y !== MIDDLE));
+  const took = moving ? moving.tick - down : Infinity;
+  report('4 fall', Boolean(up) && took <= 66,
+    `standing still he fell; control after ${up ? up.tick - down : '?'} ticks, moving after ${took} `
+    + `(the rules give 60, 1.0 s)`);
+
+  // 5. The recorded fight, played by the Blood reader and by the browser file.
+  await recorded(chrome, out, 'fight-live', '5 recorded', report);
+
+  // 6. One tick a picture on the stopped page, clicking round the ring.
+  let now = await chrome.run('performance.now()') + 1000;
+  const draw = async (n) => {
+    const got = await chrome.run(`(() => {
+      const times = [];
+      let at = ${now};
+      for (let i = 0; i < ${n}; i += 1) {
+        at += 1000 / 60;
+        const took = window.game.draw(at);
+        times.push([took.blood, window.game.state()[32]]);
+      }
+      return { times, at };
+    })()`);
+    now = got.at;
+    return got.times;
+  };
+  const times = [];
+  let inside = 0;
+  for (let turn = 0; turn < 400 && (times.length < 600 || inside < 100); turn += 1) {
+    const before = await state();
+    const [x, y] = round(before, turn * 1.05, 5);
+    await chrome.run(`(window.game.input(${IN.down}, ${x}, ${y}), window.game.input(${IN.up}, ${x}, ${y}))`);
+    for (const [ms, alive] of await draw(24)) if (alive >= 100) times.push(ms);
+    inside = (await state()).inside;
+  }
+  times.sort((a, b) => a - b);
+  const slow = times[Math.floor(times.length * 0.99)] ?? Infinity;
+  const frames = gaps.filter(([, count]) => count >= 100).map(([ms]) => ms).sort((a, b) => a - b);
+  const rate = frames.length
+    ? `${(1000 / frames[frames.length >> 1]).toFixed(1)} pictures a second at the median, slowest 1% `
+      + `${(1000 / frames[Math.floor(frames.length * 0.99)]).toFixed(1)}, over ${frames.length} pictures with 100 or more`
+    : 'no run of pictures kept 100 in view';
+
+  // How much of Bob's outline shows with the crowd round him: the same moment
+  // drawn whole, without the fight, and without the fight and the outline.
+  const shown = await chrome.run(`(() => {
+    const game = window.game;
+    const picture = (what) => {
+      game.input(13, what, 0);
+      game.draw(${now});
+      const gl = game.context();
+      const { width, height } = game.canvas;
+      const rgba = new Uint8Array(width * height * 4);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+      return rgba;
+    };
+    const bare = picture(2);
+    const lined = picture(1);
+    const whole = picture(0);
+    const apart = (a, b, i) => Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]));
+    let outline = 0;
+    let visible = 0;
+    for (let i = 0; i < whole.length; i += 4) {
+      // Green is Bob's alone.
+      if (apart(bare, lined, i) <= 24 || lined[i + 1] - lined[i] < 30) continue;
+      outline += 1;
+      // Still green: what is behind a blended edge pixel may differ.
+      if (whole[i + 1] - whole[i] >= 20) visible += 1;
+    }
+    return { outline, visible, inside: game.state()[33], png: game.canvas.toDataURL('image/png') };
+  })()`);
+  writeFileSync(`${out}/bob-in-crowd.png`, Buffer.from(shown.png.split(',')[1], 'base64'));
+  const share = shown.outline ? shown.visible / shown.outline : 0;
+  report('6 pace', times.length >= 600 && slow < 8 && shown.inside >= 100 && share >= 0.95,
+    `${times.length} ticks with 100 or more alive: median ${times[times.length >> 1]?.toFixed(2)} ms, `
+    + `99% under ${slow.toFixed(2)} ms; ${rate}; with ${shown.inside} in the picture `
+    + `${(share * 100).toFixed(1)}% of Bob's outline (${shown.outline} pixels) shows`);
+  report('errors', chrome.errors.length === 0, chrome.errors.join(' | ') || 'none');
+}
+
 const cases = {
   move: moving,
+
+  fight: fighting,
 
   async keep({ base, report }) {
     const profile = `${ROOT}build/kept-check-profile`;

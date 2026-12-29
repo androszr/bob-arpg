@@ -1,0 +1,484 @@
+namespace rules
+
+// The bugs: how they arrive, walk, keep apart, warn and strike
+// (docs/fight.md, "Enemies"). Every number is whole, and they are always gone
+// through in the order of their numbers.
+
+/// What an enemy is doing. A push is instant, with `stagger` after it; a fallen
+/// one has no life left and is taken off at the end of the tick.
+pub const COMING: u32 = 0
+pub const WARNING: u32 = 1
+pub const STRIKING: u32 = 2
+
+@derive(Copy)
+pub struct Enemy {
+    /// Never used twice in one run.
+    pub id: u32
+    pub kind: u32
+    pub x: i32
+    pub y: i32
+    pub prev_x: i32
+    pub prev_y: i32
+    /// The way it looks, about UNIT long; fixed during a charge.
+    pub face_x: i32
+    pub face_y: i32
+    /// The step it decided on.
+    pub vel_x: i32
+    pub vel_y: i32
+    pub life: i32
+    pub state: u32
+    /// Ticks left of the warning or the strike.
+    pub timer: u32
+    /// The warning and strike are a beetle's charge, and it has hurt him.
+    pub charging: bool
+    pub charge_hit: bool
+    pub rest: u32
+    pub charge_rest: u32
+    /// Ticks it does not walk, and ticks it shows that it was struck.
+    pub stagger: u32
+    pub flash: u32
+    /// The last sweep or flare that struck it.
+    pub struck_by: u32
+    pub pack: u32
+    pub awake: bool
+}
+
+/// The neighbours of each tick: keys of (cell, place in the list), sorted, and
+/// where each cell begins. Rebuilt every tick; holds no state.
+pub struct Grid {
+    pub keys: Vec<u64>
+    pub first: Vec<u64>
+    /// Where the neighbours push each enemy this tick.
+    pub push: Vec<Vec2>
+}
+
+pub fn Grid.new() -> Grid {
+    Grid { keys: [], first: [], push: [] }
+}
+
+/// Puts an awake enemy at (x, y), held inside the arena. Answers its number, or
+/// 0 when no more fit.
+pub fn add_enemy(mut world: World, kind: u32, x: i32, y: i32) -> u32 {
+    if world.enemies.len() >= MAX_ENEMIES.to_u64() { return 0 }
+    let r = enemy_radius(kind)
+    let id = world.next_id
+    world.next_id += 1
+    let at_x = clamp_i32(x.to_i64(), r, ARENA - r)
+    let at_y = clamp_i32(y.to_i64(), r, ARENA - r)
+    world.enemies.push(Enemy {
+        id: id, kind: kind, x: at_x, y: at_y, prev_x: at_x, prev_y: at_y, face_x: -UNIT, face_y: 0,
+        vel_x: 0, vel_y: 0, life: enemy_life(kind), state: COMING, timer: 0, charging: false,
+        charge_hit: false, rest: 0, charge_rest: 0, stagger: 0, flash: 0, struck_by: 0, pack: 0,
+        awake: true,
+    })
+    id
+}
+
+/// Wakes every enemy of a pack.
+pub fn wake_pack(mut world: World, pack: u32) {
+    for i in 0..world.enemies.len() {
+        if world.enemies[i].pack == pack { world.enemies[i].awake = true }
+    }
+}
+
+// A direction of any angle from a number, about UNIT long.
+priv fn any_way(n: u64) -> Vec2 {
+    let h = std.rand.splitmix_mix(n)
+    let x = clamp_i32((h % 2049).to_i64(), 0, 2048) - UNIT
+    let y = clamp_i32((h / 4096 % 2049).to_i64(), 0, 2048) - UNIT
+    let far = length(x, y)
+    if far == 0 { return Vec2 { x: UNIT, y: 0 } }
+    Vec2 { x: x * UNIT / far, y: y * UNIT / far }
+}
+
+// (dx, dy) made `long` long; the way of `spare` when it has no length.
+priv fn stretched(dx: i32, dy: i32, long: i32, spare: u32) -> Vec2 {
+    let far = length(dx, dy)
+    if far == 0 {
+        let way = any_way(spare.to_u64())
+        return Vec2 { x: way.x * long / UNIT, y: way.y * long / UNIT }
+    }
+    Vec2 {
+        x: (dx.to_i64() * long.to_i64() / far.to_i64()).to_i32(),
+        y: (dy.to_i64() * long.to_i64() / far.to_i64()).to_i32(),
+    }
+}
+
+// Where a body of radius r may be: inside the edge and clear of the posts.
+// Answers whether something was in the way.
+pub fn keep_clear(mut at: Vec2, r: i32, posts: [Post]) -> bool {
+    let blocked = false
+    for post in posts {
+        let dx = at.x - post.x
+        let dy = at.y - post.y
+        let reach = post.r + r
+        if dx >= reach || dx <= -reach || dy >= reach || dy <= -reach { continue }
+        if length(dx, dy) >= reach { continue }
+        // Two over, so that rounding down never leaves it inside.
+        let out = stretched(dx, dy, reach + 2, 1)
+        at.x = post.x + out.x
+        at.y = post.y + out.y
+        blocked = true
+    }
+    let x = clamp_i32(at.x.to_i64(), r, ARENA - r)
+    let y = clamp_i32(at.y.to_i64(), r, ARENA - r)
+    if x != at.x || y != at.y { blocked = true }
+    at.x = x
+    at.y = y
+    blocked
+}
+
+// No one of a pack stands farther than this from its middle.
+priv const PACK_WIDE: i32 = 2200
+
+// --- waves ---------------------------------------------------------------
+
+// Whether a whole pack around (x, y) stands clear of every post, so that none of
+// it is moved out of one, toward Bob.
+priv fn pack_fits(x: i32, y: i32, posts: [Post]) -> bool {
+    for post in posts {
+        if length(x - post.x, y - post.y) < post.r + PACK_WIDE + enemy_radius(BEETLE) { return false }
+    }
+    true
+}
+
+// The middle of a pack: at least PACK_FAR from Bob for every one of it.
+priv fn pack_spot(mut rng: std.rand.Rng, hero: Player, posts: [Post]) -> Vec2 {
+    let far = PACK_FAR + PACK_WIDE
+    for _ in 0..64u32 {
+        let x = rng.range_i32(2048, ARENA - 2048)
+        let y = rng.range_i32(2048, ARENA - 2048)
+        if length(x - hero.x, y - hero.y) >= far && pack_fits(x, y, posts) { return Vec2 { x: x, y: y } }
+    }
+    Vec2 {
+        x: if hero.x < ARENA / 2 { ARENA - 2048 } else { 2048 },
+        y: if hero.y < ARENA / 2 { ARENA - 2048 } else { 2048 },
+    }
+}
+
+priv fn arrive(mut world: World) {
+    if !world.waves { return }
+    if world.next_pack > 0 {
+        world.next_pack -= 1
+        return
+    }
+    if world.enemies.len() >= PACKS_UNTIL.to_u64() { return }
+    world.next_pack = PACK_EVERY - 1
+    world.pack_no += 1
+    let hero = world.players[0]
+    let size = world.rng_packs.range_i32(PACK_LOW, PACK_HIGH + 1)
+    // All ants, ants with wasps (1 in 3) or ants with beetles (1 in 5).
+    let mixed = world.rng_packs.range_i32(0, 3)
+    let spot = pack_spot(mut world.rng_packs, hero, world.posts.view_of())
+    for _ in 0..size {
+        let kind = if mixed == 1 && world.rng_packs.range_i32(0, 3) == 0 {
+            WASP
+        } else if mixed == 2 && world.rng_packs.range_i32(0, 5) == 0 {
+            BEETLE
+        } else {
+            ANT
+        }
+        let x = spot.x + world.rng_packs.range_i32(-1500, 1501)
+        let y = spot.y + world.rng_packs.range_i32(-1500, 1501)
+        let at = Vec2 { x: x, y: y }
+        let _ = keep_clear(mut at, enemy_radius(kind), world.posts.view_of())
+        let id = add_enemy(mut world, kind, at.x, at.y)
+        if id != 0 { world.enemies[world.enemies.len() - 1].pack = world.pack_no }
+    }
+}
+
+priv fn wake_near(mut world: World) {
+    let hero = world.players[0]
+    for i in 0..world.enemies.len() {
+        let e = world.enemies[i]
+        if e.awake { continue }
+        if length(e.x - hero.x, e.y - hero.y) <= WAKE_AT { wake_pack(mut world, e.pack) }
+    }
+}
+
+// --- keeping apart -------------------------------------------------------
+
+priv fn build_grid(mut grid: Grid, enemies: [Enemy]) {
+    let count = enemies.len()
+    grid.keys.clear()
+    for i in 0..count {
+        let e = enemies[i]
+        let cell = column(e.y) * SIDE + column(e.x)
+        grid.keys.push(cell.to_u64() * 65536 + i)
+    }
+    grid.keys.sort()
+    grid.first.clear()
+    let at: u64 = 0
+    for c in 0..((SIDE * SIDE).to_u64() + 1) {
+        while at < count && grid.keys[at] / 65536 < c {
+            at += 1
+        }
+        grid.first.push(at)
+    }
+}
+
+// Two on the same spot part in a way taken from their numbers, and opposite ways.
+priv fn apart_from(a: u32, b: u32, by: i32) -> Vec2 {
+    let low = if a < b { a } else { b }
+    let high = if a < b { b } else { a }
+    let way = any_way(low.to_u64() * 4096 + high.to_u64())
+    let sign: i32 = if a < b { 1 } else { -1 }
+    Vec2 { x: sign * way.x * by / UNIT, y: sign * way.y * by / UNIT }
+}
+
+// Adds half of each overlap of enemy `i` with neighbours closer than `deep`
+// halves of their two radii, those in the lowest cells and numbers first, until
+// MAX_NEAR are used. Answers how many are used.
+priv fn gather(world: World, i: u64, from: i32, deep: i32, used_before: u32, mut push: Vec2) -> u32 {
+    let a = world.enemies[i]
+    let used = used_before
+    let home_x = column(a.x)
+    let home_y = column(a.y)
+    for row in (home_y - 1)..(home_y + 2) {
+        if row < 0 || row >= SIDE { continue }
+        for col in (home_x - 1)..(home_x + 2) {
+            if col < 0 || col >= SIDE { continue }
+            let cell = (row * SIDE + col).to_u64()
+            for k in world.grid.first[cell]..world.grid.first[cell + 1] {
+                if used >= MAX_NEAR { return used }
+                let j = world.grid.keys[k] % 65536
+                if j == i { continue }
+                let b = world.enemies[j]
+                let dx = a.x - b.x
+                let dy = a.y - b.y
+                let reach = enemy_radius(a.kind) + enemy_radius(b.kind)
+                if dx >= reach || dx <= -reach || dy >= reach || dy <= -reach { continue }
+                let far = length(dx, dy)
+                if far < reach * from / 4 || far >= reach * deep / 4 { continue }
+                used += 1
+                let half = (reach - far + 1) / 2
+                let by = if far == 0 { apart_from(a.id, b.id, half) } else { stretched(dx, dy, half, a.id) }
+                push.x += by.x
+                push.y += by.y
+            }
+        }
+    }
+    used
+}
+
+// Where the neighbours push each enemy, from where all stood when the tick
+// began. Those deep inside it are taken before those that only touch.
+priv fn pushes(mut world: World) {
+    build_grid(mut world.grid, world.enemies.view_of())
+    world.grid.push.clear()
+    world.most_near = 0
+    for i in 0..world.enemies.len() {
+        let push = Vec2 { x: 0, y: 0 }
+        let used = gather(world, i, 0, 1, 0, mut push)
+        used = gather(world, i, 1, 2, used, mut push)
+        used = gather(world, i, 2, 4, used, mut push)
+        if used > world.most_near { world.most_near = used }
+        world.grid.push.push(toward(push.x, push.y, PUSH_CAP))
+    }
+}
+
+// --- deciding and striking ----------------------------------------------
+
+priv fn busy_now(world: World) -> u32 {
+    let n: u32 = 0
+    for e in world.enemies {
+        if e.state != COMING && e.life > 0 { n += 1 }
+    }
+    n
+}
+
+priv fn warn(mut e: Enemy, ticks: u32, charge: bool) {
+    e.state = WARNING
+    e.timer = ticks
+    e.charging = charge
+    e.vel_x = 0
+    e.vel_y = 0
+}
+
+// A new step toward Bob, and a warning when one may begin.
+priv fn decide(mut e: Enemy, hero: Player, tick: u32, mut busy: u32) -> bool {
+    let kind = stats(e.kind)
+    let dx = hero.x - e.x
+    let dy = hero.y - e.y
+    let far = length(dx, dy)
+    let way = stretched(dx, dy, UNIT, e.id)
+    e.face_x = way.x
+    e.face_y = way.y
+    let vx = way.x * kind.speed / UNIT
+    let vy = way.y * kind.speed / UNIT
+    if e.kind == WASP {
+        // From side to side by the tick and its number: a zigzag from -8 to 8.
+        let phase = clamp_i32(((tick / THINK_EVERY + e.id * 5) % 32).to_u64().to_i64(), 0, 31)
+        let swing = if phase < 16 { phase - 8 } else { 24 - phase }
+        vx += -way.y * swing * 6 / UNIT
+        vy += way.x * swing * 6 / UNIT
+        let held = toward(vx, vy, kind.speed)
+        vx = held.x
+        vy = held.y
+    }
+    e.vel_x = vx
+    e.vel_y = vy
+    if hero.down || busy >= MAX_BUSY { return false }
+    let near = far - HERO_RADIUS <= kind.reach
+    if near && e.rest == 0 {
+        warn(mut e, kind.warn, false)
+    } else if e.kind == BEETLE && e.charge_rest == 0 && far >= CHARGE_NEAR && far <= CHARGE_FAR {
+        warn(mut e, CHARGE_WARN, true)
+    } else {
+        return false
+    }
+    busy += 1
+    true
+}
+
+// One enemy's warning, strike or decision.
+priv fn act(mut world: World, i: u64, mut busy: u32) {
+    let e = world.enemies[i]
+    e.prev_x = e.x
+    e.prev_y = e.y
+    if e.rest > 0 { e.rest -= 1 }
+    if e.charge_rest > 0 { e.charge_rest -= 1 }
+    if e.flash > 0 { e.flash -= 1 }
+    if !e.awake {
+        world.enemies[i] = e
+        return
+    }
+    let hero = world.players[0]
+    let kind = stats(e.kind)
+    let blow: i32 = 0
+    if e.state == WARNING {
+        if e.timer > 0 { e.timer -= 1 }
+        if e.timer == 0 {
+            e.state = STRIKING
+            if e.charging {
+                e.timer = CHARGE_TICKS
+                e.charge_hit = false
+            } else {
+                e.timer = kind.strike
+                // The blow lands only if he is still in reach.
+                if length(hero.x - e.x, hero.y - e.y) - HERO_RADIUS <= kind.reach { blow = kind.damage }
+            }
+        }
+    } else if e.state == STRIKING {
+        if e.timer > 0 { e.timer -= 1 }
+        if e.timer == 0 {
+            e.state = COMING
+            if e.charging {
+                e.charging = false
+                e.charge_rest = CHARGE_REST
+            } else {
+                e.rest = kind.rest
+            }
+        }
+    } else if world.tick % THINK_EVERY == e.id % THINK_EVERY {
+        if decide(mut e, hero, world.tick, mut busy) {
+            world.events.push(Event.of(WARNED, e.id, e.x, e.y, clamp_i32(e.kind.to_u64().to_i64(), 0, 2), 0))
+        }
+    }
+    world.enemies[i] = e
+    if blow > 0 { strike_hero(mut world, blow) }
+}
+
+// A step less the part of it that goes against the neighbours' push, so that
+// those behind do not crush those in front.
+priv fn yielding(step: Vec2, push: Vec2) -> Vec2 {
+    let far = length(push.x, push.y).to_i64()
+    if far == 0 { return step }
+    let against = (step.x.to_i64() * push.x.to_i64() + step.y.to_i64() * push.y.to_i64()) / far
+    if against >= 0 { return step }
+    Vec2 {
+        x: step.x - (push.x.to_i64() * against / far).to_i32(),
+        y: step.y - (push.y.to_i64() * against / far).to_i32(),
+    }
+}
+
+// Walking or charging, the neighbours' push, out of Bob, and off the posts.
+priv fn walk(mut world: World, i: u64) {
+    let e = world.enemies[i]
+    let hero = world.players[0]
+    let kind = stats(e.kind)
+    let stagger = e.stagger
+    if e.stagger > 0 { e.stagger -= 1 }
+    if !e.awake {
+        world.enemies[i] = e
+        return
+    }
+    let charges = e.charging && e.state == STRIKING
+    let at = Vec2 { x: e.x, y: e.y }
+    let walks = false
+    if charges {
+        at.x += e.face_x * CHARGE_STEP / UNIT
+        at.y += e.face_y * CHARGE_STEP / UNIT
+    } else {
+        let contact = HERO_RADIUS + kind.radius
+        if e.state == COMING && stagger == 0 && length(hero.x - e.x, hero.y - e.y) > contact {
+            let step = yielding(Vec2 { x: e.vel_x, y: e.vel_y }, world.grid.push[i])
+            at.x += step.x
+            at.y += step.y
+            walks = true
+        }
+        let push = world.grid.push[i]
+        at.x += push.x
+        at.y += push.y
+        // Enemy bodies never move Bob: he moves them, except in a dash.
+        if !hero.dashing && !hero.down {
+            let dx = at.x - hero.x
+            let dy = at.y - hero.y
+            if dx < contact && dx > -contact && dy < contact && dy > -contact && length(dx, dy) < contact {
+                let out = stretched(dx, dy, contact + 2, e.id)
+                at.x = hero.x + out.x
+                at.y = hero.y + out.y
+            }
+        }
+    }
+    let wanted_x = at.x
+    let wanted_y = at.y
+    let blocked = keep_clear(mut at, kind.radius, world.posts.view_of())
+    if blocked && walks {
+        // Round the obstacle, each to its own side.
+        let side: i32 = if e.id % 2 == 0 { 1 } else { -1 }
+        at.x += -e.vel_y * side / 2
+        at.y += e.vel_x * side / 2
+        let _ = keep_clear(mut at, kind.radius, world.posts.view_of())
+    }
+    e.x = at.x
+    e.y = at.y
+    let hurts = false
+    if charges {
+        // A charge stops at a wall, and hurts once if the circles meet.
+        if blocked && (at.x != wanted_x || at.y != wanted_y) { e.timer = 1 }
+        if !e.charge_hit && length(hero.x - e.x, hero.y - e.y) <= HERO_RADIUS + kind.radius {
+            e.charge_hit = true
+            hurts = true
+        }
+    }
+    world.enemies[i] = e
+    if hurts { strike_hero(mut world, CHARGE_DAMAGE) }
+}
+
+/// One tick of the enemies.
+pub fn move_enemies(mut world: World) {
+    arrive(mut world)
+    wake_near(mut world)
+    pushes(mut world)
+    let busy = busy_now(world)
+    for i in 0..world.enemies.len() {
+        if world.enemies[i].life <= 0 { continue }
+        act(mut world, i, mut busy)
+        walk(mut world, i)
+    }
+}
+
+/// Takes the fallen off, keeping the order of the rest.
+pub fn remove_fallen(mut world: World) {
+    let any = false
+    for e in world.enemies {
+        if e.life <= 0 { any = true }
+    }
+    if !any { return }
+    let left: Vec<Enemy> = []
+    for e in world.enemies {
+        if e.life > 0 { left.push(e) }
+    }
+    world.enemies = move left
+}

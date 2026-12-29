@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "name": "fight-pack",
+  "scene": "pack",
+  "content": "fight-1",
+  "seed": "8",
+  "ticks": 300,
+  "bodies": 0,
+  "inputs": [
+    {"tick":0,"x":26368,"y":20480,"held":true,"foe":2}
+  ],
+  "expect": [
+    {"tick":0,"fingerprint":"9ba7cbf577d3d49b"},
+    {"tick":300,"fingerprint":"0592ed60cd5b719a"}
+  ]
+}

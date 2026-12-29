@@ -14,6 +14,12 @@ pub const INPUT_RELEASE: u32 = 6
 pub const INPUT_HIDDEN: u32 = 7
 /// The pointer is lost: the button is up, keys stay.
 pub const INPUT_POINTER_LOST: u32 = 8
+pub const INPUT_FLARE_DOWN: u32 = 9
+pub const INPUT_FLARE_UP: u32 = 10
+pub const INPUT_STAND_DOWN: u32 = 11
+pub const INPUT_STAND_UP: u32 = 12
+/// For the picture checks only: x is what to leave out (scene.blood).
+pub const INPUT_SHOW: u32 = 13
 
 /// A place in CSS pixels from the canvas's top left.
 @derive(Copy)
@@ -39,6 +45,18 @@ pub struct Controls {
     pub told_x: i32
     pub told_y: i32
     pub told_stay: bool
+    /// The right button and Shift.
+    pub flare_down: bool
+    /// A right press not yet given to a tick.
+    pub flare: bool
+    pub stand_down: bool
+    /// The enemy the left press began on; 0 for the ground.
+    pub foe: u32
+    pub told_foe: u32
+    pub told_stand: bool
+    pub told_flare: bool
+    pub told_aim_x: i32
+    pub told_aim_y: i32
 }
 
 pub fn Controls.new() -> Controls {
@@ -46,7 +64,9 @@ pub fn Controls.new() -> Controls {
     Controls {
         pointer: none, seen: false, down: false, clicked: false, click: none,
         dash_down: false, dash: false, dash_at: none, dash_seen: false,
-        told_held: false, told_x: 0, told_y: 0, told_stay: true,
+        told_held: false, told_x: 0, told_y: 0, told_stay: true, flare_down: false, flare: false,
+        stand_down: false, foe: 0, told_foe: 0, told_stand: false, told_flare: false, told_aim_x: 0,
+        told_aim_y: 0,
     }
 }
 
@@ -84,8 +104,24 @@ pub fn Controls.event(mut c: Controls, kind: u32, x: f32, y: f32) {
         c.dash_down = false
         c.clicked = false
         c.dash = false
+        c.flare_down = false
+        c.flare = false
+        c.stand_down = false
     } else if kind == INPUT_POINTER_LOST {
         c.down = false
+        c.flare_down = false
+    } else if kind == INPUT_FLARE_DOWN {
+        c.pointer = spot
+        c.seen = true
+        if !c.flare_down { c.flare = true }
+        c.flare_down = true
+    } else if kind == INPUT_FLARE_UP {
+        c.pointer = spot
+        c.flare_down = false
+    } else if kind == INPUT_STAND_DOWN {
+        c.stand_down = true
+    } else if kind == INPUT_STAND_UP {
+        c.stand_down = false
     }
 }
 
@@ -115,13 +151,20 @@ priv fn under(screen: Screen, at: Spot, past: i32) -> Option<rules.Order> {
 }
 
 /// The order for the next tick, when something is to be told. `hero_x` and
-/// `hero_y` stand in for the pointer before it was ever seen. Takes the presses.
-pub fn Controls.order(mut c: Controls, screen: Screen, hero_x: i32, hero_y: i32) -> Option<rules.Order> {
+/// `hero_y` stand in for the pointer before it was ever seen; `picked` is the
+/// enemy under a press not yet given. Takes the presses.
+pub fn Controls.order(mut c: Controls, screen: Screen, hero_x: i32, hero_y: i32, picked: u32) -> Option<rules.Order> {
     let click = c.clicked
     let dash = c.dash
+    let flare = c.flare
     let wants = c.down || click
     c.clicked = false
     c.dash = false
+    c.flare = false
+
+    // Where a press began decides: a press on the ground never turns to attack.
+    if click { c.foe = picked }
+    if !wants { c.foe = 0 }
 
     let target: Option<rules.Order> = .None
     if wants { target = under(screen, if click { c.click } else { c.pointer }, 0) }
@@ -134,6 +177,19 @@ pub fn Controls.order(mut c: Controls, screen: Screen, hero_x: i32, hero_y: i32)
         order.stay = false
     }
     order.held = c.down
+    order.stand = wants && c.stand_down
+    order.foe = if order.stand { 0 } else { c.foe }
+    order.flare = flare
+    order.flare_held = c.flare_down
+    if flare || c.flare_down {
+        order.aim_x = hero_x
+        order.aim_y = hero_y
+        let aim = under(screen, c.pointer, rules.ARENA)
+        if aim is .Some(a) {
+            order.aim_x = a.x
+            order.aim_y = a.y
+        }
+    }
     if dash {
         order.dash = true
         order.aim_x = hero_x
@@ -148,10 +204,17 @@ pub fn Controls.order(mut c: Controls, screen: Screen, hero_x: i32, hero_y: i32)
         }
     }
     // A held button over the same spot says nothing new.
-    let same = !click && !dash && order.held == c.told_held
+    let same = !click && !dash && !flare && order.held == c.told_held && order.stand == c.told_stand
+        && order.foe == c.told_foe && order.flare_held == c.told_flare
+        && (!order.flare_held || (order.aim_x == c.told_aim_x && order.aim_y == c.told_aim_y))
         && (order.stay || (!c.told_stay && order.x == c.told_x && order.y == c.told_y))
     if same { return .None }
     c.told_held = order.held
+    c.told_stand = order.stand
+    c.told_foe = order.foe
+    c.told_flare = order.flare_held
+    c.told_aim_x = order.aim_x
+    c.told_aim_y = order.aim_y
     if !order.stay {
         c.told_x = order.x
         c.told_y = order.y

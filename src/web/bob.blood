@@ -163,6 +163,61 @@ pub fn bob_body(back: bool) -> Mesh {
     m
 }
 
+// Whether (row, col) belongs to the shape asked for: his body, without the
+// sword, or the sword alone.
+priv fn filled(rows: [str], back: bool, sword: bool, row: u64, col: u64) -> bool {
+    if sword { return is_sword(rows, back, row, col) }
+    body_colour(rows, back, row, col) != BOB_COLOURS
+}
+
+// Thin green strips just outside one of the two shapes. The sword's edge is left
+// out where it lies against him.
+priv fn outline_of(back: bool, sword: bool) -> Mesh {
+    let rows = grid(back)
+    let m = Mesh.empty()
+    let thick = PIXEL * 0.35
+    let z0 = HALF_DEPTH + 0.05
+    let z1 = HALF_DEPTH + 0.06
+    let kind = KIND_BOB + BODY.to_f32()
+    for row in 0..15u64 {
+        for col in 0..15u64 {
+            if !filled(rows, back, sword, row, col) { continue }
+            let x = (col.to_f32() - MIDDLE) * PIXEL
+            let y = (FLOOR - row.to_f32() - 1.0) * PIXEL
+            if row == 0 || open_at(rows, back, sword, row - 1, col) {
+                slab(mut m, x, y + PIXEL, z0, x + PIXEL, y + PIXEL + thick, z1, kind)
+            }
+            if row == 14 || open_at(rows, back, sword, row + 1, col) {
+                slab(mut m, x, y - thick, z0, x + PIXEL, y, z1, kind)
+            }
+            if col == 0 || open_at(rows, back, sword, row, col - 1) {
+                slab(mut m, x - thick, y, z0, x, y + PIXEL, z1, kind)
+            }
+            if col == 14 || open_at(rows, back, sword, row, col + 1) {
+                slab(mut m, x + PIXEL, y, z0, x + PIXEL + thick, y + PIXEL, z1, kind)
+            }
+        }
+    }
+    m
+}
+
+// Whether the shape's edge runs along its side toward (row, col).
+priv fn open_at(rows: [str], back: bool, sword: bool, row: u64, col: u64) -> bool {
+    if filled(rows, back, sword, row, col) { return false }
+    !sword || !filled(rows, back, false, row, col)
+}
+
+/// The edge of his body, feet included, to be drawn over whatever stands in
+/// front of him.
+pub fn bob_outline(back: bool) -> Mesh {
+    outline_of(back, false)
+}
+
+/// The edge of his sword at rest, drawn only when the sword is.
+pub fn sword_outline(back: bool) -> Mesh {
+    outline_of(back, true)
+}
+
 /// His sword at rest: beside him seen from the front, over his shoulder from
 /// behind.
 pub fn bob_sword(back: bool) -> Mesh {
