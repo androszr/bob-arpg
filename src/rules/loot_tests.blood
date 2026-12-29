@@ -140,8 +140,8 @@ test "F21 the hall's last fall leaves a shell or a pearl, and counts start again
     let w = bench(3)
     w.loot.falls = 29
     w.loot.drops = 4
-    loot_reset(mut w)
-    assert w.loot.on && w.loot.falls == 0 && w.loot.drops == 0 && w.loot.ground.is_empty()
+    let next = Loot.again(w.loot, w.seed)
+    assert next.on && next.falls == 0 && next.drops == 0 && next.ground.is_empty()
 }
 
 test "twelve finds, four of each rank, six of which change a move" {
@@ -494,6 +494,21 @@ test "a fall in the arena clears worn finds, the ground and the promises" {
     strike_hero(mut w, 1000)
     idle(mut w, RISE_AT)
     assert w.loot.on && worn_no(w, BAND) == 0 && w.loot.ground.is_empty() && w.loot.falls == 0
+}
+
+test "a button held on a find through a fall never means a find of the new start" {
+    let w = start_loot(2)
+    let old = lay(mut w, 7, 2, 2000, 2000)
+    strike_hero(mut w, 1000)
+    idle(mut w, CONTROL_AT)
+    assert !w.players[0].down
+    let new = lay(mut w, 10, 20, 2000, 2000)
+    assert new != old
+    let o = Order.to(w.players[0].x + 4000, w.players[0].y)
+    o.held = true
+    o.find = old
+    once(mut w, o)
+    assert w.loot.wanted == 0 && w.players[0].goal_x > w.players[0].x
 }
 
 priv fn still_reached(path: str) -> bool needs { std.sys.Fs } {

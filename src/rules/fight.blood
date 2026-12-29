@@ -504,8 +504,7 @@ priv fn rise(mut world: World) {
         next.tick = world.tick
         next.next_id = world.next_id
         next.tune = world.tune
-        next.loot.on = world.loot.on
-        next.loot.every = world.loot.every
+        next.loot = Loot.again(world.loot, world.seed)
         for event in world.events {
             next.events.push(event)
         }

@@ -105,13 +105,15 @@ pub fn loot_every(mut world: World) {
     world.loot.every = true
 }
 
-/// A run starts again: nothing worn, nothing lying, the counts at nothing.
-pub fn loot_reset(mut world: World) {
-    let on = world.loot.on
-    let every = world.loot.every
-    world.loot = Loot.new(world.seed)
-    world.loot.on = on
-    world.loot.every = every
+/// The arena starts again: nothing worn, nothing lying, the counts at nothing.
+/// Only the serials go on, so that a button held on a find through a fall never
+/// means another one.
+pub fn Loot.again(old: Loot, seed: u64) -> Loot {
+    let next = Loot.new(seed)
+    next.on = old.on
+    next.every = old.every
+    next.next_serial = old.next_serial
+    next
 }
 
 pub fn has_find(world: World, no: u32) -> bool {
