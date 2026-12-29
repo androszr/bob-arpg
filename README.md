@@ -146,7 +146,8 @@ of them must give the same answer. The recordings are in
 Speed, measured on 29 December 2026 on an Apple M5 Max on mains power, in a
 120 Hz window of 3,200 by 2,000 pixels, in a test arena with a Bob nothing can
 harm: 120 pictures a second, which is the screen's limit, with 99 in 100 gaps
-between pictures at 10.3 ms or less, and at least 152 enemies in view in the runs that passed.
+between pictures at 10.3 ms or less, and at least 152 enemies in view
+in the runs that passed.
 
 ## How it was made
 
