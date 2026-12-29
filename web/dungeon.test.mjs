@@ -4,8 +4,8 @@ import { test } from 'node:test';
 import { KEY } from './analytics.js';
 import {
   FACT_DUNGEON_FINISHED, FACT_DUNGEON_NUMBER, FACT_DUNGEON_STARTED, FACT_END_FALLS, FACT_END_FINDS,
-  FACT_END_KILLS, FACT_FELL_NEAR, FACT_FELL_ROOM, FACT_HERO_FELL, FACT_HERO_RETURNED, FACT_RUN_STARTED,
-  factFound, runResumed,
+  FACT_END_KILLS, FACT_FELL, FACT_FELL_NEAR, FACT_FELL_ROOM, FACT_HERO_FELL, FACT_HERO_RETURNED, FACT_REVIVED,
+  FACT_RUN_STARTED, factFound, runEnded, runResumed,
 } from './facts.js';
 import { joinRecord, keepRecord, newRecord } from './gap.js';
 
@@ -35,6 +35,26 @@ test('a dungeon run becomes the four catalogued events, and ends once', () => {
     { dungeon_number: 12, duration_ms: 60000, falls: 1, kills: 180, finds: 4 });
   assert.equal(got.filter((r) => r.event === 'run_started').length, 1);
   assert.equal(got.find((r) => r.event === 'run_ended').props.reason, 'finished');
+});
+
+test('a fall on the tick the last lamp lights starts no run after the finish', () => {
+  const held = new Map();
+  globalThis.localStorage = {
+    getItem: (key) => held.get(key) ?? null,
+    setItem: (key, text) => held.set(key, text),
+    removeItem: (key) => held.delete(key),
+  };
+  // The order of src/web/scene.blood: the finish is told before the fall.
+  const facts = [
+    [FACT_RUN_STARTED, 2], [FACT_DUNGEON_NUMBER, 3], [FACT_DUNGEON_STARTED, 0],
+    [FACT_DUNGEON_FINISHED, 600], [FACT_FELL, 1], [FACT_REVIVED, 60],
+  ];
+  for (const [code, value] of facts) factFound(code, value, 0);
+  runEnded();
+  const got = JSON.parse(held.get(KEY)).recent;
+  assert.equal(got.filter((r) => r.event === 'hero_revived').length, 1);
+  assert.equal(got.filter((r) => r.event === 'run_started').length, 1);
+  assert.deepEqual(got.filter((r) => r.event === 'run_ended').map((r) => r.props.reason), ['finished']);
 });
 
 test('another head starts the recording again', () => {

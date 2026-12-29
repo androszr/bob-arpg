@@ -117,7 +117,8 @@ export function factFound(code, value, ms) {
       if (run?.fallen) {
         track("hero_revived", { wait_ms: Math.round((value * 1000) / 60) });
         run.fallen = false;
-        resume();
+        // He may fall on the tick the last lamp lights: that run is over.
+        if (!run.finished) resume();
       }
       break;
     case FACT_DUNGEON_NUMBER:
