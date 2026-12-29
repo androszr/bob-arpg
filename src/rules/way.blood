@@ -1,0 +1,302 @@
+namespace rules
+
+// Walls and the way round them, over the tiles of a dungeon (docs/fight.md, "The
+// dungeon"). One search outward from a tile is shared by all who walk toward it:
+// one from Bob for every enemy, one from the spot he was sent to for him. The
+// searches are worked out from the tiles and that one tile alone, so they are
+// not part of the fingerprint.
+
+/// The square is TILES by TILES tiles of one metre.
+pub const TILES: i32 = 40
+
+pub const FLOOR: u8 = 0
+pub const WALL: u8 = 1
+
+// Nothing is moved by more than this at once, which is less than the smallest
+// radius, so that no middle ever gets into a wall.
+priv const WAY_PART: i32 = 256
+priv const UNREACHED: u32 = 4294967295
+// The cost of a straight step and of a slanting one.
+priv const STRAIGHT: u32 = 2
+priv const SLANT: u32 = 3
+// How many tiles ahead along the way a walker looks.
+priv const AHEAD: u32 = 6
+
+/// The cost of the way from every tile to the tile `from`; -1 before the first
+/// search.
+pub struct Field {
+    pub from: i32
+    pub cost: Vec<u32>
+}
+
+pub fn Field.none() -> Field {
+    Field { from: -1, cost: [] }
+}
+
+priv fn tile_line(v: i32) -> i32 {
+    clamp_i32((v / UNIT).to_i64(), 0, TILES - 1)
+}
+
+/// The number of the tile (tx, ty), which must be inside the square.
+pub fn tile_index(tx: i32, ty: i32) -> u64 {
+    (ty * TILES + tx).to_u64()
+}
+
+/// The tile a place is on.
+pub fn tile_of(x: i32, y: i32) -> u64 {
+    tile_index(tile_line(x), tile_line(y))
+}
+
+/// Whether the tile is a wall; outside the square is one.
+pub fn solid(tiles: [u8], tx: i32, ty: i32) -> bool {
+    if tx < 0 || ty < 0 || tx >= TILES || ty >= TILES { return true }
+    tiles[tile_index(tx, ty)] == WALL
+}
+
+priv fn solid_at(tiles: [u8], x: i32, y: i32) -> bool {
+    if x < 0 || y < 0 || x >= ARENA || y >= ARENA { return true }
+    solid(tiles, x / UNIT, y / UNIT)
+}
+
+/// The middle of a tile.
+pub fn tile_middle(at: u64) -> Vec2 {
+    let n = clamp_i32(at.to_i64(), 0, TILES * TILES - 1)
+    Vec2 { x: n % TILES * UNIT + UNIT / 2, y: n / TILES * UNIT + UNIT / 2 }
+}
+
+// The floor spot for a body of radius r nearest to (x, y), when the place is on
+// a wall.
+priv fn nearest_floor(tiles: [u8], x: i32, y: i32, r: i32) -> Vec2 {
+    let best = Vec2 { x: x, y: y }
+    let least: i64 = std.i64.MAX
+    for ty in 0..TILES {
+        for tx in 0..TILES {
+            if solid(tiles, tx, ty) { continue }
+            let at_x = clamp_i32(x.to_i64(), tx * UNIT + r, (tx + 1) * UNIT - r)
+            let at_y = clamp_i32(y.to_i64(), ty * UNIT + r, (ty + 1) * UNIT - r)
+            let dx = (at_x - x).to_i64()
+            let dy = (at_y - y).to_i64()
+            let far = dx * dx + dy * dy
+            if far < least {
+                least = far
+                best = Vec2 { x: at_x, y: at_y }
+            }
+        }
+    }
+    best
+}
+
+// Out of a wall that only touches at its corner (cx, cy).
+priv fn off_corner(mut at: Vec2, cx: i32, cy: i32, r: i32) {
+    let dx = at.x - cx
+    let dy = at.y - cy
+    let far = length(dx, dy)
+    if far >= r || far == 0 { return }
+    // Two over, so that rounding down never leaves it inside.
+    let out = r + 2
+    at.x = cx + (dx.to_i64() * out.to_i64() / far.to_i64()).to_i32()
+    at.y = cy + (dy.to_i64() * out.to_i64() / far.to_i64()).to_i32()
+}
+
+/// Where a body of radius r (at most half a tile) with its middle at `spot` may
+/// stand: clear of every wall, moved as little as can be. A spot on a wall means
+/// the nearest floor.
+pub fn push_out(tiles: [u8], spot: Vec2, r: i32) -> Vec2 {
+    if solid_at(tiles, spot.x, spot.y) { return nearest_floor(tiles, spot.x, spot.y, r) }
+    let at = spot
+    let tx = at.x / UNIT
+    let ty = at.y / UNIT
+    let left = tx * UNIT
+    let right = left + UNIT
+    let top = ty * UNIT
+    let bottom = top + UNIT
+    let west = solid(tiles, tx - 1, ty)
+    let east = solid(tiles, tx + 1, ty)
+    let north = solid(tiles, tx, ty - 1)
+    let south = solid(tiles, tx, ty + 1)
+    if west && at.x < left + r { at.x = left + r }
+    if east && at.x > right - r { at.x = right - r }
+    if north && at.y < top + r { at.y = top + r }
+    if south && at.y > bottom - r { at.y = bottom - r }
+    if !west && !north && solid(tiles, tx - 1, ty - 1) { off_corner(mut at, left, top, r) }
+    if !east && !north && solid(tiles, tx + 1, ty - 1) { off_corner(mut at, right, top, r) }
+    if !west && !south && solid(tiles, tx - 1, ty + 1) { off_corner(mut at, left, bottom, r) }
+    if !east && !south && solid(tiles, tx + 1, ty + 1) { off_corner(mut at, right, bottom, r) }
+    at
+}
+
+/// From `from` toward `to` in parts, sliding along what is in the way, so that
+/// nothing passes through a wall or ends inside one.
+pub fn travel(tiles: [u8], from: Vec2, to: Vec2, r: i32) -> Vec2 {
+    let dx = to.x - from.x
+    let dy = to.y - from.y
+    let parts = length(dx, dy) / WAY_PART + 1
+    let at = from
+    for k in 0..parts {
+        let step_x = dx * (k + 1) / parts - dx * k / parts
+        let step_y = dy * (k + 1) / parts - dy * k / parts
+        at = push_out(tiles, Vec2 { x: at.x + step_x, y: at.y + step_y }, r)
+    }
+    at
+}
+
+// Whether (x, y) is within `side` of the square of the tile (tx, ty).
+priv fn point_near(x: i32, y: i32, tx: i32, ty: i32, side: i32) -> bool {
+    let left = tx * UNIT
+    let top = ty * UNIT
+    let dx = (x - clamp_i32(x.to_i64(), left, left + UNIT)).to_i64()
+    let dy = (y - clamp_i32(y.to_i64(), top, top + UNIT)).to_i64()
+    dx * dx + dy * dy <= side.to_i64() * side.to_i64()
+}
+
+// Whether any part of the line from a to b is within `side` of the square of the
+// tile (tx, ty): an end is that near, or a corner is that near the line's
+// middle part, or the line goes through the square.
+priv fn line_near(a: Vec2, b: Vec2, far: i32, tx: i32, ty: i32, side: i32) -> bool {
+    if point_near(a.x, a.y, tx, ty, side) || point_near(b.x, b.y, tx, ty, side) { return true }
+    let left = tx * UNIT
+    let top = ty * UNIT
+    let dx = (b.x - a.x).to_i64()
+    let dy = (b.y - a.y).to_i64()
+    let long = dx * dx + dy * dy
+    let over: u32 = 0
+    let under: u32 = 0
+    for k in 0..4i32 {
+        let cx = (left + k % 2 * UNIT - a.x).to_i64()
+        let cy = (top + k / 2 * UNIT - a.y).to_i64()
+        let cross = dx * cy - dy * cx
+        if cross > 0 { over += 1 }
+        if cross < 0 { under += 1 }
+        let along = cx * dx + cy * dy
+        if along > 0 && along < long {
+            let off = if cross < 0 { -cross } else { cross }
+            if off <= side.to_i64() * far.to_i64() { return true }
+        }
+    }
+    // Through it: corners on both sides of the line, and the square between the
+    // two ends.
+    over < 4 && under < 4
+        && (a.x < left + UNIT || b.x < left + UNIT) && (a.x > left || b.x > left)
+        && (a.y < top + UNIT || b.y < top + UNIT) && (a.y > top || b.y > top)
+}
+
+/// Whether a body of radius r can go straight from a to b.
+pub fn clear_line(tiles: [u8], a: Vec2, b: Vec2, r: i32) -> bool {
+    if solid_at(tiles, a.x, a.y) || solid_at(tiles, b.x, b.y) { return false }
+    let far = length(b.x - a.x, b.y - a.y)
+    // A little less than the radius, so that sliding along a wall is not blocked.
+    let side = if r > 16 { r - 16 } else { 0 }
+    // Every wall tile the line comes by.
+    let first_x = tile_line((if a.x < b.x { a.x } else { b.x }) - side)
+    let last_x = tile_line((if a.x > b.x { a.x } else { b.x }) + side)
+    let first_y = tile_line((if a.y < b.y { a.y } else { b.y }) - side)
+    let last_y = tile_line((if a.y > b.y { a.y } else { b.y }) + side)
+    for ty in first_y..(last_y + 1) {
+        for tx in first_x..(last_x + 1) {
+            if solid(tiles, tx, ty) && line_near(a, b, far, tx, ty, side) { return false }
+        }
+    }
+    true
+}
+
+// The tile one step (ox, oy) from `at`, when it can be walked to: floor, and for
+// a slanting step both tiles beside it floor too.
+priv fn neighbour(tiles: [u8], at: i32, ox: i32, oy: i32) -> Option<u64> {
+    let tx = at % TILES
+    let ty = at / TILES
+    if solid(tiles, tx + ox, ty + oy) { return .None }
+    if ox != 0 && oy != 0 && (solid(tiles, tx + ox, ty) || solid(tiles, tx, ty + oy)) { return .None }
+    .Some(tile_index(tx + ox, ty + oy))
+}
+
+/// Searches outward from the tile `from`, unless that was done already.
+pub fn flood(tiles: [u8], mut field: Field, from: u64) {
+    let start = clamp_i32(from.to_i64(), 0, TILES * TILES - 1)
+    if field.from == start { return }
+    field.from = start
+    let count = (TILES * TILES).to_u64()
+    if field.cost.len() != count {
+        field.cost.clear()
+        for _ in 0..count {
+            field.cost.push(UNREACHED)
+        }
+    }
+    for i in 0..count {
+        field.cost[i] = UNREACHED
+    }
+    field.cost[start.to_u64()] = 0
+    let line: Vec<i32> = []
+    line.push(start)
+    let head: u64 = 0
+    while head < line.len() {
+        let at = line[head]
+        head += 1
+        let here = field.cost[at.to_u64()]
+        for oy in -1..2i32 {
+            for ox in -1..2i32 {
+                if ox == 0 && oy == 0 { continue }
+                let next = neighbour(tiles, at, ox, oy)
+                if next is .Some(n) {
+                    let step = if ox != 0 && oy != 0 { SLANT } else { STRAIGHT }
+                    if here + step < field.cost[n] {
+                        field.cost[n] = here + step
+                        line.push(clamp_i32(n.to_i64(), 0, TILES * TILES - 1))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Whether the tile can be walked to from the tile the search began on.
+pub fn reached(field: Field, at: u64) -> bool {
+    at < field.cost.len() && field.cost[at] != UNREACHED
+}
+
+// The next tile on the way from `at`; `at` itself at the end or with no way.
+priv fn downhill(tiles: [u8], field: Field, at: u64) -> u64 {
+    if at >= field.cost.len() { return at }
+    let best = at
+    let least = field.cost[at]
+    let here = clamp_i32(at.to_i64(), 0, TILES * TILES - 1)
+    for oy in -1..2i32 {
+        for ox in -1..2i32 {
+            if ox == 0 && oy == 0 { continue }
+            let next = neighbour(tiles, here, ox, oy)
+            if next is .Some(n) {
+                if field.cost[n] < least {
+                    least = field.cost[n]
+                    best = n
+                }
+            }
+        }
+    }
+    best
+}
+
+/// Where a body of radius r at `from` heads next on the way the field holds: the
+/// farthest of the next few tiles it can go straight to. `from` itself when
+/// there is no way.
+pub fn waypoint(tiles: [u8], field: Field, from: Vec2, r: i32) -> Vec2 {
+    let at = tile_of(from.x, from.y)
+    let step = downhill(tiles, field, at)
+    if step == at { return from }
+    let found = from
+    let any = false
+    let along = at
+    for _ in 0..AHEAD {
+        let next = downhill(tiles, field, along)
+        if next == along { break }
+        along = next
+        let middle = tile_middle(along)
+        if clear_line(tiles, from, middle, r) {
+            found = middle
+            any = true
+        }
+    }
+    if any { return found }
+    // Round a corner: first to the middle of its own tile, then on.
+    let own = tile_middle(at)
+    if length(own.x - from.x, own.y - from.y) > WAY_PART / 4 { return own }
+    tile_middle(step)
+}

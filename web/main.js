@@ -2,7 +2,7 @@
 // about the game; facts.js only names what to count.
 import { applyGpu } from './blood-gpu.js';
 import {
-  FACT_SOUND, factFound, loadFailed, pictureHidden, pictureShown, runEnded, runResumed,
+  FACT_DUNGEON_NUMBER, FACT_SOUND, factFound, loadFailed, pictureHidden, pictureShown, runEnded, runResumed,
 } from './facts.js';
 import {
   FACT, RECORD, SOUND, TEXT, joinRecord, keepRecord, newRecord, readFact, readRecord, readSounds, readText, runGap,
@@ -22,6 +22,14 @@ function held(name, fallback, lo, hi) {
 }
 const bodies = held('bodies', 0, 0, 5000);
 const freeze = held('freeze', -1, -1, 3600);
+// The address holds the dungeon's number; anything but a whole number from 1 to
+// 999999 opens number 1. Without one the game opens dungeon 1, and ?arena=1 (or
+// what the checks of the arena ask) opens the arena.
+function dungeonAsked() {
+  const asked = query.get('dungeon');
+  if (asked === null) return ['arena', 'quiet', 'measure', 'worn'].some((name) => query.has(name)) ? 0 : 1;
+  return /^[1-9][0-9]{0,5}$/.test(asked) ? Number(asked) : 1;
+}
 // The picture checks and the measurement ask for a crowd; without that it is
 // the game.
 const play = !query.has('bodies') && !query.has('freeze');
@@ -31,6 +39,15 @@ const flags = (held('reverse', 0, 0, 1) === 1 ? 1 : 0) | (held('glow', 1, 0, 1) 
   | (held('measure', 0, 0, 1) === 1 ? 16 : 0)
   // A find worn from the start, for tools/check-loot.mjs.
   | (held('worn', 0, 0, 12) * 256);
+const dungeon = play ? dungeonAsked() : 0;
+// The seed of a dungeon run, for its fights and finds: the time, unless asked.
+const seed = dungeon === 0 ? 1 : held('seed', Date.now(), 0, Number.MAX_SAFE_INTEGER);
+
+function showAddress(number) {
+  const next = new URL(location.href);
+  next.searchParams.set('dungeon', String(number));
+  history.replaceState(null, '', next);
+}
 
 let running = true;
 // Set when a check takes the drawing over; input is still taken.
@@ -59,7 +76,7 @@ function fail(message, reload = false) {
 // The numbers of the events, as src/web/input.blood reads them.
 const INPUT = {
   down: 1, move: 2, up: 3, dashDown: 4, dashUp: 5, release: 6, hidden: 7, pointerLost: 8,
-  flareDown: 9, flareUp: 10, standDown: 11, standUp: 12, show: 13, sound: 14, calm: 15,
+  flareDown: 9, flareUp: 10, standDown: 11, standUp: 12, show: 13, sound: 14, calm: 15, next: 16, again: 17,
 };
 
 // The samples of every sound, made by Blood once, before anything is drawn.
@@ -127,6 +144,11 @@ function listen(send) {
     event.preventDefault();
     if (!event.repeat) send(INPUT.dashDown, 0, 0);
   });
+  window.addEventListener('keydown', (event) => {
+    if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.code === 'KeyN') send(INPUT.next, 0, 0);
+    if (event.code === 'KeyR') send(INPUT.again, 0, 0);
+  });
   window.addEventListener('keyup', (event) => {
     if (shift(event)) send(INPUT.standUp, 0, 0);
     if (event.code !== 'Space') return;
@@ -164,7 +186,8 @@ async function start() {
     .catch((error) => { throw because('module_failed', error); });
   const game = instance.exports;
   game.__wasm_call_ctors?.();
-  const scene = game.scene_open(1n, bodies, freeze, flags);
+  if (dungeon !== 0) showAddress(dungeon);
+  const scene = game.scene_open(BigInt(seed), bodies, freeze, flags, dungeon);
   const room = game.blood_alloc(ROOM, 16) >>> 0;
   if (scene === 0n || room === 0) throw new Error('The scene could not be opened.');
 
@@ -219,6 +242,7 @@ async function start() {
     unseen = [];
     for (const { code, value } of facts) {
       if (code === FACT_SOUND) sound.set(value === 1);
+      if (code === FACT_DUNGEON_NUMBER) showAddress(value);
       factFound(code, value, done);
     }
     return { blood: between - before, browser: done - between };
@@ -251,6 +275,12 @@ async function start() {
     state,
     record: () => joinRecord(kept),
     context: () => gl ?? canvas.getContext('webgl2'),
+    // For the dungeon's check: a recording played in the picture.
+    play(text) {
+      const bytes = new TextEncoder().encode(text);
+      new Uint8Array(game.memory.buffer, room, bytes.length).set(bytes);
+      return game.scene_play(scene, room, bytes.length) !== 0;
+    },
     // For the fight's check, which gives input to a stopped page (input.blood).
     input: (kind, x, y) => game.scene_input(scene, kind, x, y),
     canvas,

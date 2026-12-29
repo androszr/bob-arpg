@@ -309,8 +309,9 @@ test "the read-out counts the enemies on the picture, and the checks can leave t
     assert numbers[33] <= alive
     assert numbers[42] == alive
     // What the feel adds follows the enemies.
-    // And then the finds: three places, the most life, the ground, the ink.
-    assert numbers.len() == 43 + 5 * s.world.enemies.len() + 12 + 7 + 4 * s.world.loot.ground.len()
+    // And then the finds: three places, the most life, the ground, the ink. And
+    // last the dungeon's seven, all 0 in the arena.
+    assert numbers.len() == 43 + 5 * s.world.enemies.len() + 12 + 7 + 4 * s.world.loot.ground.len() + 7
     s.input(INPUT_SHOW, 1.0, 0.0)
     paint(mut s, 200.0 * 17.0)
     assert s.show == 1

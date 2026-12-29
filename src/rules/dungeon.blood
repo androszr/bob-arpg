@@ -1,0 +1,648 @@
+namespace rules
+
+// One small dungeon from one number (docs/fight.md, "The dungeon"): a great
+// hall in a corner, a walk of rooms from it to the start, one side room, stones
+// in the rooms, three lamps and the sleeping packs. The same number always
+// gives the same place and packs. Fights and finds come from the run's seed.
+
+pub const MOST_NUMBER: u32 = 999999
+/// The sides of the square are cut into this many cells.
+pub const CELLS: i32 = 4
+pub const CELL_TILES: i32 = 10
+
+pub const ROOM_START: u32 = 0
+pub const ROOM_MIDDLE: u32 = 1
+pub const ROOM_SIDE: u32 = 2
+pub const ROOM_HALL: u32 = 3
+
+pub const PIECES: u32 = 8
+pub const HALL_PIECES: u32 = 2
+
+/// The hall holds at least this many; 100 is asked for.
+pub const HALL_ENEMIES: u32 = 120
+priv const PACK_SMALLEST: i32 = 8
+priv const PACK_LARGEST: i32 = 12
+/// No enemy starts, or is put back, closer than this to where Bob stands.
+pub const CLEAR_OF_BOB: i32 = 12288
+/// A lamp lights when Bob is within this and its room holds no living enemy.
+pub const LAMP_REACH: i32 = 2048
+
+priv const TRIES: u32 = 32
+// How far an enemy may stand off the middle of its tile.
+priv const JITTER: i32 = 200
+
+@derive(Copy)
+pub struct Room {
+    /// The cell it starts at, and how many cells it covers each way.
+    pub cx: i32
+    pub cy: i32
+    pub wide: i32
+    pub kind: u32
+    pub piece: u32
+    pub turn: u32
+}
+
+@derive(Copy)
+pub struct Lamp {
+    pub x: i32
+    pub y: i32
+    pub room: u32
+    pub lit: bool
+}
+
+/// Where an enemy started, and in which room; the enemy of number n is at n - 1.
+@derive(Copy)
+pub struct Home {
+    pub x: i32
+    pub y: i32
+    pub room: u32
+}
+
+/// The place, empty with `number` 0 (the arena and the trial scenes). The rooms
+/// are in the order of the way: the start, the middle rooms, the hall, and last
+/// the side room.
+pub struct Dungeon {
+    pub number: u32
+    pub tiles: Vec<u8>
+    pub rooms: Vec<Room>
+    pub lamps: Vec<Lamp>
+    pub homes: Vec<Home>
+    /// The lamp he stands up at.
+    pub last: u32
+    pub finished: bool
+    pub done_at: u32
+    pub falls: u32
+    /// The searches from Bob and from the spot he was sent to (way.blood).
+    pub to_hero: Field
+    pub to_goal: Field
+}
+
+pub fn Dungeon.none() -> Dungeon {
+    Dungeon {
+        number: 0, tiles: [], rooms: [], lamps: [], homes: [], last: 0, finished: false, done_at: 0, falls: 0,
+        to_hero: Field.none(), to_goal: Field.none(),
+    }
+}
+
+/// A number outside 1 to 999,999 is clamped into it.
+pub fn dungeon_number(asked: u64) -> u32 {
+    if asked < 1 { return 1 }
+    if asked > MOST_NUMBER.to_u64() { return MOST_NUMBER }
+    (asked % 1000000).to_u32()
+}
+
+// The stream `k` of a number, for the place and the packs.
+priv fn place_stream(number: u32, k: u64) -> std.rand.Rng {
+    std.rand.seeded(std.rand.splitmix_mix(number.to_u64() * 4 + k))
+}
+
+/// The stream `k` of a run in a dungeon, for the fights and the finds.
+pub fn run_stream(seed: u64, number: u32, k: u64) -> std.rand.Rng {
+    std.rand.seeded(std.rand.splitmix_mix(seed ^ std.rand.splitmix_mix(number.to_u64() * 4 + k)))
+}
+
+// --- the walk ------------------------------------------------------------
+
+// A cell is cy * CELLS + cx.
+priv fn in_hall(cell: i32, hx: i32, hy: i32) -> bool {
+    let cx = cell % CELLS
+    let cy = cell / CELLS
+    cx >= hx && cx < hx + 2 && cy >= hy && cy < hy + 2
+}
+
+priv fn beside(a: i32, b: i32) -> bool {
+    let dx = a % CELLS - b % CELLS
+    let dy = a / CELLS - b / CELLS
+    dx * dx + dy * dy == 1
+}
+
+// The free cells beside `from`, or beside the hall when `from` is below 0.
+priv fn free_beside(from: i32, used: Vec<i32>, hx: i32, hy: i32) -> Vec<i32> {
+    let out: Vec<i32> = []
+    for cell in 0..(CELLS * CELLS) {
+        if in_hall(cell, hx, hy) || used.contains(cell) { continue }
+        let near = if from >= 0 {
+            beside(cell, from)
+        } else {
+            let any = false
+            for other in 0..(CELLS * CELLS) {
+                if in_hall(other, hx, hy) && beside(cell, other) { any = true }
+            }
+            any
+        }
+        if near { out.push(cell) }
+    }
+    out
+}
+
+priv fn pick(mut rng: std.rand.Rng, count: u64) -> u64 {
+    let n = rng.range_i32(0, clamp_i32(count.to_i64(), 1, 1024))
+    clamp_i32(n.to_i64(), 0, 1023).to_u64()
+}
+
+/// The hall's cell, the cells from it to the start (the start last), and the
+/// side room with the cell it hangs off.
+priv struct Walk {
+    hx: i32
+    hy: i32
+    way: Vec<i32>
+    side: i32
+    from: i32
+}
+
+// The fixed walk, for when 32 tries found none.
+priv fn fixed_walk() -> Walk {
+    let way: Vec<i32> = []
+    way.push(2)
+    way.push(3)
+    way.push(7)
+    Walk { hx: 0, hy: 0, way: move way, side: 6, from: 2 }
+}
+
+priv fn try_walk(mut rng: std.rand.Rng) -> Walk {
+    let hx = rng.range_i32(0, 2) * 2
+    let hy = rng.range_i32(0, 2) * 2
+    let middles = rng.range_i32(2, 5)
+    let way: Vec<i32> = []
+    let from: i32 = -1
+    for _ in 0..(middles + 1) {
+        let open = free_beside(from, way, hx, hy)
+        if open.is_empty() { return Walk { hx: hx, hy: hy, way: [], side: -1, from: -1 } }
+        from = open[pick(mut rng, open.len())]
+        way.push(from)
+    }
+    // Every pair of a middle room and a free cell beside it.
+    let parents: Vec<i32> = []
+    let sides: Vec<i32> = []
+    for i in 0..(way.len() - 1) {
+        for cell in free_beside(way[i], way, hx, hy) {
+            parents.push(way[i])
+            sides.push(cell)
+        }
+    }
+    if sides.is_empty() { return Walk { hx: hx, hy: hy, way: [], side: -1, from: -1 } }
+    let chosen = pick(mut rng, sides.len())
+    Walk { hx: hx, hy: hy, way: move way, side: sides[chosen], from: parents[chosen] }
+}
+
+priv fn walk_of(mut rng: std.rand.Rng) -> Walk {
+    for _ in 0..TRIES {
+        let got = try_walk(mut rng)
+        if !got.way.is_empty() { return got }
+    }
+    fixed_walk()
+}
+
+// --- the stones ----------------------------------------------------------
+
+// Whether the piece of a one-cell room has a stone at (x, y), from 0 to 8.
+priv fn piece_stone(piece: u32, x: i32, y: i32) -> bool {
+    let low = x <= 1
+    let high = x >= 7
+    if piece == 1 { return (x == 2 || x == 6) && (y == 2 || y == 6) }
+    if piece == 2 { return (x >= 1 && x <= 2 && y >= 1 && y <= 2) || (x >= 6 && x <= 7 && y >= 6 && y <= 7) }
+    if piece == 3 { return (y == 2 && x <= 2) || (y == 6 && x >= 6) }
+    if piece == 4 {
+        let near = x == 2 || x == 6
+        let next = y == 2 || y == 6
+        return (near && (y == 3 || y == 5)) || (next && (x == 3 || x == 5))
+    }
+    if piece == 5 { return (x == 2 || x == 6) && (y <= 2 || y >= 6) }
+    if piece == 6 { return (low || high) && (y <= 1 || y >= 7) }
+    if piece == 7 {
+        return (x == 1 && y == 1) || (x == 6 && y == 2) || (x == 2 && y == 6) || (x == 7 && y == 7)
+            || (x == 7 && y == 1)
+    }
+    false
+}
+
+// The hall's two large pieces, (x, y) from 0 to 18.
+priv fn hall_stone(piece: u32, x: i32, y: i32) -> bool {
+    if piece == 0 {
+        return ((x >= 5 && x <= 6) || (x >= 12 && x <= 13)) && ((y >= 5 && y <= 6) || (y >= 12 && y <= 13))
+    }
+    (y == 6 || y == 12) && ((x >= 5 && x <= 7) || (x >= 11 && x <= 13))
+}
+
+// --- carving -------------------------------------------------------------
+
+priv fn carve(mut tiles: Vec<u8>, tx: i32, ty: i32, value: u8) {
+    if tx < 1 || ty < 1 || tx > TILES - 2 || ty > TILES - 2 { return }
+    tiles[tile_index(tx, ty)] = value
+}
+
+// The inside of a room, then its stones, turned `turn` quarters.
+priv fn carve_room(mut tiles: Vec<u8>, room: Room) {
+    let size = room.wide * CELL_TILES - 1
+    let left = room.cx * CELL_TILES + 1
+    let top = room.cy * CELL_TILES + 1
+    for y in 0..size {
+        for x in 0..size {
+            carve(mut tiles, left + x, top + y, FLOOR)
+        }
+    }
+    for y in 0..size {
+        for x in 0..size {
+            let stone = if room.kind == ROOM_HALL { hall_stone(room.piece, x, y) } else { piece_stone(room.piece, x, y) }
+            if !stone { continue }
+            let at_x = x
+            let at_y = y
+            for _ in 0..room.turn {
+                let was = at_x
+                at_x = size - 1 - at_y
+                at_y = was
+            }
+            carve(mut tiles, left + at_x, top + at_y, WALL)
+        }
+    }
+}
+
+// A passage three tiles wide between two cells that stand side by side.
+priv fn carve_passage(mut tiles: Vec<u8>, a: i32, b: i32) {
+    let ax = a % CELLS
+    let ay = a / CELLS
+    let bx = b % CELLS
+    let by = b / CELLS
+    for k in 4..7i32 {
+        if ay == by {
+            let line = if ax > bx { ax * CELL_TILES } else { bx * CELL_TILES }
+            // The wall itself and the tile on each side, past any stone.
+            for o in -1..2i32 {
+                carve(mut tiles, line + o, ay * CELL_TILES + k, FLOOR)
+            }
+        } else {
+            let line = if ay > by { ay * CELL_TILES } else { by * CELL_TILES }
+            for o in -1..2i32 {
+                carve(mut tiles, ax * CELL_TILES + k, line + o, FLOOR)
+            }
+        }
+    }
+}
+
+// The tile in the middle of a room, where its lamp stands.
+priv fn room_middle(room: Room) -> Vec2 {
+    let off = if room.wide == 2 { CELL_TILES } else { CELL_TILES / 2 }
+    tile_middle(tile_index(room.cx * CELL_TILES + off, room.cy * CELL_TILES + off))
+}
+
+/// The floor tiles inside a room, in the order of their numbers.
+pub fn room_floor(d: Dungeon, room: u32) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let r = d.rooms[room.to_u64()]
+    let size = r.wide * CELL_TILES - 1
+    for y in 0..size {
+        for x in 0..size {
+            let tx = r.cx * CELL_TILES + 1 + x
+            let ty = r.cy * CELL_TILES + 1 + y
+            if !solid(d.tiles.view_of(), tx, ty) { out.push(tile_index(tx, ty)) }
+        }
+    }
+    out
+}
+
+// --- the packs -----------------------------------------------------------
+
+// One pack in a room, asleep, on the floor at least CLEAR_OF_BOB from where Bob
+// starts. Answers how many came.
+priv fn add_pack(mut world: World, room: u32, pack: u32, start: Vec2) -> u32 {
+    let spots: Vec<u64> = []
+    for tile in room_floor(world.dungeon, room) {
+        let at = tile_middle(tile)
+        if length(at.x - start.x, at.y - start.y) >= CLEAR_OF_BOB + 2 * JITTER { spots.push(tile) }
+    }
+    if spots.is_empty() { return 0 }
+    let size = world.rng_packs.range_i32(PACK_SMALLEST, PACK_LARGEST + 1)
+    // All ants, ants with wasps (1 in 3) or ants with beetles (1 in 5).
+    let mixed = world.rng_packs.range_i32(0, 3)
+    let chosen = pick(mut world.rng_packs, spots.len())
+    let middle = tile_middle(spots[chosen])
+    // The spots nearest the pack's middle first.
+    let keys: Vec<u64> = []
+    for tile in spots {
+        let at = tile_middle(tile)
+        let far = length(at.x - middle.x, at.y - middle.y)
+        keys.push(clamp_i32(far.to_i64(), 0, std.i32.MAX).to_u64() * 4096 + tile)
+    }
+    keys.sort()
+    let came: u32 = 0
+    let next: u64 = 0
+    for _ in 0..size {
+        let kind = if mixed == 1 && world.rng_packs.range_i32(0, 3) == 0 {
+            WASP
+        } else if mixed == 2 && world.rng_packs.range_i32(0, 5) == 0 {
+            BEETLE
+        } else {
+            ANT
+        }
+        let at = tile_middle(keys[next % keys.len()] % 4096)
+        next += 1
+        let off = Vec2 {
+            x: at.x + world.rng_packs.range_i32(-JITTER, JITTER + 1),
+            y: at.y + world.rng_packs.range_i32(-JITTER, JITTER + 1),
+        }
+        let spot = push_out(world.dungeon.tiles.view_of(), off, enemy_radius(kind))
+        let id = add_enemy(mut world, kind, spot.x, spot.y)
+        if id == 0 { break }
+        let i = world.enemies.len() - 1
+        world.enemies[i].pack = pack
+        world.enemies[i].awake = false
+        world.dungeon.homes.push(Home { x: spot.x, y: spot.y, room: room })
+        came += 1
+    }
+    came
+}
+
+// Every room but the start: one pack in a middle room, two in the side room, and
+// in the hall as many as it takes, all of them one pack so that it wakes whole.
+priv fn people(mut world: World, start: Vec2) {
+    let pack: u32 = 0
+    let hall: u32 = 0
+    for i in 0..world.dungeon.rooms.len() {
+        let room = i
+        let id = world.dungeon.rooms[room].kind
+        let n: u32 = if id == ROOM_MIDDLE { 1 } else if id == ROOM_SIDE { 2 } else { 0 }
+        for _ in 0..n {
+            pack += 1
+            let _ = add_pack(mut world, count_u32(room), pack, start)
+        }
+        if id == ROOM_HALL { hall = count_u32(room) }
+    }
+    pack += 1
+    let there: u32 = 0
+    for _ in 0..32u32 {
+        if there >= HALL_ENEMIES { break }
+        there += add_pack(mut world, hall, pack, start)
+    }
+    world.pack_no = pack
+}
+
+/// Makes the place and its packs into `world`, from the number alone.
+priv fn make(mut world: World, number: u32) {
+    let rng = place_stream(number, 0)
+    let walk = walk_of(mut rng)
+    let tiles: Vec<u8> = []
+    for _ in 0..(TILES * TILES) {
+        tiles.push(WALL)
+    }
+    let rooms: Vec<Room> = []
+    let count = walk.way.len()
+    // From the start toward the hall.
+    for k in 0..count {
+        let cell = walk.way[count - 1 - k]
+        rooms.push(Room {
+            cx: cell % CELLS, cy: cell / CELLS, wide: 1, kind: if k == 0 { ROOM_START } else { ROOM_MIDDLE },
+            piece: rng.range_i32(0, 8).to_u32(), turn: rng.range_i32(0, 4).to_u32(),
+        })
+    }
+    rooms.push(Room {
+        cx: walk.hx, cy: walk.hy, wide: 2, kind: ROOM_HALL,
+        piece: rng.range_i32(0, 2).to_u32(), turn: rng.range_i32(0, 4).to_u32(),
+    })
+    rooms.push(Room {
+        cx: walk.side % CELLS, cy: walk.side / CELLS, wide: 1, kind: ROOM_SIDE,
+        piece: rng.range_i32(0, 8).to_u32(), turn: rng.range_i32(0, 4).to_u32(),
+    })
+    for room in rooms {
+        carve_room(mut tiles, room)
+    }
+    for k in 1..count {
+        carve_passage(mut tiles, walk.way[k - 1], walk.way[k])
+    }
+    carve_passage(mut tiles, walk.from, walk.side)
+    // From the first room beside the hall into the hall's own cell.
+    for cell in 0..(CELLS * CELLS) {
+        if in_hall(cell, walk.hx, walk.hy) && beside(cell, walk.way[0]) {
+            carve_passage(mut tiles, cell, walk.way[0])
+            break
+        }
+    }
+    let lamps: Vec<Lamp> = []
+    // The hall is at `count` in the list, the last middle room just before it.
+    let at_start = room_middle(rooms[0])
+    let at_middle = room_middle(rooms[count - 1])
+    let at_hall = room_middle(rooms[count])
+    let last_middle = count_u32(count - 1)
+    let hall = count_u32(count)
+    lamps.push(Lamp { x: at_start.x, y: at_start.y, room: 0, lit: true })
+    lamps.push(Lamp { x: at_middle.x, y: at_middle.y, room: last_middle, lit: false })
+    lamps.push(Lamp { x: at_hall.x, y: at_hall.y, room: hall, lit: false })
+    let d = Dungeon.none()
+    d.number = number
+    d.tiles = move tiles
+    d.rooms = move rooms
+    d.lamps = move lamps
+    world.dungeon = move d
+    world.rng_packs = place_stream(number, 1)
+    people(mut world, at_start)
+}
+
+// A room's or a lamp's place in its list.
+priv fn count_u32(n: u64) -> u32 {
+    clamp_i32(n.to_i64(), 0, 15).to_u32()
+}
+
+// --- starting a run ------------------------------------------------------
+
+/// Bob at the first lamp of the dungeon of `number`, with no finds. The seed is
+/// the run's: it decides the fights and the finds, never the place.
+pub fn start_dungeon(seed: u64, number: u32) -> World {
+    let world = start(seed, 0)
+    let held = dungeon_number(number.to_u64())
+    make(mut world, held)
+    let lamp = world.dungeon.lamps[0]
+    world.players.push(Player.at(lamp.x, lamp.y))
+    world.start_x = lamp.x
+    world.start_y = lamp.y
+    world.rng_fight = run_stream(seed, held, 2)
+    world
+}
+
+/// The dungeon as it is played: with finds.
+pub fn start_dungeon_loot(seed: u64, number: u32) -> World {
+    let world = start_dungeon(seed, number)
+    loot_on(mut world)
+    world
+}
+
+/// With the find `no` worn from the start, for tools/check-dungeon.mjs.
+pub fn start_dungeon_worn(seed: u64, number: u32, no: u32) -> World {
+    let world = start_dungeon_loot(seed, number)
+    if no >= 1 && no <= FINDS { wear(mut world, no, roll_low(no)) }
+    world
+}
+
+// How many stand in the hall for a measurement.
+priv const MEASURE_HALL: u32 = 200
+
+/// Bob in the middle of the full hall, for tools/check-dungeon.mjs: all of it
+/// awake, two in three too tough to fall and no blow reaching him, with every
+/// move change on. Never a run that is played or recorded.
+pub fn start_dungeon_measure(seed: u64, number: u32) -> World {
+    let world = start_dungeon_loot(seed, number)
+    loot_every(mut world)
+    let lamp = world.dungeon.lamps[2]
+    world.players[0] = Player.at(lamp.x, lamp.y)
+    world.players[0].hurt_wait = 1000000000
+    let rng = stream(seed, 4)
+    let near: Vec<u64> = []
+    for tile in room_floor(world.dungeon, lamp.room) {
+        let at = tile_middle(tile)
+        let far = length(at.x - lamp.x, at.y - lamp.y)
+        if far >= 2 * UNIT && far <= 8 * UNIT { near.push(tile) }
+    }
+    let there: u32 = 0
+    for i in 0..world.enemies.len() {
+        if world.dungeon.homes[i].room != lamp.room { continue }
+        let spot = pick(mut rng, near.len())
+        let at = tile_middle(near[spot])
+        world.enemies[i].x = at.x
+        world.enemies[i].y = at.y
+        world.enemies[i].prev_x = at.x
+        world.enemies[i].prev_y = at.y
+        world.enemies[i].awake = true
+        there += 1
+    }
+    let pack = world.pack_no
+    for _ in there..MEASURE_HALL {
+        let spot = pick(mut rng, near.len())
+        let at = tile_middle(near[spot])
+        let id = add_enemy(mut world, ANT, at.x, at.y)
+        if id == 0 { break }
+        world.enemies[world.enemies.len() - 1].pack = pack
+        world.dungeon.homes.push(Home { x: at.x, y: at.y, room: lamp.room })
+    }
+    for i in 0..world.enemies.len() {
+        if i % 3 != 0 && world.enemies[i].awake { world.enemies[i].life = 1000000 }
+    }
+    world
+}
+
+// --- lamps and coming back ------------------------------------------------
+
+/// Whether any living enemy started in this room.
+pub fn room_held(world: World, room: u32) -> bool {
+    for e in world.enemies {
+        if e.life > 0 && home_of(world.dungeon, e.id).room == room { return true }
+    }
+    false
+}
+
+pub fn home_of(d: Dungeon, id: u32) -> Home {
+    let at = id.to_u64()
+    if at == 0 || at > d.homes.len() { return Home { x: 0, y: 0, room: 0 } }
+    d.homes[at - 1]
+}
+
+/// Lights a lamp Bob has come to, fills his life and, at the hall's, ends the
+/// run. A fall on the same tick still counts.
+pub fn lamps(mut world: World) {
+    if world.dungeon.number == 0 || world.dungeon.finished { return }
+    let p = world.players[0]
+    if p.down && p.down_for != 0 { return }
+    for i in 0..world.dungeon.lamps.len() {
+        let lamp = world.dungeon.lamps[i]
+        if lamp.lit || length(p.x - lamp.x, p.y - lamp.y) > LAMP_REACH || room_held(world, lamp.room) { continue }
+        world.dungeon.lamps[i].lit = true
+        world.dungeon.last = count_u32(i)
+        world.start_x = lamp.x
+        world.start_y = lamp.y
+        if !p.down {
+            world.players[0].life = most_life(world)
+        }
+        tell(mut world, Event.of(LIT, count_u32(i), lamp.x, lamp.y, 0, 0))
+        if i + 1 == world.dungeon.lamps.len() {
+            world.dungeon.finished = true
+            world.dungeon.done_at = world.tick
+            tell(mut world, Event.of(DONE, 0, lamp.x, lamp.y, 0, 0))
+        }
+    }
+}
+
+/// Every living enemy goes back to its start, asleep, keeping its hurt. One
+/// whose start is near the lamp Bob stands at goes to the nearest floor of its
+/// room that is clear of it.
+pub fn send_home(mut world: World) {
+    let bob = Vec2 { x: world.start_x, y: world.start_y }
+    for i in 0..world.enemies.len() {
+        let e = world.enemies[i]
+        let home = home_of(world.dungeon, e.id)
+        let spot = Vec2 { x: home.x, y: home.y }
+        if length(spot.x - bob.x, spot.y - bob.y) < CLEAR_OF_BOB {
+            let least: i32 = std.i32.MAX
+            for tile in room_floor(world.dungeon, home.room) {
+                let at = tile_middle(tile)
+                if length(at.x - bob.x, at.y - bob.y) < CLEAR_OF_BOB { continue }
+                let far = length(at.x - home.x, at.y - home.y)
+                if far < least {
+                    least = far
+                    spot = at
+                }
+            }
+        }
+        e.x = spot.x
+        e.y = spot.y
+        e.prev_x = spot.x
+        e.prev_y = spot.y
+        e.vel_x = 0
+        e.vel_y = 0
+        e.state = COMING
+        e.timer = 0
+        e.charging = false
+        e.charge_hit = false
+        e.rest = 0
+        e.charge_rest = 0
+        e.stagger = 0
+        e.flash = 0
+        e.awake = false
+        world.enemies[i] = e
+    }
+}
+
+/// One number for the place alone: its tiles, rooms, lamps and where the packs
+/// start. The same dungeon number always gives the same one.
+pub fn place_print(d: Dungeon) -> u64 {
+    let h = tiles_print(d)
+    for room in d.rooms {
+        h = fold(h, (room.cx * 100 + room.cy).to_i64())
+        h = fold(h, (room.kind.to_u64() * 10000 + room.piece.to_u64() * 100 + room.turn.to_u64()).to_i64())
+    }
+    for lamp in d.lamps {
+        h = fold(h, lamp.x.to_i64() * 100000 + lamp.y.to_i64())
+    }
+    for home in d.homes {
+        h = fold(h, home.x.to_i64() * 100000 + home.y.to_i64())
+    }
+    h
+}
+
+/// The tiles alone, for comparing two layouts.
+pub fn tiles_print(d: Dungeon) -> u64 {
+    let h: u64 = d.number.to_u64() * 0
+    let part: i64 = 0
+    for i in 0..d.tiles.len() {
+        part = part * 2 + d.tiles[i].to_u64().to_i64()
+        if i % 32 == 31 {
+            h = fold(h, part)
+            part = 0
+        }
+    }
+    h
+}
+
+@overflow(wrap)
+priv fn fold(h: u64, v: i64) -> u64 {
+    std.rand.splitmix_mix(h * 31 + v.to_u64() + std.rand.SPLITMIX_GAMMA)
+}
+
+/// The state of a run folded into its fingerprint; only with a dungeon on.
+pub fn fingerprint_dungeon(from: u64, d: Dungeon) -> u64 {
+    let h = fold(from, d.number.to_u64().to_i64())
+    h = fold(h, place_print(d).to_i64())
+    for lamp in d.lamps {
+        h = fold(h, if lamp.lit { 1 } else { 0 })
+    }
+    h = fold(h, d.last.to_u64().to_i64())
+    h = fold(h, if d.finished { 1 } else { 0 })
+    h = fold(h, d.done_at.to_u64().to_i64())
+    fold(h, d.falls.to_u64().to_i64())
+}

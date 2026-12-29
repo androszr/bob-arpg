@@ -4,6 +4,7 @@
 const LINE = 0;
 const LIST = 1;
 const NAMES = 2;
+const SUMMARY = 3;
 
 const lines = (text) => text.split('\n').filter((line) => line !== '');
 
@@ -20,6 +21,10 @@ export function showText({ slot, text }) {
     at.hidden = text === '';
   } else if (slot === LIST) {
     document.getElementById('finds').replaceChildren(...lines(text).map((line) => entry('li', line)));
+  } else if (slot === SUMMARY) {
+    const at = document.getElementById('summary');
+    at.textContent = text;
+    at.hidden = text === '';
   } else if (slot === NAMES) {
     // Each line is the place on the canvas, then the name.
     document.getElementById('names').replaceChildren(...lines(text).map((line) => {

@@ -1,0 +1,207 @@
+namespace rules
+
+// Falling and coming back in a dungeon (docs/fight.md, F27, F28 and F40).
+
+priv fn armed(number: u32) -> World {
+    start_dungeon_worn(1, number, WHETSTONE)
+}
+
+// Brings him down between two ticks.
+priv fn fell(mut w: World) {
+    w.players[0].unharmed = 0
+    w.players[0].hurt_wait = 0
+    strike_hero(mut w, 100000)
+}
+
+// Ticks until he is in control again.
+priv fn back(mut w: World) -> u32 {
+    let none: Vec<Order> = []
+    for i in 1..1000u32 {
+        step(mut w, none)
+        if count_of(w, BACK) == 1 { return i }
+    }
+    1000
+}
+
+priv fn alive_in(w: World, room: u32) -> u32 {
+    let n: u32 = 0
+    for e in w.enemies {
+        if home_of(w.dungeon, e.id).room == room { n += 1 }
+    }
+    n
+}
+
+test "he is in control again within a second of the last blow" {
+    let w = armed(1)
+    fell(mut w)
+    assert w.players[0].down
+    let ticks = back(mut w)
+    assert ticks == CONTROL_AT
+    // The limit of the plan: two seconds.
+    assert ticks <= 2 * TICKS_PER_SECOND
+}
+
+test "a button still held moves him at once" {
+    let w = armed(1)
+    fell(mut w)
+    let order = Order.to(w.players[0].x + 3000, w.players[0].y)
+    order.held = true
+    let orders: Vec<Order> = []
+    orders.push(order)
+    step(mut w, orders)
+    let at = w.players[0].x
+    let _ = back(mut w)
+    assert w.players[0].running
+    idle(mut w, 1)
+    assert w.players[0].x != at
+}
+
+test "before any second lamp he returns to the first, with finds and the fallen" {
+    let w = armed(2)
+    let first = w.dungeon.lamps[0]
+    let side = clamp_i32(w.dungeon.rooms.len().to_i64(), 1, 15).to_u32() - 1
+    empty_room(mut w, side)
+    let left = w.enemies.len()
+    w.players[0].x = w.dungeon.lamps[1].x
+    w.players[0].y = w.dungeon.lamps[1].y
+    w.players[0].tide = 500
+    fell(mut w)
+    let _ = back(mut w)
+    let p = w.players[0]
+    assert p.x == first.x && p.y == first.y
+    assert p.life == HERO_LIFE
+    assert p.tide == 0
+    assert w.loot.worn[BLADE].no == WHETSTONE
+    assert w.enemies.len() == left
+    assert alive_in(w, side) == 0
+    assert w.dungeon.falls == 1
+}
+
+test "he returns to the last lit lamp, twice in a row" {
+    let w = armed(2)
+    empty_room(mut w, w.dungeon.lamps[1].room)
+    stand_at(mut w, 1)
+    w.players[0].unharmed = 1000
+    idle(mut w, 1)
+    assert w.dungeon.lamps[1].lit
+    let lamp = w.dungeon.lamps[1]
+    for n in 1..3u32 {
+        w.players[0].x = w.dungeon.lamps[0].x
+        w.players[0].y = w.dungeon.lamps[0].y
+        fell(mut w)
+        let _ = back(mut w)
+        assert w.players[0].x == lamp.x && w.players[0].y == lamp.y
+        assert w.dungeon.falls == n
+    }
+}
+
+test "numbers 1 to 1,000: a fall at each lamp puts the living home and clear of it" {
+    let bad: u32 = 0
+    for number in 1..1001u32 {
+        let w = start_dungeon(1, number)
+        for i in 0..w.enemies.len() {
+            w.enemies[i].awake = true
+            w.enemies[i].life = 1
+            w.enemies[i].state = STRIKING
+        }
+        for at in 0..2u64 {
+            let lamp = w.dungeon.lamps[at]
+            w.start_x = lamp.x
+            w.start_y = lamp.y
+            // A lamp lights only when its room is empty.
+            empty_room(mut w, lamp.room)
+            send_home(mut w)
+            for e in w.enemies {
+                let home = home_of(w.dungeon, e.id)
+                let room = w.dungeon.rooms[home.room.to_u64()]
+                let tx = e.x / UNIT
+                let ty = e.y / UNIT
+                let inside = tx > room.cx * CELL_TILES && tx < (room.cx + room.wide) * CELL_TILES
+                    && ty > room.cy * CELL_TILES && ty < (room.cy + room.wide) * CELL_TILES
+                let near = length(e.x - lamp.x, e.y - lamp.y) < CLEAR_OF_BOB
+                if bad == 0 && (e.awake || near || !inside || e.state != COMING || e.life != 1) { bad = number }
+            }
+        }
+    }
+    assert bad == 0
+}
+
+// An ant beside him whose blow lands on the next tick.
+priv fn ready_blow(mut w: World) {
+    let p = w.players[0]
+    let _ = add_enemy(mut w, ANT, p.x + 900, p.y)
+    let i = w.enemies.len() - 1
+    w.dungeon.homes.push(Home { x: p.x + 900, y: p.y, room: 0 })
+    w.enemies[i].state = WARNING
+    w.enemies[i].timer = 1
+}
+
+// Whether a blow hurts `after` ticks after a fall, with a sweep first at the
+// tick `sweeps` when that is not 0.
+priv fn hurt_after(after: u32, sweeps: u32) -> bool {
+    let w = start_dungeon(1, 1)
+    w.enemies.clear()
+    w.dungeon.homes.clear()
+    fell(mut w)
+    let none: Vec<Order> = []
+    for i in 1..after {
+        if i == sweeps {
+            let p = w.players[0]
+            let order = Order.to(p.x + 2000, p.y)
+            order.held = true
+            order.stand = true
+            let orders: Vec<Order> = []
+            orders.push(order)
+            step(mut w, orders)
+        } else if sweeps != 0 && i == sweeps + 1 {
+            let p = w.players[0]
+            let orders: Vec<Order> = []
+            orders.push(Order.to(p.x, p.y))
+            step(mut w, orders)
+        } else {
+            step(mut w, none)
+        }
+    }
+    let life = w.players[0].life
+    ready_blow(mut w)
+    step(mut w, none)
+    w.players[0].life < life
+}
+
+test "unharmed for a second after standing, and no longer" {
+    assert !hurt_after(20, 0)
+    assert !hurt_after(100, 0)
+    assert !hurt_after(119, 0)
+    assert hurt_after(121, 0)
+    // His own sweep ends it early.
+    assert hurt_after(100, 70)
+}
+
+test "a fall on the tick the last lamp lights counts as finished" {
+    let w = start_dungeon(1, 3)
+    empty_room(mut w, w.dungeon.lamps[2].room)
+    stand_at(mut w, 2)
+    w.players[0].unharmed = 0
+    w.players[0].life = 1
+    ready_blow(mut w)
+    idle(mut w, 1)
+    assert w.players[0].down
+    assert w.dungeon.finished
+    assert w.dungeon.falls == 1
+}
+
+test "after the finish no blow lands" {
+    let w = start_dungeon(1, 3)
+    w.dungeon.finished = true
+    fell(mut w)
+    assert w.players[0].life == HERO_LIFE
+    assert !w.players[0].down
+}
+
+test "a fall in the arena still starts it again" {
+    let w = start_loot(1)
+    fell(mut w)
+    let _ = back(mut w)
+    assert w.players[0].x == ARENA / 2
+    assert w.dungeon.number == 0
+}

@@ -93,6 +93,11 @@ changing code; its rules `R1` onwards name the check for each.
   `build/loot-check/`; `smooth` is the feel check's run, whose arena now has 6
   finds lying and every move change on. `?worn=<number>` starts the arena with
   that find worn.
+- **Dungeon check.** `node tools/check-dungeon.mjs play | fall | smooth |
+  events`, by hand. `play` shows that a number always gives the same place and
+  saves pictures in `build/dungeon-check/`; `fall` times the return after a fall;
+  `smooth` is the feel check's run in a full great hall
+  (`?dungeon=1&measure=1`).
 - **No online build, on purpose.** If a Dark Army resync brings
   `.github/workflows/` back, remove it again.
 - **Planning check.** The preflight still holds template checks about money and

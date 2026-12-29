@@ -414,6 +414,21 @@ enemy counts are in range.
 bounded tries. It should take no more than the rules' share of a picture, 2.0 ms
 (a target, to be timed in step 12).
 
+Choices made while building step 12 (each cheap to change):
+
+- The tiles are 1 m, and walls stand on the outer border and on the lines at 10,
+  20 and 30 m.
+- Packs are of 8 to 12. The hall's packs wake as one.
+- Walls stop the sweep, the flare and Bob's tongue, as well as bodies and
+  dashes. An enemy with a wall between it and Bob walks round and does not warn.
+- No champions are built yet.
+- In the picture a wall on the camera's side of Bob and within 6.5 m of him sinks
+  to 0.2 m. Only walls within 22 m of where the camera looks are drawn. A lamp's
+  post stands 1.2 m behind its spot, so it does not hide Bob.
+- The page opens dungeon 1; `?dungeon=<number>` opens another and `?arena=1` the
+  arena. After the finish, `N` goes to the next number and `R` plays the same one
+  again, both without finds.
+
 ## Finds
 
 Three ranks with our own names: **Pebble** (lowest), **Shell** (middle),

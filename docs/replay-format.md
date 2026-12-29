@@ -23,6 +23,7 @@ native program in `tools/replay/` and the browser file) and
 | `bodies` | whole number up to 5,000 | yes | how many bodies start |
 | `heap` | true or false | no, `false` | every body starts on one spot |
 | `loot` | true or false | no, `false` | finds drop and are taken. Left out, the run has none, and its state, chances and fingerprints are those of before there were finds |
+| `dungeon` | whole number 1 to 999,999 | no, 0 | the number of the dungeon played, with `scene` `arena` (another scene with it is refused). 0 or left out is no dungeon: the state and fingerprints are those of before there were dungeons. A number above the range is clamped into it |
 | `inputs` | list of `{tick, x, y, …}` (below) | no, empty | what was asked, in tick order, only at ticks where something changed |
 | `expect` | list of `{tick, fingerprint}` | no, empty | the fingerprint after `tick` steps, in tick order |
 

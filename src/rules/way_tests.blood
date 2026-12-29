@@ -1,0 +1,205 @@
+namespace rules
+
+// The way round walls (way.blood), on a bare floor with walls drawn here.
+
+priv fn bare() -> World {
+    let w = start_dungeon(1, 1)
+    w.enemies.clear()
+    w.dungeon.homes.clear()
+    for ty in 0..TILES {
+        for tx in 0..TILES {
+            let edge = tx == 0 || ty == 0 || tx == TILES - 1 || ty == TILES - 1
+            w.dungeon.tiles[tile_index(tx, ty)] = if edge { WALL } else { FLOOR }
+        }
+    }
+    // The lamps are of the old place; put them out of the way.
+    for i in 0..w.dungeon.lamps.len() {
+        w.dungeon.lamps[i].x = -100000
+    }
+    w
+}
+
+priv fn wall(mut w: World, tx: i32, ty: i32) {
+    w.dungeon.tiles[tile_index(tx, ty)] = WALL
+}
+
+priv fn put_hero(mut w: World, x: i32, y: i32) {
+    w.players[0] = Player.at(x, y)
+    w.players[0].unharmed = 100000
+}
+
+priv fn mid(t: i32) -> i32 {
+    t * UNIT + UNIT / 2
+}
+
+// A U open to the south, with its bottom between the two.
+priv fn cup(mut w: World) {
+    for tx in 10..21i32 {
+        wall(mut w, tx, 15)
+    }
+    for ty in 15..23i32 {
+        wall(mut w, 10, ty)
+        wall(mut w, 20, ty)
+    }
+}
+
+priv fn clear_of_walls(w: World, x: i32, y: i32, r: i32) -> bool {
+    let held = push_out(w.dungeon.tiles.view_of(), Vec2 { x: x, y: y }, r)
+    length(held.x - x, held.y - y) <= 3
+}
+
+test "an enemy behind a U-shaped wall reaches Bob" {
+    let w = bare()
+    cup(mut w)
+    put_hero(mut w, mid(15), mid(19))
+    let _ = add_enemy(mut w, ANT, mid(15), mid(9))
+    let reached_him = false
+    for _ in 0..600u32 {
+        idle(mut w, 1)
+        let e = w.enemies[0]
+        assert clear_of_walls(w, e.x, e.y, enemy_radius(ANT))
+        if length(e.x - w.players[0].x, e.y - w.players[0].y) < 1500 { reached_him = true }
+    }
+    assert reached_him
+}
+
+test "a click behind a wall is reached" {
+    let w = bare()
+    cup(mut w)
+    put_hero(mut w, mid(15), mid(19))
+    once(mut w, Order.to(mid(15), mid(9)))
+    for _ in 0..600u32 {
+        idle(mut w, 1)
+        assert clear_of_walls(w, w.players[0].x, w.players[0].y, HERO_RADIUS)
+    }
+    assert w.players[0].x == mid(15) && w.players[0].y == mid(9)
+    assert !w.players[0].running
+}
+
+test "a click on a wall goes to the nearest floor" {
+    let w = bare()
+    cup(mut w)
+    put_hero(mut w, mid(15), mid(11))
+    once(mut w, Order.to(mid(15), 15 * UNIT + 100))
+    idle(mut w, 200)
+    let p = w.players[0]
+    assert p.x == mid(15)
+    assert p.y == 15 * UNIT - HERO_RADIUS
+    assert !p.running
+}
+
+test "5,000 dashes at the highest speed never end in a wall" {
+    let w = start_dungeon(1, 1)
+    w.enemies.clear()
+    // The longest dash a number can be turned to.
+    w.tune.dash_ticks = 16
+    w.players[0].unharmed = 1000000
+    let rng = std.rand.seeded(11)
+    let bad: u32 = 0
+    for n in 0..5000u32 {
+        let p = w.players[0]
+        let order = Order.to(p.x, p.y)
+        order.stay = true
+        order.dash = true
+        order.aim_x = p.x + rng.range_i32(-4096, 4097)
+        order.aim_y = p.y + rng.range_i32(-4096, 4097)
+        once(mut w, order)
+        for _ in 0..30u32 {
+            idle(mut w, 1)
+            if !clear_of_walls(w, w.players[0].x, w.players[0].y, HERO_RADIUS) { bad += 1 }
+        }
+        // Now and then from another room.
+        if n % 100 == 99 {
+            let lamp = w.dungeon.lamps[(n / 100 % 3).to_u64()]
+            w.players[0].x = lamp.x
+            w.players[0].y = lamp.y
+            w.players[0].dash_left = 0
+        }
+    }
+    assert bad == 0
+}
+
+test "a dash does not pass through a wall" {
+    let w = bare()
+    for ty in 1..(TILES - 1) {
+        wall(mut w, 20, ty)
+    }
+    put_hero(mut w, mid(18), mid(10))
+    w.tune.dash_ticks = 16
+    let order = Order.to(0, 0)
+    order.stay = true
+    order.dash = true
+    order.aim_x = mid(30)
+    order.aim_y = mid(10)
+    once(mut w, order)
+    idle(mut w, 30)
+    assert w.players[0].x == 20 * UNIT - HERO_RADIUS
+}
+
+test "a wall stops a sweep" {
+    let w = bare()
+    for ty in 1..(TILES - 1) {
+        wall(mut w, 20, ty)
+    }
+    put_hero(mut w, 20 * UNIT - HERO_RADIUS, mid(10))
+    let _ = add_enemy(mut w, ANT, 21 * UNIT + 400, mid(10))
+    w.enemies[0].stagger = 100000
+    w.enemies[0].rest = 100000
+    let order = Order.to(mid(30), mid(10))
+    order.held = true
+    order.stand = true
+    once(mut w, order)
+    idle(mut w, 30)
+    assert w.enemies[0].life == enemy_life(ANT)
+}
+
+// Dungeon `number` with Bob standing at one spot and one enemy at another: the
+// ticks until it is within reach of him, or `most` when it never is.
+priv fn ticks_to_reach(number: u32, kind: u32, from: Vec2, hero: Vec2, most: u32) -> u32 {
+    let w = start_dungeon(1, number)
+    w.enemies.clear()
+    w.dungeon.homes.clear()
+    for i in 0..w.dungeon.lamps.len() {
+        w.dungeon.lamps[i].x = -100000
+    }
+    put_hero(mut w, hero.x, hero.y)
+    let _ = add_enemy(mut w, kind, from.x, from.y)
+    let near = HERO_RADIUS + enemy_radius(kind) + 1100
+    for tick in 0..most {
+        idle(mut w, 1)
+        let e = w.enemies[0]
+        if length(e.x - hero.x, e.y - hero.y) <= near && sees(w.dungeon, e.x, e.y, hero.x, hero.y) { return tick }
+    }
+    most
+}
+
+test "a beetle is not pinned on a corner: three spots where it was" {
+    assert ticks_to_reach(1, BEETLE, Vec2 { x: 24942, y: 15721 }, Vec2 { x: 10062, y: 34864 }, 2400) < 2400
+    assert ticks_to_reach(25, BEETLE, Vec2 { x: 29347, y: 36288 }, Vec2 { x: 15188, y: 39229 }, 2400) < 2400
+    assert ticks_to_reach(116, BEETLE, Vec2 { x: 14849, y: 32215 }, Vec2 { x: 3406, y: 33361 }, 2400) < 2400
+}
+
+priv fn some_floor(tiles: [u8], mut rng: std.rand.Rng, r: i32) -> Vec2 {
+    for _ in 0..10000u32 {
+        let x = rng.range_i32(0, ARENA)
+        let y = rng.range_i32(0, ARENA)
+        if solid(tiles, x / UNIT, y / UNIT) { continue }
+        return push_out(tiles, Vec2 { x: x, y: y }, r)
+    }
+    Vec2 { x: 0, y: 0 }
+}
+
+test "from any spot to any spot an enemy reaches a standing Bob, numbers 1 to 300" {
+    let kinds = [ANT, BEETLE, WASP]
+    for number in 1..301u32 {
+        let tiles = start_dungeon(1, number).dungeon.tiles
+        let rng = std.rand.seeded(number.to_u64())
+        for n in 0..6u32 {
+            let kind = kinds[(n % 3).to_u64()]
+            let from = some_floor(tiles.view_of(), mut rng, enemy_radius(kind))
+            let hero = some_floor(tiles.view_of(), mut rng, HERO_RADIUS)
+            let took = ticks_to_reach(number, kind, from, hero, 3000)
+            assert took < 3000
+        }
+    }
+}

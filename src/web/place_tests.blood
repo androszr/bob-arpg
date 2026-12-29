@@ -1,0 +1,85 @@
+namespace game
+
+// The dungeon as the app shows it: the walls that sink, the words at the end,
+// the keys that go on, and a recording played back.
+
+priv fn in_dungeon(number: u32) -> Scene {
+    let s = open_scene(1, 0, -1, false, true, true, false)
+    s.open_dungeon(number, 0, false)
+    s
+}
+
+test "a wall between the camera and Bob sinks, and one behind him stands" {
+    let near_x = std.f32.sin(YAW) * 2.0
+    let near_z = std.f32.cos(YAW) * 2.0
+    assert wall_sink(near_x, near_z, 0.0, 0.0) == WALL_HIGH - WALL_LOW
+    assert wall_sink(-near_x, -near_z, 0.0, 0.0) == 0.0
+    assert wall_sink(near_x * 6.0, near_z * 6.0, 0.0, 0.0) == 0.0
+}
+
+test "the closing words hold the number, the time, falls, kills and finds" {
+    let text = summary(7, 3900, 2, 180, 3)
+    assert text.starts_with("Dungeon 7 finished\nTime 1:05\nFalls 2\nKills 180\nFinds 3\n")
+    assert text.contains("N: next dungeon")
+    assert text.contains("R: this one again")
+}
+
+test "N and R do nothing until the dungeon is finished, then start anew without finds" {
+    let s = in_dungeon(5)
+    paint(mut s, 0.0)
+    s.input(INPUT_NEXT, 0.0, 0.0)
+    assert s.world.dungeon.number == 5
+    s.world.dungeon.finished = true
+    s.kills = 9
+    s.input(INPUT_NEXT, 0.0, 0.0)
+    assert s.world.dungeon.number == 6
+    assert !s.world.dungeon.finished
+    assert s.world.tick == 0
+    assert s.kills == 0
+    for w in s.world.loot.worn {
+        assert w.no == 0
+    }
+    s.world.dungeon.finished = true
+    s.input(INPUT_AGAIN, 0.0, 0.0)
+    assert s.world.dungeon.number == 6
+    assert !s.world.dungeon.finished
+}
+
+test "a number outside the range opens one inside it, and past the last comes the first" {
+    assert in_dungeon(4000000000).world.dungeon.number == 999999
+    let s = in_dungeon(999999)
+    s.world.dungeon.finished = true
+    s.input(INPUT_NEXT, 0.0, 0.0)
+    assert s.world.dungeon.number == 1
+}
+
+test "a recording of a dungeon plays in the picture" {
+    let text = r#"{"format":1,"scene":"arena","content":"fight-1","seed":"1","bodies":0,"ticks":60,"dungeon":1,"loot":true,"inputs":[{"tick":0,"x":0,"y":0,"held":true}]}"#
+    let s = in_dungeon(3)
+    paint(mut s, 0.0)
+    assert s.play_back(std.bytes.of_str(text).view_of())
+    assert s.world.dungeon.number == 1
+    let hero = s.world.players[0]
+    for i in 1..30u32 {
+        paint(mut s, i.to_f64() * 17.0)
+    }
+    assert s.world.tick > 0
+    assert s.world.players[0].x != hero.x || s.world.players[0].y != hero.y
+}
+
+test "a recording of the arena is not played back" {
+    let s = in_dungeon(1)
+    assert !s.play_back(std.bytes.of_str(r#"{"format":1,"seed":"4","bodies":0,"ticks":5}"#).view_of())
+}
+
+test "the closing words keep the counts of the finish" {
+    let s = in_dungeon(5)
+    paint(mut s, 0.0)
+    s.world.dungeon.finished = true
+    s.end_kills = 12
+    s.end_finds = 2
+    s.kills = 40
+    s.taken = 7
+    paint(mut s, 17.0)
+    assert s.said_end.contains("Kills 12\nFinds 2\n")
+}

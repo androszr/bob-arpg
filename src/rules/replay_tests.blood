@@ -260,3 +260,46 @@ test "the death recording falls, gets up and fights on" {
         assert t.falls_after_rising > 0
     }
 }
+
+test "the three dungeon recordings" {
+    provide { std.sys.Host } {
+        assert matches("replays/dungeon-1.json")
+        assert matches("replays/dungeon-2.json")
+        assert matches("replays/dungeon-3.json")
+    }
+}
+
+// Where a recording of the game leaves the world.
+priv fn played_out(path: str) -> bool needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => Vec.new<u8>() }
+    if bytes.is_empty() { return false }
+    let file = read(bytes) catch { ReplayError { .. } => Recording.empty() }
+    if file.ticks == 0 { return false }
+    let world = begin(file) catch { ReplayError { .. } => start(1, 0) }
+    let orders: Vec<Order> = []
+    let next: u64 = 0
+    for tick in 0..file.ticks {
+        next = orders_at(file, tick, next, mut orders)
+        step(mut world, orders)
+    }
+    world.dungeon.finished
+}
+
+test "each dungeon recording reaches the last lamp, the second after a fall" {
+    provide { std.sys.Host } {
+        assert played_out("replays/dungeon-1.json")
+        assert played_out("replays/dungeon-2.json")
+        assert played_out("replays/dungeon-3.json")
+    }
+}
+
+test "a dungeon goes with the arena alone" {
+    assert refusal(r#"{"format":1,"seed":"4","bodies":0,"ticks":5,"scene":"run","content":"fight-1","dungeon":2}"#) != ""
+    assert refusal(r#"{"format":1,"seed":"4","bodies":0,"ticks":5,"scene":"arena","content":"fight-1","dungeon":2}"#) == ""
+}
+
+test "without the key the arena is what it was" {
+    let plain = r#"{"format":1,"seed":"4","bodies":0,"ticks":5,"scene":"arena","content":"fight-1"}"#
+    let zero = r#"{"format":1,"seed":"4","bodies":0,"ticks":5,"scene":"arena","content":"fight-1","dungeon":0}"#
+    assert last_print(plain) == last_print(zero)
+}

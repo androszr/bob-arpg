@@ -1,0 +1,171 @@
+namespace rules
+
+// A machine player, only in the tests: it looks at the world and answers with
+// the inputs a person could give with the mouse and the keys. It heads for the
+// next lamp, attacks what it sees, flares in a press and dashes out of one. The
+// recordings replays/dungeon-*.json were made from it.
+
+priv const DECIDE: u32 = 6
+priv const SEEN: i32 = 9216
+
+priv struct Walker {
+    /// The last order given, to say nothing while nothing changes.
+    x: i32
+    y: i32
+    held: bool
+    foe: u32
+    /// Stands still once, among enemies, until it has fallen.
+    drop: bool
+    standing: bool
+}
+
+priv fn Walker.new(drop: bool) -> Walker {
+    Walker { x: -1, y: -1, held: false, foe: 0, drop: drop, standing: false }
+}
+
+priv fn near_count(w: World, far: i32) -> u32 {
+    let p = w.players[0]
+    let n: u32 = 0
+    for e in w.enemies {
+        if length(e.x - p.x, e.y - p.y) <= far { n += 1 }
+    }
+    n
+}
+
+// The place in the list of the nearest enemy he sees; the count when none.
+priv fn nearest_seen(w: World) -> u64 {
+    let p = w.players[0]
+    let best = w.enemies.len()
+    let least = SEEN
+    for i in 0..w.enemies.len() {
+        let e = w.enemies[i]
+        let far = length(e.x - p.x, e.y - p.y)
+        if far < least && sees(w.dungeon, p.x, p.y, e.x, e.y) {
+            least = far
+            best = i
+        }
+    }
+    best
+}
+
+// The next spot to walk to: an enemy of the next lamp's room, else the lamp.
+priv fn errand(w: World) -> Vec2 {
+    let p = w.players[0]
+    for lamp in w.dungeon.lamps {
+        if lamp.lit { continue }
+        let best = Vec2 { x: lamp.x, y: lamp.y }
+        let least: i32 = std.i32.MAX
+        for e in w.enemies {
+            if home_of(w.dungeon, e.id).room != lamp.room { continue }
+            let far = length(e.x - p.x, e.y - p.y)
+            if far < least {
+                least = far
+                best = Vec2 { x: e.x, y: e.y }
+            }
+        }
+        return best
+    }
+    Vec2 { x: p.x, y: p.y }
+}
+
+// What to tell this tick; nothing when nothing changes.
+priv fn Walker.order(mut walker: Walker, w: World) -> Option<Order> {
+    let p = w.players[0]
+    if w.tick % DECIDE != 0 || p.down || w.dungeon.finished { return .None }
+    if walker.drop {
+        if w.dungeon.falls > 0 {
+            walker.drop = false
+        } else if walker.standing {
+            return .None
+        } else if near_count(w, 3072) >= 4 {
+            walker.standing = true
+            walker.x = p.x
+            walker.y = p.y
+            walker.held = false
+            walker.foe = 0
+            return .Some(Order.to(p.x, p.y))
+        }
+    }
+    let at = nearest_seen(w)
+    let order = Order.to(0, 0)
+    if at < w.enemies.len() {
+        let e = w.enemies[at]
+        order.x = e.x
+        order.y = e.y
+        order.held = true
+        order.foe = e.id
+        if p.flare_wait == 0 && near_count(w, 5120) >= 4 {
+            order.flare = true
+            order.aim_x = e.x
+            order.aim_y = e.y
+        }
+        if p.life < 50 && near_count(w, 2048) >= 5 && w.tick >= p.ready_at {
+            order.dash = true
+            order.aim_x = w.start_x
+            order.aim_y = w.start_y
+        }
+    } else {
+        let to = errand(w)
+        order.x = to.x
+        order.y = to.y
+    }
+    let same = order.x == walker.x && order.y == walker.y && order.held == walker.held && order.foe == walker.foe
+        && !order.flare && !order.dash
+    if same { return .None }
+    walker.x = order.x
+    walker.y = order.y
+    walker.held = order.held
+    walker.foe = order.foe
+    .Some(order)
+}
+
+/// Plays one dungeon to its end or for `ticks`, and answers the world.
+priv fn walk_through(number: u32, ticks: u32, drop: bool) -> World {
+    let w = start_dungeon_loot(1, number)
+    let walker = Walker.new(drop)
+    let orders: Vec<Order> = []
+    for _ in 0..ticks {
+        if w.dungeon.finished { break }
+        orders.clear()
+        let said = walker.order(w)
+        if said is .Some(order) { orders.push(order) }
+        step(mut w, orders)
+    }
+    w
+}
+
+// Ten minutes of game time.
+priv const LONGEST: u32 = 36000
+
+priv fn finishes(from: u32, to: u32) -> u32 {
+    for number in from..(to + 1) {
+        if !walk_through(number, LONGEST, false).dungeon.finished { return number }
+    }
+    0
+}
+
+test "the machine player finishes numbers 1 to 5" {
+    let left = finishes(1, 5)
+    assert left == 0
+}
+
+test "the machine player finishes numbers 6 to 10" {
+    let left = finishes(6, 10)
+    assert left == 0
+}
+
+test "the machine player finishes numbers 11 to 15" {
+    let left = finishes(11, 15)
+    assert left == 0
+}
+
+test "the machine player finishes numbers 16 to 20" {
+    let left = finishes(16, 20)
+    assert left == 0
+}
+
+test "the machine player falls when it stands, comes back and finishes" {
+    let w = walk_through(2, LONGEST, true)
+    assert w.dungeon.falls >= 1
+    assert w.dungeon.finished
+}

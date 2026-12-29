@@ -108,6 +108,8 @@ pub struct World {
     pub most_near: u32
     /// Finds: off unless loot_on.
     pub loot: Loot
+    /// The walls and lamps; `number` 0 for none.
+    pub dungeon: Dungeon
 }
 
 /// `count` bodies placed by the seeded generator all over the arena. The goal
@@ -145,6 +147,7 @@ priv fn place(seed: u64, count: u32, heap: bool) -> World {
         players: [], posts: [], tune: Tune.start(), enemies: [], events: [], seed: seed, waves: false,
         rng_packs: stream(seed, 1), rng_fight: stream(seed, 2), next_id: 1, next_pack: 0, pack_no: 0,
         uses: 0, start_x: ARENA / 2, start_y: ARENA / 2, grid: Grid.new(), most_near: 0, loot: Loot.new(seed),
+        dungeon: Dungeon.none(),
     }
 }
 
@@ -421,8 +424,9 @@ pub fn fingerprint(world: World) -> u64 {
     }
     if world.players.is_empty() { return h }
     let fight = fingerprint_players(h, world)
-    if !world.loot.on { return fight }
-    fingerprint_loot(fight, world.loot)
+    let found = if world.loot.on { fingerprint_loot(fight, world.loot) } else { fight }
+    if world.dungeon.number == 0 { return found }
+    fingerprint_dungeon(found, world.dungeon)
 }
 
 // Only with loot on, so that a run without it keeps its old numbers.

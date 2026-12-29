@@ -228,7 +228,7 @@ async function events(base) {
       if (method === 'Network.webSocketCreated') asked.push(params.url);
     });
     await chrome.send('Network.enable');
-    const page = await game(chrome, base, '');
+    const page = await game(chrome, base, '?arena=1');
     await takeOne(page);
     await chrome.goto(`${base}counts.html`);
     const stored = JSON.parse(await chrome.run("localStorage.getItem('arpg-blood.counts') ?? '{}'"));

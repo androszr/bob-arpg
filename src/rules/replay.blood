@@ -70,6 +70,10 @@ pub struct Recording {
     /// Finds drop and are taken; left out, there are none.
     @std.Json(default)
     pub loot: bool
+    /// The dungeon's number, with the scene "arena"; 0, or left out, is the
+    /// arena. A number above 999,999 is clamped to it.
+    @std.Json(default)
+    pub dungeon: u32
     @std.Json(default)
     pub inputs: Vec<Asked>
     @std.Json(default)
@@ -95,7 +99,7 @@ priv fn refused(code: u32, why: str) -> ReplayError {
 pub fn Recording.empty() -> Recording {
     Recording {
         format: 1, name: "", scene: "", seed: "0", ticks: 0, content: "", bodies: 0, heap: false, loot: false,
-        inputs: [], expect: [],
+        dungeon: 0, inputs: [], expect: [],
     }
 }
 
@@ -120,6 +124,7 @@ pub fn read(bytes: [u8]) -> Recording fails { ReplayError } {
     } else {
         fail refused(10, "a scene these rules do not know")
     }
+    if file.dungeon != 0 && file.scene != "arena" { fail refused(10, "a dungeon in a scene that holds none") }
     if file.content != numbers { fail refused(9, "made with other numbers than these rules hold") }
     if file.bodies > MAX_BODIES { fail refused(4, "too many bodies") }
     if file.ticks > MAX_TICKS { fail refused(5, "too many ticks") }
@@ -159,7 +164,9 @@ priv fn seed_of(text: str) -> u64 fails { ReplayError } {
 /// The state a recording starts from.
 pub fn begin(file: Recording) -> World fails { ReplayError } {
     let seed = seed_of(file.seed)?
-    let world = if file.scene == "arena" {
+    let world = if file.scene == "arena" && file.dungeon != 0 {
+        start_dungeon(seed, file.dungeon)
+    } else if file.scene == "arena" {
         start_arena(seed)
     } else if file.scene == "quiet" {
         start_quiet(seed)
