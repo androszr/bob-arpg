@@ -737,15 +737,21 @@ test "crowd: every pack arrives at least 14 m from Bob, stones or not" {
         w.players[0].x = if post.x < ARENA / 2 { post.x + 15400 } else { post.x - 15400 }
         w.players[0].y = post.y
         let known: u32 = 1
+        let arrived: u32 = 0
+        let too_near: u32 = 0
         for _ in 0..400u32 {
             step(mut w, none)
             let p = w.players[0]
             for e in w.enemies {
                 // It has taken one step since it arrived.
-                if e.id >= known { assert length(e.prev_x - p.x, e.prev_y - p.y) >= PACK_FAR }
+                if e.id < known { continue }
+                arrived += 1
+                if length(e.prev_x - p.x, e.prev_y - p.y) < PACK_FAR { too_near += 1 }
             }
             known = w.next_id
         }
+        assert arrived > 0
+        assert too_near == 0
     }
 }
 
