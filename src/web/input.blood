@@ -20,6 +20,10 @@ pub const INPUT_STAND_DOWN: u32 = 11
 pub const INPUT_STAND_UP: u32 = 12
 /// For the picture checks only: x is what to leave out (scene.blood).
 pub const INPUT_SHOW: u32 = 13
+/// The sound key.
+pub const INPUT_SOUND: u32 = 14
+/// x is 1 while the Mac asks for reduced motion.
+pub const INPUT_CALM: u32 = 15
 
 /// A place in CSS pixels from the canvas's top left.
 @derive(Copy)

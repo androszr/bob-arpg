@@ -7,6 +7,8 @@ const GAP = 1;
 export const FACT = 2;
 // A line of the run's recording to keep (src/web/record.blood).
 export const RECORD = 3;
+// The sounds that start with this picture (web/sound.js).
+export const SOUND = 4;
 // How many 32-bit numbers follow each order's byte.
 const OPERANDS = { 1: 4, 2: 3, 3: 1, 4: 4, 5: 2, 6: 2, 7: 2 };
 
@@ -18,7 +20,7 @@ export function splitFrame(bytes) {
     if (at + 5 > bytes.length) throw new Error('frame: a part is cut off');
     const kind = bytes[at];
     const length = view.getUint32(at + 1, true);
-    if (kind !== KIT && kind !== GAP && kind !== FACT && kind !== RECORD) throw new Error(`frame: unknown part ${kind}`);
+    if (kind !== KIT && kind !== GAP && kind !== FACT && kind !== RECORD && kind !== SOUND) throw new Error(`frame: unknown part ${kind}`);
     if (at + 5 + length > bytes.length) throw new Error('frame: a part is cut off');
     parts.push({ kind, bytes: bytes.subarray(at + 5, at + 5 + length) });
     at += 5 + length;
@@ -31,6 +33,19 @@ export function readFact(bytes) {
   if (bytes.length !== 8) throw new Error('frame: a fact is cut off');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   return { code: view.getUint32(0, true), value: view.getUint32(4, true) };
+}
+
+// A sound part is one start after another: the kind, the variant, how loud and
+// how fast.
+export function readSounds(bytes) {
+  if (bytes.length % 16 !== 0) throw new Error('frame: a sound is cut off');
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return Array.from({ length: bytes.length / 16 }, (_, i) => ({
+    kind: view.getUint32(16 * i, true),
+    variant: view.getUint32(16 * i + 4, true),
+    gain: view.getFloat32(16 * i + 8, true),
+    rate: view.getFloat32(16 * i + 12, true),
+  }));
 }
 
 // A record part is the stream's byte and then text: 0 the head, 1 an input,

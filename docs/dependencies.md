@@ -26,7 +26,7 @@ Versions were read from this Mac on 29 December 2026.
 | `git` | 2.56.1, Homebrew | check (which files the project holds) | GPL-2.0 | Blood does not keep the project's history | never |
 | `gh` | 2.108.0, Homebrew | install (checking Blood's release) | MIT | it checks the release's signature before any Blood runs | the release can be checked without it |
 | macOS command tools (`sh`, `bash`, `cp`, `rm`, `mkdir`, `mktemp`, `cat`, `sed`, `awk`, `grep`, `tr`, `wc`, `shasum`, `uname`, `dirname`, `basename`, `env`, `chmod`) | macOS 27.2.1 | build, check, install | Apple's macOS licence | the scripts that run Blood need a shell and file tools before and around Blood | a Blood program replaces the scripts |
-| macOS measuring tools (`sysctl`, `pmset`, `ioreg`, `system_profiler`, `caffeinate`) | macOS 27.2.1 | check (`tools/measure.mjs`) | Apple's macOS licence | they read the screen and power state of this Mac, for which Blood has no library | the measurement no longer needs them |
+| macOS measuring tools (`sysctl`, `pmset`, `ioreg`, `system_profiler`, `caffeinate`) | macOS 27.2.1 | check (`tools/measure.mjs`, `tools/check-feel.mjs`) | Apple's macOS licence | they read the screen and power state of this Mac, for which Blood has no library | the measurement no longer needs them |
 | Homebrew | 7.0.23 | install (of llvm, lld, z3) | BSD-2-Clause | Blood installs no system programs | llvm and lld are no longer needed |
 
 ## Our own JavaScript
@@ -40,6 +40,7 @@ no such code for our functions.
 | `web/main.js` | starts `game.wasm` and hands each frame to the graphics |
 | `web/gap.js` | carries out the drawing orders blood-web lacks, and splits a frame into its parts |
 | `web/facts.js` | turns a reported fact into a counted event |
+| `web/sound.js` | hands the samples Blood made to Chrome's sound output |
 | `web/analytics.js` | the counter, kept in the browser's storage |
 | `web/counts.js` | fills the totals page |
 

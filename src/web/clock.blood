@@ -12,6 +12,8 @@ pub struct Clock {
     pub started: bool
     pub last_ms: f64
     pub held_ms: f64
+    /// Time still to be let go by without a tick.
+    pub pause_ms: f64
 }
 
 @derive(Copy)
@@ -22,7 +24,13 @@ pub struct Elapsed {
 }
 
 pub fn Clock.new() -> Clock {
-    Clock { started: false, last_ms: 0.0, held_ms: 0.0 }
+    Clock { started: false, last_ms: 0.0, held_ms: 0.0, pause_ms: 0.0 }
+}
+
+/// Holds the ticks back for `ms` of the pictures to come. That time is not made
+/// up later.
+pub fn Clock.hold(mut c: Clock, ms: f64) {
+    if std.f64.is_finite(ms) && ms > c.pause_ms { c.pause_ms = ms }
 }
 
 pub fn Clock.advance(mut c: Clock, now_ms: f64) -> Elapsed {
@@ -33,7 +41,10 @@ pub fn Clock.advance(mut c: Clock, now_ms: f64) -> Elapsed {
             c.last_ms = now_ms
         }
         if now_ms > c.last_ms {
-            c.held_ms += now_ms - c.last_ms
+            let passed = now_ms - c.last_ms
+            let held = std.f64.min(c.pause_ms, passed)
+            c.pause_ms -= held
+            c.held_ms += passed - held
             c.last_ms = now_ms
         }
         // A thousandth of a millisecond of slack, so that rounding does not

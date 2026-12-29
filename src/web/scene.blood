@@ -62,6 +62,10 @@ pub const FACT_FLARES: u32 = 8
 /// control.
 pub const FACT_FELL: u32 = 9
 pub const FACT_REVIVED: u32 = 10
+/// The sound key was pressed: 1 when sound is on now. And the enemies inside the
+/// picture.
+pub const FACT_SOUND: u32 = 11
+pub const FACT_IN_VIEW: u32 = 12
 
 priv const CANVAS: u32 = 0
 priv const SCENE: u32 = 1
@@ -152,9 +156,13 @@ pub struct Scene {
     pub new_inputs: Vec<str>
     pub new_marks: Vec<str>
     pub foe_corners: FoeCorners
-    /// Falls being played, the flare's last ring and how long ago a flare was
-    /// asked too early.
-    pub falling: Vec<Dying>
+    /// What the fight looks and sounds like, and how many sounds have started.
+    pub feel: Feel
+    pub voices: Voices
+    pub starts: u32
+    /// The sound key was pressed and the page not yet told.
+    pub toggled: bool
+    /// The flare's last ring and how long ago a flare was asked too early.
     pub ring_x: f32
     pub ring_z: f32
     pub ring_reach: f32
@@ -215,10 +223,21 @@ pub fn open_scene(seed: u64, bodies: u32, freeze: i32, reverse: bool, glow: bool
         },
         phase: 0.0, face_x: 0, face_y: rules.UNIT, last_ms: -1.0, mark_x: 0.0, mark_z: 0.0,
         mark_age: 1.0, move_orders: 0, dashes: 0, asked: [], kept: move kept,
-        new_inputs: [], new_marks: move new_marks, foe_corners: FoeCorners.none(), falling: [],
+        new_inputs: [], new_marks: move new_marks, foe_corners: FoeCorners.none(), feel: Feel.new(),
+        voices: Voices.new(), starts: 0, toggled: false,
         ring_x: 0.0, ring_z: 0.0, ring_reach: 0.0, ring_age: 10.0, refused_age: 10.0, kills: 0, sweeps: 0,
         flares: 0, downs: 0, fell: false, rose: false, show: 0,
     }
+}
+
+/// Fills the arena for tools/check-feel.mjs (rules.start_measure). Only before
+/// the first tick; its recording names a scene the reader does not play.
+pub fn Scene.measure(mut s: Scene) {
+    if !s.play || s.frozen || s.made { return }
+    s.world = rules.start_measure(s.seed)
+    s.kept = Kept.new()
+    s.kept.head = head_line(s.seed, "measure")
+    s.new_marks.clear()
 }
 
 /// A pointer or key event (input.blood).
@@ -226,6 +245,20 @@ pub fn Scene.input(mut s: Scene, kind: u32, x: f32, y: f32) {
     if !s.play { return }
     if kind == INPUT_SHOW {
         s.show = if x >= 2.0 { 2 } else if x >= 1.0 { 1 } else { 0 }
+        return
+    }
+    if kind == INPUT_CALM {
+        s.feel.calm = x >= 1.0
+        return
+    }
+    // A press or a key is what lets a page make sound.
+    if kind == INPUT_DOWN || kind == INPUT_FLARE_DOWN || kind == INPUT_DASH_DOWN || kind == INPUT_STAND_DOWN
+        || kind == INPUT_SOUND {
+        s.voices.unlock()
+    }
+    if kind == INPUT_SOUND {
+        let _ = s.voices.toggle()
+        s.toggled = true
         return
     }
     s.controls.event(kind, x, y)
@@ -331,9 +364,17 @@ priv fn run_tick(mut s: Scene) {
             if order.flare && s.world.players[0].flare_wait > 0 { s.refused_age = 0.0 }
         }
     }
+    let dashing = s.play && s.world.players[0].dashing
+    let waiting = s.play && s.world.players[0].flare_wait > 0
     rules.step(mut s.world, orders)
     if !s.play { return }
     take_events(mut s)
+    let hero = s.world.players[0]
+    let bob = Stance {
+        x: metres(hero.x), z: metres(hero.y), dashing: hero.dashing, landed: dashing && !hero.dashing,
+    }
+    s.feel.hear(s.world.events.view_of(), bob)
+    s.voices.hear(s.world.events.view_of(), waiting && hero.flare_wait == 0)
     let now = s.world.tick
     if now <= RECORD_TICKS {
         let mark = mark_line(now, rules.fingerprint(s.world))
@@ -358,34 +399,20 @@ priv fn take_events(mut s: Scene) {
             s.ring_reach = e.a.to_f32() / rules.UNIT.to_f32()
             s.ring_age = 0.0
         }
-        if e.kind == rules.FALL {
-            s.kills += 1
-            if s.falling.len() < MAX_FALLING {
-                let kind: u32 = if e.a == 1 { rules.WASP } else if e.a == 2 { rules.BEETLE } else { rules.ANT }
-                s.falling.push(Dying { x: metres(e.x), z: metres(e.y), kind: kind, age: 0.0 })
-            }
-        }
+        if e.kind == rules.FALL { s.kills += 1 }
         if e.kind == rules.FELL {
             s.downs += 1
             s.fell = true
         }
-        if e.kind == rules.ROSE {
-            s.rose = true
-            s.falling.clear()
-        }
+        if e.kind == rules.ROSE { s.rose = true }
     }
 }
 
-// The falls run on by the picture's time, and end.
+// The effects run on by the picture's time, and end.
 priv fn age_effects(mut s: Scene, dt: f32) {
     s.ring_age = std.f32.min(10.0, s.ring_age + dt)
     s.refused_age = std.f32.min(10.0, s.refused_age + dt)
-    if s.falling.is_empty() { return }
-    let left: Vec<Dying> = []
-    for d in s.falling {
-        if d.age + dt < FALL_SECONDS { left.push(Dying { x: d.x, z: d.z, kind: d.kind, age: d.age + dt }) }
-    }
-    s.falling = move left
+    s.feel.age(dt)
 }
 
 // Where Bob is drawn, how he is turned and how high he hops.
@@ -591,8 +618,9 @@ priv fn colour_uniforms(mut k: web.GpuBuf) {
     }
 }
 
-priv fn one_place(mut k: web.GpuBuf, id: u32, x: f32, z: f32, fx: f32, fz: f32, height: f32) {
-    let at: [f32; 6] = [x, z, fx, fz, 1.0, height]
+// A size below 0 is drawn white.
+priv fn one_place(mut k: web.GpuBuf, id: u32, x: f32, z: f32, fx: f32, fz: f32, height: f32, white: bool) {
+    let at: [f32; 6] = [x, z, fx, fz, if white { -1.0 } else { 1.0 }, height]
     let bytes = bytes_of(at)
     k.update_buffer(id, 0, bytes.view_of())
 }
@@ -602,10 +630,10 @@ pub fn sword_rests(pose: Pose) -> bool {
     pose.back || !pose.hopping
 }
 
-priv fn draw_hero(mut k: web.GpuBuf, pose: Pose, corners: Corners) {
+priv fn draw_hero(mut k: web.GpuBuf, pose: Pose, corners: Corners, hurt: bool) {
     // Turned so that his picture's front looks back along the camera.
     let yaw = YAW + pose.turn
-    one_place(mut k, BOB_PLACES, pose.x, pose.z, std.f32.cos(yaw), -std.f32.sin(yaw), pose.height)
+    one_place(mut k, BOB_PLACES, pose.x, pose.z, std.f32.cos(yaw), -std.f32.sin(yaw), pose.height, hurt)
     k.uniform_2f("u_squash", pose.tall, 2.0 - pose.tall)
     k.uniform_3f("u_lean", LEAN, std.f32.sin(YAW), std.f32.cos(YAW))
     let body = if pose.back { BACK_MESH } else { BODY_MESH }
@@ -617,7 +645,7 @@ priv fn draw_hero(mut k: web.GpuBuf, pose: Pose, corners: Corners) {
         draw(mut k, sword, BOB_PLACES, if pose.back { corners.over } else { corners.sword }, 1)
     }
     if pose.hopping && !pose.back {
-        one_place(mut k, TRAIL_PLACES, pose.x, pose.z, pose.way_x, pose.way_z, pose.height)
+        one_place(mut k, TRAIL_PLACES, pose.x, pose.z, pose.way_x, pose.way_z, pose.height, false)
         k.uniform_2f("u_squash", 1.0, 1.0)
         draw(mut k, TRAIL_MESH, TRAIL_PLACES, corners.trail, 1)
     }
@@ -682,9 +710,14 @@ priv fn glow_passes(mut f: Frame, width: u32, height: u32) {
 /// The frame for page time `now_ms` on a canvas of this size.
 pub fn Scene.picture(mut s: Scene, now_ms: f64, css_w: f32, css_h: f32, dpr: f32) -> Vec<u8> {
     plan(mut s, now_ms)
+    // What was there ages first, so that what this picture's ticks start is new.
+    if s.play { age_effects(mut s, s.seconds) }
     for _ in 0..s.ticks {
         run_tick(mut s)
     }
+    // A blow that holds: the pictures to come run no tick for a moment.
+    let hold = s.feel.take_hold()
+    if hold > 0.0 { s.clock.hold(hold.to_f64()) }
     s.prepared = false
     s.due.clear()
     let ticked = s.ticks
@@ -703,7 +736,6 @@ pub fn Scene.picture(mut s: Scene, now_ms: f64, css_w: f32, css_h: f32, dpr: f32
         if !s.made { s.camera = Camera.at(s.pose.x, s.pose.z) }
         s.camera.follow(dt, s.pose.x, s.pose.z, vx, vz)
         s.mark_age = std.f32.min(1.0, s.mark_age + dt / MARK_SECONDS)
-        age_effects(mut s, dt)
         centre = s.camera
         lamp_x = s.pose.x + 1.2
         lamp_z = s.pose.z + 0.6
@@ -742,11 +774,12 @@ pub fn Scene.picture(mut s: Scene, now_ms: f64, css_w: f32, css_h: f32, dpr: f32
     let moved = bytes_of(moving.view_of())
     k.update_buffer(ANT_PLACES, 0, moved.view_of())
     k.use_program(SCENE_PROGRAM)
-    let view = view_proj(width.to_f32() / height.to_f32(), centre.x, centre.z)
+    let shake = s.feel.offset()
+    let view = view_proj(width.to_f32() / height.to_f32(), centre.x + shake.x, centre.z + shake.z)
     s.screen = Screen { vp: view, width: held_css(css_w, dpr), height: held_css(css_h, dpr) }
     k.uniform_mat4("u_view_proj", view.at)
     k.uniform_3f("u_lamp", lamp_x, LAMP_HEIGHT, lamp_z)
-    let from = eye(centre.x, centre.z)
+    let from = eye(centre.x + shake.x, centre.z + shake.z)
     k.uniform_3f("u_eye", from[0], from[1], from[2])
     k.uniform_3f("u_pale", s.pose.x, s.pose.z, 0.0)
     let spot: f32 = if s.play { 0.55 - 0.15 * std.f32.min(s.pose.height, 1.0) } else { 0.0 }
@@ -773,7 +806,7 @@ pub fn Scene.picture(mut s: Scene, now_ms: f64, css_w: f32, css_h: f32, dpr: f32
             }
             draw_foes(mut k, s, blend, under_pointer)
         }
-        draw_hero(mut k, s.pose, corners)
+        draw_hero(mut k, s.pose, corners, s.feel.hurting())
     } else {
         draw(mut k, LAMP_MESH, LAMP_PLACES, corners.lamp, 1)
     }
@@ -820,6 +853,7 @@ pub fn Scene.picture(mut s: Scene, now_ms: f64, css_w: f32, css_h: f32, dpr: f32
     last.uniform_1i("u_near", 1)
     last.uniform_1i("u_wide", 2)
     last.uniform_1f("u_glow", if s.glow { 1.0 } else { 0.0 })
+    last.uniform_1f("u_rim", rim(s))
     last.uniform_3f("u_ink", INK, INK, INK)
     last.uniform_3f("u_paper", PAPER, PAPER, PAPER)
     last.uniform_3f("u_white", GLOW_WHITE, GLOW_WHITE, GLOW_WHITE)
@@ -832,8 +866,30 @@ pub fn Scene.picture(mut s: Scene, now_ms: f64, css_w: f32, css_h: f32, dpr: f32
             frame.add_record(RECORD_HEAD, s.kept.head)
         }
     }
-    if s.play { report(mut s, mut frame, ticked) }
+    if s.play {
+        let starts = s.voices.pick(dt)
+        if !starts.is_empty() {
+            s.starts += starts.len().to_u32()
+            frame.add_sounds(starts.view_of())
+        }
+        report(mut s, mut frame, ticked)
+    }
     frame.into_vec()
+}
+
+// The rim darkens with a blow, and closes while Bob is down.
+priv fn rim(s: Scene) -> f32 {
+    if !s.play { return 0.0 }
+    let hero = s.world.players[0]
+    let closed: f32 = 0.0
+    if hero.down {
+        closed = if hero.down_for < rules.RISE_AT {
+            hero.down_for.to_f32() / rules.RISE_AT.to_f32()
+        } else {
+            1.0 - (hero.down_for - rules.RISE_AT).to_f32() / (rules.CONTROL_AT - rules.RISE_AT).to_f32()
+        }
+    }
+    std.f32.max(s.feel.rim(), 0.85 * std.f32.clamp(closed, 0.0, 1.0))
 }
 
 // The counts and the recording's new lines, after a picture that ran ticks.
@@ -846,7 +902,12 @@ priv fn report(mut s: Scene, mut frame: Frame, ticked: u32) {
         frame.add_record(RECORD_MARK, line)
     }
     s.new_marks.clear()
+    if s.toggled {
+        frame.add_fact(FACT_SOUND, if s.voices.on { 1 } else { 0 })
+        s.toggled = false
+    }
     if ticked == 0 { return }
+    frame.add_fact(FACT_IN_VIEW, inside_picture(s.world.enemies.view_of(), s.screen))
     frame.add_record(RECORD_END, s.kept.end)
     frame.add_fact(FACT_RUN_TICKS, s.world.tick)
     frame.add_fact(FACT_MOVE_ORDERS, s.move_orders)
@@ -873,7 +934,10 @@ pub const STATE_VERSION: u32 = 2
 /// fingerprint's low and high halves, the screen's size; then enemies alive,
 /// enemies inside the picture, kills, life, state (0 up, 1 falling, 2 standing
 /// up), sweeps, flares, tide, the flare's wait, falls, the number of enemies and
-/// for each its number, kind, place and life. Empty without Bob.
+/// for each its number, kind, place and life; then what the feel shows: flashes,
+/// sparks, splashes, flying bodies, trailing shapes, the camera's shake (x, z),
+/// the hold left in milliseconds, holds so far, sound on, calm and sounds
+/// started. Empty without Bob.
 pub fn Scene.state(s: Scene) -> Vec<f64> {
     let out: Vec<f64> = []
     if !s.play { return out }
@@ -918,5 +982,18 @@ pub fn Scene.state(s: Scene) -> Vec<f64> {
         out.push(e.y.to_i64().to_f64())
         out.push(e.life.to_i64().to_f64())
     }
+    let shake = s.feel.offset()
+    out.push(s.feel.flashes.len().to_f64())
+    out.push(s.feel.sparks.len().to_f64())
+    out.push(s.feel.marks.len().to_f64())
+    out.push(s.feel.bodies.len().to_f64())
+    out.push(s.feel.trail.len().to_f64())
+    out.push(shake.x.to_f64())
+    out.push(shake.z.to_f64())
+    out.push(s.clock.pause_ms)
+    out.push(s.feel.holds.to_f64())
+    out.push(if s.voices.on { 1.0 } else { 0.0 })
+    out.push(if s.feel.calm { 1.0 } else { 0.0 })
+    out.push(s.starts.to_f64())
     out
 }

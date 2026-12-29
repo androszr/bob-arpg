@@ -1,0 +1,213 @@
+namespace game
+
+priv fn stance() -> Stance {
+    Stance { x: 0.0, z: 0.0, dashing: false, landed: false }
+}
+
+priv fn east(metres_east: i32) -> i32 {
+    rules.ARENA / 2 + metres_east * rules.UNIT
+}
+
+priv fn hit(id: u32, heavy: bool) -> rules.Event {
+    rules.Event.of(rules.HIT, id, east(2), east(0), 10, if heavy { 1 } else { 0 })
+}
+
+priv fn fall(id: u32) -> rules.Event {
+    rules.Event.of(rules.FALL, id, east(2), east(0), 0, 0)
+}
+
+priv fn heard(events: [rules.Event]) -> Feel {
+    let f = Feel.new()
+    f.hear(events, stance())
+    f
+}
+
+priv fn about(a: f32, b: f32) -> bool {
+    std.f32.abs(a - b) < 0.001
+}
+
+priv fn held(events: [rules.Event]) -> f32 {
+    let f = heard(events)
+    f.take_hold()
+}
+
+test "a hit flashes and throws sparks in the same step" {
+    let events: [rules.Event; 1] = [hit(7, false)]
+    let f = heard(events)
+    assert f.flashing(7)
+    assert !f.flashing(8)
+    assert f.sparks.len() == 2
+    let heavy: [rules.Event; 1] = [hit(7, true)]
+    assert heard(heavy).sparks.len() == 6
+}
+
+test "a flash is gone in time, and sparks too" {
+    let events: [rules.Event; 1] = [hit(7, false)]
+    let f = heard(events)
+    f.age(0.05)
+    assert f.flashing(7)
+    f.age(0.06)
+    assert !f.flashing(7)
+    f.age(1.0)
+    assert f.sparks.is_empty()
+}
+
+test "shake takes the strongest, never a sum, and fades to exactly zero" {
+    let one: [rules.Event; 1] = [fall(1)]
+    let weak = heard(one).shake_now()
+    let both: [rules.Event; 3] = [hit(2, true), fall(2), rules.Event.of(rules.SWEPT, 0, east(0), east(0), 1024, 0)]
+    let strong = heard(both).shake_now()
+    assert weak > 0.0 && strong > weak
+    assert about(strong, SHAKE_HEAVY_KILL)
+    assert strong <= SHAKE_MOST
+    let f = heard(both)
+    f.hear(one, stance())
+    assert about(f.shake_now(), SHAKE_HEAVY_KILL)
+    f.age(0.15)
+    assert f.shake_now() < strong && f.shake_now() > 0.0
+    f.age(0.2)
+    assert f.shake_now() == 0.0
+    let off = f.offset()
+    assert off.x == 0.0 && off.z == 0.0
+}
+
+test "a sweep that hits many and the end of a dash shake" {
+    let hits: Vec<rules.Event> = []
+    hits.push(rules.Event.of(rules.SWEPT, 0, east(0), east(0), 1024, 0))
+    for i in 0..5u32 { hits.push(hit(i + 1, false)) }
+    assert about(heard(hits.view_of()).shake_now(), SHAKE_SWEEP)
+    let f = Feel.new()
+    let landed = Stance { x: 1.0, z: 0.0, dashing: false, landed: true }
+    let none: [rules.Event; 0] = []
+    f.hear(none, landed)
+    assert about(f.shake_now(), SHAKE_DASH)
+    assert f.marks.len() == 1
+}
+
+test "calm gives no shake and half the flash" {
+    let f = Feel.new()
+    f.calm = true
+    let events: [rules.Event; 2] = [hit(3, true), fall(3)]
+    f.hear(events, stance())
+    assert f.shake_now() == 0.0
+    let off = f.offset()
+    assert off.x == 0.0 && off.z == 0.0
+    assert f.flashing(3)
+    f.age(0.05)
+    assert !f.flashing(3)
+}
+
+test "only a heavy hit or five falls hold the action, for 50 ms" {
+    let plain: [rules.Event; 2] = [hit(1, false), fall(1)]
+    assert held(plain) == 0.0
+    let four: Vec<rules.Event> = []
+    for i in 0..4u32 { four.push(fall(i + 1)) }
+    assert held(four.view_of()) == 0.0
+    four.push(fall(9))
+    assert held(four.view_of()) == HOLD_MS
+    let heavy: [rules.Event; 1] = [hit(1, true)]
+    let f = heard(heavy)
+    assert f.take_hold() == HOLD_MS
+    assert f.take_hold() == 0.0
+}
+
+test "sixty heavy sweeps in a second never hold more than the limit" {
+    let f = Feel.new()
+    let events: [rules.Event; 1] = [hit(1, true)]
+    let given: Vec<f32> = []
+    for _ in 0..180u32 {
+        f.age(1.0 / 60.0)
+        f.hear(events, stance())
+        given.push(f.take_hold())
+    }
+    // Every stretch of one second.
+    for from in 0..120u64 {
+        let sum: f32 = 0.0
+        for i in from..(from + 60) { sum += given[i] }
+        assert sum <= HOLD_IN_SECOND_MS
+    }
+    // Never two within a quarter of a second.
+    for from in 0..166u64 {
+        let count: u32 = 0
+        for i in from..(from + 14) {
+            if given[i] > 0.0 { count += 1 }
+        }
+        assert count <= 1
+    }
+    assert f.holds >= 4
+}
+
+test "a full pool drops the oldest and never grows" {
+    let f = Feel.new()
+    for i in 0..400u32 {
+        let events: [rules.Event; 2] = [hit(i + 1, true), fall(i + 1)]
+        f.hear(events, stance())
+    }
+    assert f.sparks.len() == MAX_SPARKS
+    assert f.flashes.len() == MAX_FLASHES
+    assert f.bodies.len() == MAX_BODIES_FLYING
+    assert f.flashing(400)
+    assert !f.flashing(1)
+    for _ in 0..400u32 { f.mark(0.0, 0.0, 0.3) }
+    assert f.marks.len() == MAX_MARKS
+    f.mark(7.0, 0.0, 0.3)
+    assert f.marks.len() == MAX_MARKS
+    assert f.marks[MAX_MARKS - 1].x == 7.0
+}
+
+test "bodies fly away from Bob, then leave a splash that fades in 4 s" {
+    let events: [rules.Event; 1] = [fall(5)]
+    let f = heard(events)
+    assert f.bodies.len() == 1
+    let from = f.bodies[0].x
+    f.age(0.2)
+    assert f.bodies[0].x > from
+    f.age(0.3)
+    assert f.bodies.is_empty()
+    assert f.marks.len() == 1
+    f.age(3.0)
+    assert f.marks.len() == 1
+    f.age(1.1)
+    assert f.marks.is_empty()
+}
+
+test "a dash leaves at most three shapes, and a hurt darkens the rim" {
+    let f = Feel.new()
+    let none: [rules.Event; 0] = []
+    for i in 0..10u32 {
+        f.hear(none, Stance { x: i.to_f32(), z: 0.0, dashing: true, landed: false })
+    }
+    assert f.trail.len() == MAX_TRAIL
+    f.age(1.0)
+    assert f.trail.is_empty()
+    let events: [rules.Event; 1] = [rules.Event.of(rules.HURT, 0, east(0), east(0), 5, 80)]
+    f.hear(events, stance())
+    assert f.hurting()
+    assert f.rim() > 0.0
+    f.age(1.0)
+    assert !f.hurting()
+    assert f.rim() == 0.0
+}
+
+test "the same happenings twice give the same result" {
+    let events: [rules.Event; 3] = [hit(1, true), hit(2, false), fall(2)]
+    let a = heard(events)
+    let b = heard(events)
+    a.age(0.05)
+    b.age(0.05)
+    assert a.sparks.len() == b.sparks.len()
+    for i in 0..a.sparks.len() {
+        assert a.sparks[i].x == b.sparks[i].x && a.sparks[i].z == b.sparks[i].z
+    }
+    assert a.offset().x == b.offset().x
+    assert a.take_hold() == b.take_hold()
+}
+
+test "no happenings, no effects" {
+    let none: [rules.Event; 0] = []
+    let f = heard(none)
+    f.age(0.1)
+    assert f.flashes.is_empty() && f.sparks.is_empty() && f.marks.is_empty()
+    assert f.bodies.is_empty() && f.trail.is_empty()
+    assert f.shake_now() == 0.0 && f.take_hold() == 0.0 && f.rim() == 0.0
+}

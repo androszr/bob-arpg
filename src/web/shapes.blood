@@ -279,6 +279,39 @@ pub fn square(kind: f32) -> Mesh {
     m
 }
 
+/// A flat splash of ink with a ragged edge, about 1 to its points.
+pub fn splash() -> Mesh {
+    let m = Mesh.empty()
+    let up = at(0.0, 1.0, 0.0)
+    let reach: [f32; 7] = [1.0, 0.55, 0.8, 0.5, 1.15, 0.6, 0.7]
+    let points: u32 = 14
+    for i in 0..points {
+        let a = std.f32.TAU * i.to_f32() / points.to_f32()
+        let b = std.f32.TAU * (i + 1).to_f32() / points.to_f32()
+        let r = reach[(i % 7).to_u64()]
+        let q = reach[((i + 1) % points % 7).to_u64()]
+        vertex(mut m, at(0.0, 0.0, 0.0), up, KIND_INK)
+        vertex(mut m, at(q * std.f32.cos(b), 0.0, q * std.f32.sin(b)), up, KIND_INK)
+        vertex(mut m, at(r * std.f32.cos(a), 0.0, r * std.f32.sin(a)), up, KIND_INK)
+    }
+    close_part(mut m, 0, at(0.0, -1.0, 0.0))
+    m
+}
+
+/// A spark: a thin diamond of ink, 1 long along +x.
+pub fn shard() -> Mesh {
+    let m = Mesh.empty()
+    let up = at(0.0, 1.0, 0.0)
+    vertex(mut m, at(-0.5, 0.0, 0.0), up, KIND_INK)
+    vertex(mut m, at(0.0, 0.0, 0.14), up, KIND_INK)
+    vertex(mut m, at(0.5, 0.0, 0.0), up, KIND_INK)
+    vertex(mut m, at(-0.5, 0.0, 0.0), up, KIND_INK)
+    vertex(mut m, at(0.5, 0.0, 0.0), up, KIND_INK)
+    vertex(mut m, at(0.0, 0.0, -0.14), up, KIND_INK)
+    close_part(mut m, 0, at(0.0, -1.0, 0.0))
+    m
+}
+
 /// The lamp itself, a small glowing ball around its own middle.
 pub fn lamp() -> Mesh {
     let m = Mesh.empty()

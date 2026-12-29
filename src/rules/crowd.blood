@@ -160,6 +160,33 @@ pub fn start_arena(seed: u64) -> World {
     world
 }
 
+/// How many stand around Bob when a measurement starts.
+pub const MEASURE_CROWD: u32 = 280
+// Longer than any run, and counted down like any blow's wait.
+priv const UNHARMABLE: u32 = 1000000000
+// Two in three of the crowd never fall, so that it stays a crowd.
+priv const TOUGH: i32 = 1000000
+
+/// The arena already full, for tools/check-feel.mjs: a crowd around Bob, most of
+/// it too tough to fall, and no blow reaches him, so that the fight lasts as long as the measurement. Never a
+/// run that is played or recorded for a check of the rules.
+pub fn start_measure(seed: u64) -> World {
+    let world = start_arena(seed)
+    world.players[0].hurt_wait = UNHARMABLE
+    let rng = stream(seed, 3)
+    let hero = world.players[0]
+    for i in 0..MEASURE_CROWD {
+        let kind = if i % 20 == 0 { BEETLE } else if i % 8 == 0 { WASP } else { ANT }
+        let x = hero.x + rng.range_i32(-9 * UNIT, 9 * UNIT + 1)
+        let y = hero.y + rng.range_i32(-9 * UNIT, 9 * UNIT + 1)
+        let at = Vec2 { x: x, y: y }
+        let _ = keep_clear(mut at, enemy_radius(kind), world.posts.view_of())
+        let id = add_enemy(mut world, kind, at.x, at.y)
+        if id != 0 && i % 3 != 0 { world.enemies[world.enemies.len() - 1].life = TOUGH }
+    }
+    world
+}
+
 /// The arena with no packs: for the checks of running and dashing.
 pub fn start_quiet(seed: u64) -> World {
     let world = scene(seed, ARENA / 2, ARENA / 2)

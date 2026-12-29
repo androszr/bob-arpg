@@ -79,7 +79,8 @@ void main() {
     out_light = vec4(0.0, 0.0, 0.0, 1.0);
     return;
   }
-  if (v_flash > 0.5 && v_kind < 0.5) {
+  // A struck body, or Bob from a blow.
+  if (v_flash > 0.5 && (v_kind < 0.5 || v_kind > 2.5)) {
     out_light = vec4(1.0, 1.0, 1.0, 1.0);
     return;
   }
@@ -180,6 +181,7 @@ uniform sampler2D u_scene;
 uniform sampler2D u_near;
 uniform sampler2D u_wide;
 uniform float u_glow;
+uniform float u_rim;                    // the rim darkening after a blow
 uniform vec3 u_ink;
 uniform vec3 u_paper;
 uniform vec3 u_white;
@@ -189,6 +191,7 @@ void main() {
   float glow = (texture(u_near, v_uv).r * 0.75 + texture(u_wide, v_uv).r * 0.9) * u_glow;
   vec3 v = shows + glow;
   vec3 c = mix(u_ink, u_paper, clamp(v, 0.0, 1.0));
-  o = vec4(mix(c, u_white, clamp(v - 1.0, 0.0, 1.0)), 1.0);
+  c = mix(c, u_white, clamp(v - 1.0, 0.0, 1.0));
+  o = vec4(mix(c, u_ink, u_rim * smoothstep(0.3, 0.72, length(v_uv - 0.5))), 1.0);
 }
 "

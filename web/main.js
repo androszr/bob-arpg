@@ -1,10 +1,13 @@
 // The page: asks Blood for each picture and carries it out. Nothing here knows
 // about the game; facts.js only names what to count.
 import { applyGpu } from './blood-gpu.js';
-import { factFound, loadFailed, runEnded, runResumed } from './facts.js';
 import {
-  FACT, RECORD, joinRecord, keepRecord, newRecord, readFact, readRecord, runGap, splitFrame,
+  FACT_SOUND, factFound, loadFailed, pictureHidden, pictureShown, runEnded, runResumed,
+} from './facts.js';
+import {
+  FACT, RECORD, SOUND, joinRecord, keepRecord, newRecord, readFact, readRecord, readSounds, runGap, splitFrame,
 } from './gap.js';
+import { createSound } from './sound.js';
 
 const ROOM = 2 * 1024 * 1024;
 const canvas = document.getElementById('scene');
@@ -21,9 +24,13 @@ const freeze = held('freeze', -1, -1, 3600);
 // the game.
 const play = !query.has('bodies') && !query.has('freeze');
 const flags = (held('reverse', 0, 0, 1) === 1 ? 1 : 0) | (held('glow', 1, 0, 1) === 0 ? 2 : 0)
-  | (play ? 4 : 0) | (held('quiet', 0, 0, 1) === 1 ? 8 : 0);
+  | (play ? 4 : 0) | (held('quiet', 0, 0, 1) === 1 ? 8 : 0)
+  // The full arena that tools/check-feel.mjs measures.
+  | (held('measure', 0, 0, 1) === 1 ? 16 : 0);
 
 let running = true;
+// Set when a check takes the drawing over; input is still taken.
+let driven = false;
 // Whether a picture has been drawn; a failure before that is a failed load.
 let opened = false;
 let size = null;
@@ -48,8 +55,41 @@ function fail(message, reload = false) {
 // The numbers of the events, as src/web/input.blood reads them.
 const INPUT = {
   down: 1, move: 2, up: 3, dashDown: 4, dashUp: 5, release: 6, hidden: 7, pointerLost: 8,
-  flareDown: 9, flareUp: 10, standDown: 11, standUp: 12, show: 13,
+  flareDown: 9, flareUp: 10, standDown: 11, standUp: 12, show: 13, sound: 14, calm: 15,
 };
+
+// The samples of every sound, made by Blood once, before anything is drawn.
+function soundBank(game, room) {
+  const bank = new Map();
+  for (let kind = 0; ; kind += 1) {
+    for (let variant = 0; ; variant += 1) {
+      const count = Number(game.sound_bank(kind, variant, room, ROOM));
+      if (count === -1 && variant === 0) return bank;
+      if (count === -1) break;
+      if (count < 0) throw new Error(`There are no samples for sound ${kind} (${count}).`);
+      const numbers = new Float32Array(game.memory.buffer.slice(room, room + 4 * count));
+      bank.set(`${kind}:${variant}`, { rate: numbers[0], samples: numbers.subarray(1) });
+    }
+  }
+}
+
+// What the Mac asks and the keys say about the look and sound of a fight.
+function attend(send, sound) {
+  // In the capture phase, so that sound is allowed before the input is taken.
+  for (const name of ['pointerdown', 'keydown']) window.addEventListener(name, () => sound.unlock(), true);
+  window.addEventListener('keydown', (event) => {
+    if (event.code === 'KeyM' && !event.repeat && !event.metaKey && !event.ctrlKey) send(INPUT.sound, 0, 0);
+  });
+  const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const tell = () => send(INPUT.calm, calm.matches ? 1 : 0, 0);
+  calm.addEventListener('change', tell);
+  tell();
+  document.addEventListener('visibilitychange', () => {
+    const hidden = document.visibilityState === 'hidden';
+    sound.hidden(hidden);
+    if (hidden) pictureHidden();
+  });
+}
 
 function listen(send) {
   const at = (kind, event) => {
@@ -124,12 +164,15 @@ async function start() {
   const room = game.blood_alloc(ROOM, 16) >>> 0;
   if (scene === 0n || room === 0) throw new Error('The scene could not be opened.');
 
+  const sound = createSound(play ? soundBank(game, room) : new Map());
   if (play) {
-    listen((kind, x, y) => {
+    const send = (kind, x, y) => {
       if (!running) return;
       unseen.push([kind, Math.round(x), Math.round(y)]);
       game.scene_input(scene, kind, x, y);
-    });
+    };
+    attend(send, sound);
+    listen(send);
   }
 
   // One picture. Answers the milliseconds spent in Blood and in the browser.
@@ -154,6 +197,8 @@ async function start() {
         facts.push(readFact(part.bytes));
       } else if (part.kind === RECORD) {
         keepRecord(kept, readRecord(part.bytes));
+      } else if (part.kind === SOUND) {
+        sound.play(readSounds(part.bytes));
       } else if (part.kind === 0) {
         applyGpu(canvas, part.bytes, contextEvent);
         if (canvas.dataset.bwGpu === 'none') throw because('no_webgl', new Error('This browser has no WebGL2.'));
@@ -166,14 +211,18 @@ async function start() {
     // Only now is the picture drawn, so only now is a fact about it true.
     opened = true;
     unseen = [];
-    for (const { code, value } of facts) factFound(code, value, done);
+    for (const { code, value } of facts) {
+      if (code === FACT_SOUND) sound.set(value === 1);
+      factFound(code, value, done);
+    }
     return { blood: between - before, browser: done - between };
   }
 
   function loop(now) {
-    if (!running) return;
+    if (!running || driven) return;
     try {
       draw(now);
+      if (play && document.visibilityState !== 'hidden') pictureShown(now);
     } catch (error) {
       failedToStart(error);
       return;
@@ -199,7 +248,8 @@ async function start() {
     // For the fight's check, which gives input to a stopped page (input.blood).
     input: (kind, x, y) => game.scene_input(scene, kind, x, y),
     canvas,
-    stop: () => { running = false; },
+    sound,
+    stop: () => { driven = true; },
     // A fixed canvas size in CSS pixels, whatever the window.
     setSize(width, height) {
       size = { width, height };
