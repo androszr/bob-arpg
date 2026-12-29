@@ -1,0 +1,11 @@
+/* The look's two ends, as src/web/palette.blood draws them: black ink (0.035 of
+   white) and pale paper (0.88). Greys only; green is the hero's alone. */
+:root {
+  --ink: rgb(9 9 9);
+  --paper: rgb(224 224 224);
+}
+body { margin: 2em; background: var(--paper); color: var(--ink); font: 16px system-ui, sans-serif; }
+h1 { font-size: 1.4em; }
+table { border-collapse: collapse; }
+th, td { border-bottom: 1px solid var(--ink); padding: 0.3em 1.2em 0.3em 0; text-align: left; }
+button { font: inherit; color: var(--paper); background: var(--ink); border: 0; padding: 0.4em 1em; }

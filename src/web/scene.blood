@@ -31,6 +31,10 @@ priv const GROUND_PLACES: u32 = 4
 priv const LAMP_MESH: u32 = 5
 priv const LAMP_PLACES: u32 = 6
 
+/// The code of the fact "the first picture of a scene was made"; its number is
+/// the bodies in it.
+pub const FACT_FIRST_PICTURE: u32 = 1
+
 priv const CANVAS: u32 = 0
 priv const SCENE: u32 = 1
 priv const RESOLVED: u32 = 2
@@ -250,6 +254,7 @@ pub fn Scene.picture(mut s: Scene, now_ms: f64, css_w: f32, css_h: f32, dpr: f32
     open_target.depth(true, true)
     open_target.clear(0.0)
     frame.add_gap(open_target)
+    let first_picture = !s.made
     s.made = true
     s.width = width
     s.height = height
@@ -298,5 +303,6 @@ pub fn Scene.picture(mut s: Scene, now_ms: f64, css_w: f32, css_h: f32, dpr: f32
     last.uniform_3f("u_white", GLOW_WHITE, GLOW_WHITE, GLOW_WHITE)
     last.draw_fullscreen()
     frame.add_kit(last)
+    if first_picture { frame.add_fact(FACT_FIRST_PICTURE, count.to_u32()) }
     frame.into_vec()
 }

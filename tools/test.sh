@@ -1,7 +1,7 @@
 #!/bin/bash
 # Test gate: the Blood tests, unoptimised and optimised, then the browser build
 # and the same questions asked of it, the recordings in the native program, the
-# script tests, and the known fault.
+# script tests (the skeleton and counting tests among them), and the known fault.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 cd "$ROOT"
@@ -19,5 +19,6 @@ node tools/parity.mjs
 mkdir -p build/native
 "$BLOOD" build replay.main -o build/native/replay
 node tools/parity.mjs --native build/native/replay
-node --test 'tools/*.test.mjs'
+echo "script tests:" tools/*.test.mjs web/*.test.mjs
+node --test 'tools/*.test.mjs' 'web/*.test.mjs'
 bash tools/fault-4424.sh

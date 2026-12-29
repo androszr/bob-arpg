@@ -1,7 +1,8 @@
 // The page: asks Blood for each picture and carries it out. Nothing here knows
-// about the game.
+// about the game; facts.js only names what to count.
 import { applyGpu } from './blood-gpu.js';
-import { runGap, splitFrame } from './gap.js';
+import { factFound, loadFailed } from './facts.js';
+import { FACT, readFact, runGap, splitFrame } from './gap.js';
 
 const ROOM = 2 * 1024 * 1024;
 const canvas = document.getElementById('scene');
@@ -17,6 +18,8 @@ const freeze = held('freeze', -1, -1, 3600);
 const flags = (held('reverse', 0, 0, 1) === 1 ? 1 : 0) | (held('glow', 1, 0, 1) === 0 ? 2 : 0);
 
 let running = true;
+// Whether a picture has been drawn; a failure before that is a failed load.
+let opened = false;
 let size = null;
 let gl = null;
 const targets = new Map();
@@ -33,12 +36,24 @@ function fail(message, reload = false) {
   note.hidden = false;
 }
 
+// An error that says why the game could not start (web/facts.js).
+function because(reason, error) {
+  return Object.assign(error, { reason });
+}
+
+function failedToStart(error) {
+  if (!opened) loadFailed(error.reason);
+  console.error(error);
+  fail(error.message);
+}
+
 function contextEvent(lost) {
   if (lost) fail('The graphics stopped.', true);
 }
 
 async function start() {
-  const { instance } = await WebAssembly.instantiateStreaming(fetch('game.wasm'), {});
+  const { instance } = await WebAssembly.instantiateStreaming(fetch('game.wasm'), {})
+    .catch((error) => { throw because('module_failed', error); });
   const game = instance.exports;
   game.__wasm_call_ctors?.();
   const scene = game.scene_open(1n, bodies, freeze, flags);
@@ -54,16 +69,23 @@ async function start() {
     const between = performance.now();
     if (length < 0) throw new Error(`The scene gave no picture (${length}).`);
     // A new view each time: the memory may have grown during the call.
+    const facts = [];
     for (const part of splitFrame(new Uint8Array(game.memory.buffer, room, length))) {
-      if (part.kind === 0) {
+      if (part.kind === FACT) {
+        facts.push(readFact(part.bytes));
+      } else if (part.kind === 0) {
         applyGpu(canvas, part.bytes, contextEvent);
-        if (canvas.dataset.bwGpu === 'none') throw new Error('This browser has no WebGL2.');
+        if (canvas.dataset.bwGpu === 'none') throw because('no_webgl', new Error('This browser has no WebGL2.'));
       } else {
         gl ??= canvas.getContext('webgl2');
         runGap(gl, targets, part.bytes);
       }
     }
-    return { blood: between - before, browser: performance.now() - between };
+    const done = performance.now();
+    // Only now is the picture drawn, so only now is a fact about it true.
+    opened = true;
+    for (const { code, value } of facts) factFound(code, value, done);
+    return { blood: between - before, browser: done - between };
   }
 
   function loop(now) {
@@ -71,8 +93,7 @@ async function start() {
     try {
       draw(now);
     } catch (error) {
-      console.error(error);
-      fail(error.message);
+      failedToStart(error);
       return;
     }
     requestAnimationFrame(loop);
@@ -96,7 +117,6 @@ async function start() {
 }
 
 window.ready = start().then((game) => { window.game = game; return true; }, (error) => {
-  console.error(error);
-  fail(error.message);
+  failedToStart(error);
   throw error;
 });

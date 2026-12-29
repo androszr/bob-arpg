@@ -29,7 +29,7 @@ alone, whatever the marker line above says.
 | Manual checks | `manual-check/<YYYY-MM-DD>-<slug>/check.md` |
 | Taste canvas | `taste/<slug>/index.html` (committed; `source.*` git-ignored) |
 | Security audits | `security-audit/run-<N>/` (git-ignored) |
-| Reference docs | `docs/proof.md`, `docs/architecture.md`, `docs/look.md`, `docs/fight.md` |
+| Reference docs | `docs/proof.md`, `docs/architecture.md`, `docs/look.md`, `docs/fight.md`, `docs/replay-format.md`, `docs/dependencies.md` |
 
 **Every gate must pass before any handoff.** Run them in the order listed —
 the fast ones fail first. Agents read the commands from this table; none of
@@ -44,7 +44,7 @@ spawned on judgment when the diff touches its domain through other files.
 
 | Agent | Fires when a changed path matches |
 |---|---|
-| `ab-security-reviewer` | `^vendor/|^tools/(install-blood|toolchain|env)|workspace\.blood|package\.lock|^\.github/` |
+| `ab-security-reviewer` | `^vendor/|^tools/(install-blood|toolchain|env)|workspace\.blood|package\.lock|^\.github/|^web/|^tools/serve\.mjs|^tools/chrome\.mjs|^docs/dependencies\.md` |
 
 ## Architecture
 
@@ -57,15 +57,25 @@ changing code; its rules `R1` onwards name the check for each.
 - **Loop.** Fixed ticks, 60 a second, at most 5 caught up in one picture. Floor
   60 pictures a second with 100 enemies, aim 120.
 - **Toolchain.** Blood, pinned once in `workspace.blood`, installed by
-  `tools/install-blood.sh`. Before writing any `.blood` file, read
-  `~/.blood/toolchains/v<pin>/share/skill/SKILL.md` and ask `blood guide <topic>`.
+  `tools/install-blood.sh`. How to write Blood here is the `## Blood` section of
+  `AGENTS.md`; read it before any `.blood` file.
 - **Build.** Only `tools/build.sh`, into `build/web/`, with 128-bit SIMD off
   (fault 4424). Browser builds need Homebrew's llvm and lld.
 - **Picture.** blood-web (`vendor/blood-web/`, unchanged) plus our gap code.
   `bash tools/play.sh` shows it; `tools/draw-check.mjs` and `tools/measure.mjs`
   are run by hand. Numbers are in `docs/proof.md`.
-- **Recordings.** `replays/`; answers are rewritten only by
-  `tools/replay-update.sh`, with a stated reason.
+- **Recordings.** `replays/`, in the format of `docs/replay-format.md`; answers
+  are rewritten only by `tools/replay-update.sh`, with a stated reason.
+- **Outside packages.** `docs/dependencies.md` lists every one, with why Blood
+  cannot do it; `tools/skeleton.test.mjs` compares it with what is used.
+- **Counting.** `web/analytics.js`, on this Mac only; events in
+  `analytics/events.md`, totals on `counts.html`. A fact from Blood travels as a
+  part of the frame (`Frame.add_fact`) and `web/facts.js` names the event.
+- **Ports and profiles.** Playing is served on the fixed port `127.0.0.1:8377`
+  (browser storage belongs to the port) with the profile kept in
+  `user-data/play-profile`. Checks use any free port and a throwaway profile.
+- **Chrome check.** `node tools/play_check.mjs open` drives the built game;
+  `keep` proves that stopping play loses nothing stored. Run by hand, not gates.
 - **No online build, on purpose.** If a Dark Army resync brings
   `.github/workflows/` back, remove it again.
 - **Planning check.** The preflight still holds template checks about money and
@@ -85,24 +95,9 @@ coding.
 3. **The browser file comes only from `tools/build.sh`**, with 128-bit SIMD off.
 4. **Rules are repeatable.** `caps: []`, whole numbers, fixed ticks passed in,
    and the seeded generator (`std.rand.seeded`). Never `std.rand.below`.
-5. **Rules around open Blood bugs:**
-   - No shifts on `u8`, `u16`, `i8` or `i16` in game code; use `u32` and mask
-     after shifting left (4424).
-   - Never change a value inside another call's arguments (917).
-   - No `?` in closures (5652); no returned `Result` in rules, use `fails` and
-     `catch` (5452).
-   - No custom `Eq` or `Ord` on a range-limited type (5180).
-   - No `std.ffi` in game code (3706).
-   - Keep the rules in one package, and pass no failing closure to an `@inline`
-     function (9078, 8515).
-   - No `std.hot.with_box` or `try_with_box`; use `try_box_take` and
-     `try_box_put` (5102).
-   - Large data goes in `Vec`, not in arrays on the stack (7101).
-   - Log the replay seed and inputs, because a crash in the browser says little
-     (4421, 2316).
-   - Export only what the page calls (8224).
-6. **Blood 0.0.26's silent pattern change:** a constant's name inside a struct
-   pattern binds a new local, so write `{ CONST: CONST }`.
+5. **Rules around open Blood bugs** are the list under `## Blood` in
+   [`AGENTS.md`](../AGENTS.md), their one home.
+6. **Blood 0.0.26's silent pattern change** is named there too.
 7. **Number conversions wrap silently**, so clamp before converting.
 8. **Expected replay answers change only with a stated reason.**
 9. **Desktop Chrome only.** There is no mobile behaviour.
@@ -120,8 +115,8 @@ coding.
 Green proves nothing about these surfaces:
 
 - **Chrome itself.** The gates run the browser file under Node. Only
-  `tools/draw-check.mjs`, run by hand, draws it in Chrome. Nothing takes input
-  yet.
+  `tools/draw-check.mjs` and `tools/play_check.mjs`, run by hand, draw it in
+  Chrome. Nothing takes input yet.
 - **Frame rate and feel.** Only a real screen on this Mac shows them.
 - **A fresh install.** No test installs Blood or the Homebrew tools again;
   `tools/install-blood.sh --verify-only` repeats the two download checks.

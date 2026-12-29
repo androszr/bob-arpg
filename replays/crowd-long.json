@@ -1,9 +1,11 @@
 {
-  "v": 1,
+  "format": 1,
+  "name": "crowd-long",
   "seed": "18446744073709551557",
-  "bodies": 100,
   "ticks": 20000,
-  "orders": [
+  "content": "crowd-1",
+  "bodies": 100,
+  "inputs": [
     {"tick":0,"x":2048,"y":5120},
     {"tick":997,"x":15360,"y":28672},
     {"tick":1994,"x":28672,"y":12288},
@@ -26,7 +28,7 @@
     {"tick":18943,"x":15360,"y":13312},
     {"tick":19940,"x":28672,"y":36864}
   ],
-  "checkpoints": [
+  "expect": [
     {"tick":0,"fingerprint":"2a19d6eeab836257"},
     {"tick":300,"fingerprint":"15524501251570b0"},
     {"tick":600,"fingerprint":"cac29fbb441cd1a5"},

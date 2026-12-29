@@ -1,0 +1,91 @@
+# The recording format
+
+A recording is one run of the rules, written so that it can be played back with
+the same result: the seed, what was asked and when, and the fingerprint the state
+had at several moments. Recordings are plain JSON in `replays/crowd-*.json`.
+
+Two readers follow this page: `src/rules/replay.blood` (the Blood tests, the
+native program in `tools/replay/` and the browser file) and
+`tools/replay-file.mjs` (the Node scripts).
+
+## Fields
+
+| Key | Type | Needed | Meaning |
+|---|---|---|---|
+| `format` | whole number | yes | the version of this format; it is 1 |
+| `name` | text | no, `""` | what the recording is called |
+| `seed` | text of a whole number up to 64 bits | yes | the seed of the run |
+| `ticks` | whole number up to 100,000 | yes | how many ticks the run has, 60 a second |
+| `content` | text | no, `"crowd-1"` | the set of numbers the run was made with; left out means the first set, `crowd-1`, whatever the rules hold now |
+| `bodies` | whole number up to 5,000 | yes | how many bodies start |
+| `heap` | true or false | no, `false` | every body starts on one spot |
+| `inputs` | list of `{tick, x, y}` | no, empty | what was asked, in tick order, only at ticks where something changed |
+| `expect` | list of `{tick, fingerprint}` | no, empty | the fingerprint after `tick` steps, in tick order |
+
+- A recording kept in `replays/` expects at least its last tick.
+- `inputs` are whole numbers in the rules' own units (1/1024 m in the 40 m
+  arena), never positions on the screen. An input at tick `t` is taken by the step
+  from `t` to `t + 1`, and `t` is below `ticks`.
+- A fingerprint is 16 hexadecimal digits. The rules also take one every 300 ticks,
+  so `expect` has to list those ticks and the last one for a replay to match.
+
+`seed` and fingerprints are text, because a 64-bit whole number does not survive
+as a JavaScript number. The Node side reads them with `BigInt`.
+
+## Not in the format yet
+
+`docs/fight.md` also asks for a `scene` key and for turned numbers. No rules
+read either today, so neither is defined here. The step that adds the rules adds
+them: a turned number is an input of its tick (`docs/architecture.md`), and a new
+key is optional with a default, so the recordings kept now stay readable.
+
+## Reading rules
+
+- A missing optional key takes the default above.
+- A key a reader does not know is ignored.
+- A higher `format` than the reader knows is refused, with a message saying so.
+  It is never guessed at.
+- A `content` other than the one the rules hold is refused: the numbers have
+  changed, so the old fingerprints cannot be expected to match.
+
+## When an answer changes
+
+A test run never rewrites an expected fingerprint. Accepting a new answer is a
+separate command, and the commit that carries it says in one line why the answer
+changed:
+
+```
+bash tools/replay-update.sh [<recording.json> ...]
+```
+
+## The probe cases
+
+`replays/probe.json` is not a recording. It holds `format` (1) and `cases`, each a
+`name`, a `seed` and an `answer` as text, and a number of `draws`. The answers are
+worked out outside Blood (`tools/parity.test.mjs`).
+
+## Example
+
+```json
+{
+  "format": 1,
+  "name": "two-goals",
+  "seed": "18446744073709551557",
+  "ticks": 600,
+  "content": "crowd-1",
+  "bodies": 100,
+  "heap": false,
+  "inputs": [
+    {"tick":0,"x":2048,"y":5120},
+    {"tick":300,"x":15360,"y":28672}
+  ],
+  "expect": [
+    {"tick":0,"fingerprint":"0000000000000000"},
+    {"tick":300,"fingerprint":"0000000000000000"},
+    {"tick":600,"fingerprint":"0000000000000000"}
+  ]
+}
+```
+
+The fingerprints in this example are placeholders: `tools/replay-update.sh` writes
+the real ones.

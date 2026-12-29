@@ -8,11 +8,11 @@ priv fn matches(path: str) -> bool needs { std.sys.Fs } {
     if bytes.is_empty() { return false }
     let file = read(bytes) catch { ReplayError { .. } => Recording.empty() }
     let got = play(bytes) catch { ReplayError { .. } => Vec.new<Reached>() }
-    if got.is_empty() || got.len() != file.checkpoints.len() { return false }
+    if got.is_empty() || got.len() != file.expect.len() { return false }
     let ok = true
     for i in 0..got.len() {
-        if got[i].tick != file.checkpoints[i].tick { ok = false }
-        if hex16(got[i].fingerprint) != file.checkpoints[i].fingerprint { ok = false }
+        if got[i].tick != file.expect[i].tick { ok = false }
+        if hex16(got[i].fingerprint) != file.expect[i].fingerprint { ok = false }
     }
     ok
 }
@@ -21,6 +21,15 @@ priv fn refusal(text: str) -> str {
     let got = play(std.bytes.of_str(text)) catch { ReplayError { why, .. } => return why }
     if got.is_empty() { return "nothing played" }
     ""
+}
+
+priv fn fingerprint_after(seed: u64, bodies: u32, ticks: u32) -> u64 {
+    let world = start(seed, bodies)
+    let none: Vec<Order> = []
+    for _ in 0..ticks {
+        step(mut world, none)
+    }
+    fingerprint(world)
 }
 
 priv fn last_print(text: str) -> u64 {
@@ -54,14 +63,14 @@ test "the long recording" {
 }
 
 test "an unknown key is ignored" {
-    let plain = r#"{"v":1,"seed":"4","bodies":3,"ticks":5}"#
-    let extra = r#"{"v":1,"seed":"4","bodies":3,"ticks":5,"note":{"a":[1,2]}}"#
+    let plain = r#"{"format":1,"seed":"4","bodies":3,"ticks":5}"#
+    let extra = r#"{"format":1,"seed":"4","bodies":3,"ticks":5,"note":{"a":[1,2]}}"#
     assert last_print(plain) != 0
     assert last_print(extra) == last_print(plain)
 }
 
 test "missing optional keys have defaults" {
-    let got = play(std.bytes.of_str(r#"{"v":1,"seed":"4","bodies":3,"ticks":700}"#)) catch {
+    let got = play(std.bytes.of_str(r#"{"format":1,"seed":"4","bodies":3,"ticks":700}"#)) catch {
         ReplayError { .. } => Vec.new<Reached>()
     }
     assert got.len() == 4
@@ -69,37 +78,58 @@ test "missing optional keys have defaults" {
     assert got[1].tick == 300
     assert got[2].tick == 600
     assert got[3].tick == 700
+    let file = read(std.bytes.of_str(r#"{"format":1,"seed":"4","bodies":3,"ticks":5}"#)) catch {
+        ReplayError { .. } => Recording.empty()
+    }
+    assert file.name == ""
+    assert file.content == FIRST_CONTENT
 }
 
-test "an unknown version is refused" {
-    assert refusal(r#"{"v":2,"seed":"4","bodies":3,"ticks":5}"#) == "unknown version"
+test "a higher format is refused, whatever else the file holds" {
+    assert refusal(r#"{"format":2,"seed":4}"#) == "a newer format than this reader knows (1)"
 }
 
-test "orders out of tick order are refused" {
-    let text = r#"{"v":1,"seed":"4","bodies":3,"ticks":5,"orders":[{"tick":3,"x":1,"y":1},{"tick":2,"x":1,"y":1}]}"#
-    assert refusal(text) == "orders out of tick order"
+test "a file with no format is refused" {
+    assert refusal(r#"{"v":1,"seed":"4","bodies":3,"ticks":5}"#) == "not a readable recording"
+}
+
+test "numbers from another set are refused" {
+    let text = r#"{"format":1,"content":"crowd-9","seed":"4","bodies":3,"ticks":5}"#
+    assert refusal(text) == "made with other numbers than these rules hold"
+}
+
+test "a seed past 2 to the power 53 is read exactly" {
+    let low = r#"{"format":1,"seed":"9007199254740992","bodies":3,"ticks":5}"#
+    let next = r#"{"format":1,"seed":"9007199254740993","bodies":3,"ticks":5}"#
+    assert last_print(low) != last_print(next)
+    assert last_print(next) == fingerprint_after(9007199254740993, 3, 5)
+}
+
+test "inputs out of tick order are refused" {
+    let text = r#"{"format":1,"seed":"4","bodies":3,"ticks":5,"inputs":[{"tick":3,"x":1,"y":1},{"tick":2,"x":1,"y":1}]}"#
+    assert refusal(text) == "inputs out of tick order"
 }
 
 test "too many bodies are refused" {
-    assert refusal(r#"{"v":1,"seed":"4","bodies":5001,"ticks":5}"#) == "too many bodies"
+    assert refusal(r#"{"format":1,"seed":"4","bodies":5001,"ticks":5}"#) == "too many bodies"
 }
 
 test "too many ticks are refused" {
-    assert refusal(r#"{"v":1,"seed":"4","bodies":3,"ticks":100001}"#) == "too many ticks"
+    assert refusal(r#"{"format":1,"seed":"4","bodies":3,"ticks":100001}"#) == "too many ticks"
 }
 
 test "a seed that is not a number is refused" {
-    assert refusal(r#"{"v":1,"seed":"four","bodies":3,"ticks":5}"#) == "seed is not a number"
+    assert refusal(r#"{"format":1,"seed":"four","bodies":3,"ticks":5}"#) == "seed is not a number"
 }
 
-test "an order past the end is refused" {
-    let text = r#"{"v":1,"seed":"4","bodies":3,"ticks":5,"orders":[{"tick":5,"x":1,"y":1}]}"#
-    assert refusal(text) == "order past the end"
+test "an input past the end is refused" {
+    let text = r#"{"format":1,"seed":"4","bodies":3,"ticks":5,"inputs":[{"tick":5,"x":1,"y":1}]}"#
+    assert refusal(text) == "input past the end"
 }
 
-test "a checkpoint past the end is refused" {
-    let text = r#"{"v":1,"seed":"4","bodies":3,"ticks":5,"checkpoints":[{"tick":6,"fingerprint":"00"}]}"#
-    assert refusal(text) == "checkpoints out of order or past the end"
+test "an expected tick past the end is refused" {
+    let text = r#"{"format":1,"seed":"4","bodies":3,"ticks":5,"expect":[{"tick":6,"fingerprint":"00"}]}"#
+    assert refusal(text) == "expected ticks out of order or past the end"
 }
 
 test "a file that is not a recording is refused" {

@@ -1,14 +1,16 @@
 {
-  "v": 1,
+  "format": 1,
+  "name": "crowd-dense",
   "seed": "3003",
-  "bodies": 300,
   "ticks": 1500,
+  "content": "crowd-1",
+  "bodies": 300,
   "heap": true,
-  "orders": [
+  "inputs": [
     {"tick":0,"x":20480,"y":20480},
     {"tick":700,"x":5120,"y":35840}
   ],
-  "checkpoints": [
+  "expect": [
     {"tick":0,"fingerprint":"492f2410a1814a4d"},
     {"tick":300,"fingerprint":"07c8b83c1a889020"},
     {"tick":600,"fingerprint":"d57211061cb45d4f"},

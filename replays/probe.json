@@ -1,4 +1,5 @@
 {
+  "format": 1,
   "cases": [
     {"name":"no draws","seed":"1","draws":0,"answer":"0"},
     {"name":"one draw","seed":"1","draws":1,"answer":"10451216379200822465"},

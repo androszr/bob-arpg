@@ -5,7 +5,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
-import { serve } from './serve.mjs';
+import { PLAY_PORT, serve } from './serve.mjs';
 
 let folder;
 let server;
@@ -57,6 +57,10 @@ test('it refuses a path outside its folder', async () => {
     assert.ok([400, 403, 404].includes(got.status), `${path} gave ${got.status}`);
     assert.doesNotMatch(got.body, /secret/);
   }
+});
+
+test('playing has one fixed port, so that the counts stay', () => {
+  assert.equal(PLAY_PORT, 8377);
 });
 
 test('it only reads', async () => {

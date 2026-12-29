@@ -7,6 +7,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { recordingsPassed } from './check-rules.mjs';
 import { startChrome } from './chrome.mjs';
+import { readProbes } from './replay-file.mjs';
 import { address, serve } from './serve.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -102,7 +103,7 @@ async function recordings() {
   const replays = `${ROOT}replays/`;
   const crowd = readdirSync(replays).filter((n) => /^crowd-.*\.json$/.test(n)).sort()
     .map((name) => ({ name, text: readFileSync(replays + name, 'utf8') }));
-  const probes = JSON.parse(readFileSync(`${replays}probe.json`, 'utf8')).cases;
+  const probes = readProbes(readFileSync(`${replays}probe.json`, 'utf8'));
   await chrome.goto(`${address(server)}?bodies=0&freeze=0`);
   return chrome.run(`(async (crowd, probes) => {
     await window.ready;
@@ -122,7 +123,7 @@ async function recordings() {
     for (const { name, text } of crowd) {
       const fresh = await load();
       const source = new TextEncoder().encode(text);
-      const expected = JSON.parse(text).checkpoints ?? [];
+      const expected = JSON.parse(text).expect ?? [];
       const room = 16 * (expected.length + 400);
       const src = fresh.blood_alloc(source.length, 16) >>> 0;
       const out = fresh.blood_alloc(room, 16) >>> 0;

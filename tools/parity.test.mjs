@@ -13,6 +13,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readProbes, readRecording } from './replay-file.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const parity = join(root, 'tools', 'parity.mjs');
@@ -140,26 +141,26 @@ test('an untouched recording passes', () => {
   assert.match(run.stdout, /^same +crowd-chase\.json/m);
 });
 
-test('a tampered checkpoint fails and is named', () => {
+test('a tampered expected fingerprint fails and is named', () => {
   const text = edited((r) => {
-    r.checkpoints[2].fingerprint = '0000000000000000';
+    r.expect[2].fingerprint = '0000000000000000';
   });
   const run = crowd({ 'crowd-chase.json': text });
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stdout, /^DIFFERENT +crowd-chase\.json: first at tick 600\b/m);
 });
 
-test('a tampered order fails at the first checkpoint after it', () => {
+test('a tampered input fails at the first checkpoint after it', () => {
   const text = edited((r) => {
-    r.orders[0].x += 1024;
+    r.inputs[0].x += 1024;
   });
   const run = crowd({ 'crowd-chase.json': text });
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stdout, /^DIFFERENT +crowd-chase\.json: first at tick 300\b/m);
 });
 
-test('a recording with its checkpoints removed fails', () => {
-  const run = crowd({ 'crowd-chase.json': edited((r) => { r.checkpoints = []; }) });
+test('a recording with its expected fingerprints removed fails', () => {
+  const run = crowd({ 'crowd-chase.json': edited((r) => { r.expect = []; }) });
   assert.equal(run.status, 1, run.stdout + run.stderr);
 });
 
@@ -176,7 +177,39 @@ test('an unreadable recording fails', () => {
 });
 
 test('a recording the rules refuse fails and says why', () => {
-  const run = crowd({ 'crowd-chase.json': edited((r) => { r.v = 2; }) });
+  const run = crowd({ 'crowd-chase.json': edited((r) => { r.format = 2; }) });
   assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.match(run.stdout, /unknown version/);
+  assert.match(run.stdout, /newer format than this reader knows/);
+});
+
+test('a missing optional key and an unknown key change nothing', () => {
+  const run = crowd({ 'crowd-chase.json': edited((r) => { delete r.name; delete r.content; r.later = [1]; }) });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
+test('the reader gives defaults, ignores unknown keys and reads a large seed exactly', () => {
+  const got = readRecording('{"format":1,"seed":"9007199254740993","bodies":1,"ticks":5,"later":1}');
+  assert.equal(got.seed, 9007199254740993n);
+  assert.deepEqual([got.name, got.content, got.heap, got.inputs, got.expect], ['', 'crowd-1', false, [], []]);
+});
+
+test('the reader refuses a higher format and a number where text belongs', () => {
+  assert.throws(() => readRecording('{"format":2}'), /newer format than this reader knows \(1\)/);
+  assert.throws(() => readRecording('{"format":1,"seed":1,"bodies":1,"ticks":5}'), /seed/);
+  assert.throws(() => readRecording('{"seed":"1","bodies":1,"ticks":5}'), /format/);
+  assert.throws(() => readProbes('{"format":2,"cases":[]}'), /newer format/);
+});
+
+test('a probe file of a higher format makes the check fail', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'probe-'));
+  try {
+    writeFileSync(join(dir, 'game.wasm'), echoWasm);
+    writeFileSync(join(dir, 'probe.json'), JSON.stringify({ format: 2, cases: echoCases }));
+    const run = spawnSync(process.execPath, [parity, '--wasm', join(dir, 'game.wasm'),
+      '--replays', join(dir, 'probe.json'), '--no-crowd'], { encoding: 'utf8' });
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /newer format/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

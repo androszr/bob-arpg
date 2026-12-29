@@ -1,7 +1,7 @@
 // The browser side of our own orders: what it refuses, and what it carries out.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { runGap, splitFrame } from '../web/gap.js';
+import { FACT, readFact, runGap, splitFrame } from '../web/gap.js';
 
 const u32 = (n) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
 const part = (kind, body) => [kind, ...u32(body.length), ...body];
@@ -74,4 +74,11 @@ test('without high-range colour targets it says so', () => {
   assert.throws(
     () => runGap(bare, new Map(), new Uint8Array([2, ...u32(2), ...u32(4), ...u32(4)])),
     /EXT_color_buffer_float/);
+});
+
+test('a fact part gives its code and its number', () => {
+  const [part0] = splitFrame(new Uint8Array(part(2, [...u32(1), ...u32(300)])));
+  assert.equal(part0.kind, FACT);
+  assert.deepEqual(readFact(part0.bytes), { code: 1, value: 300 });
+  assert.throws(() => readFact(new Uint8Array(u32(1))), /cut off/);
 });

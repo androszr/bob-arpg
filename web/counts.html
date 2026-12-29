@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Only our own files, and no connection anywhere else. data: images allow
+     the empty icon below. -->
+<meta http-equiv="Content-Security-Policy"
+  content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Bob: Total Debug - counts</title>
+<link rel="stylesheet" href="counts.css">
+</head>
+<body>
+<h1>Counts</h1>
+<p>Counted on this Mac only. Nothing is sent.</p>
+<table>
+  <thead><tr><th>Event</th><th>Total</th><th>Last day</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+<p id="none" hidden>Nothing counted yet.</p>
+<p id="off" hidden>Counting is off.</p>
+<p><button id="clear" type="button">Clear counts</button> <button id="toggle" type="button"></button></p>
+<script type="module" src="counts.js"></script>
+</body>
+</html>
