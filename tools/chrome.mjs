@@ -1,4 +1,5 @@
-// Starts the Chrome already on this Mac with a new profile under build/, talks
+// Starts the Chrome already on this Mac with a new profile under build/ (or a
+// kept one, for playing), talks
 // to it over its debugging port with Node's own WebSocket, and closes the
 // Chrome it started and no other.
 import { spawn } from 'node:child_process';
@@ -18,9 +19,24 @@ export const unlessGone = (promise, gone) => Promise.race([
   gone.then(() => { throw new Error('Chrome has ended'); }),
 ]);
 
-export async function startChrome({ headless = true, args = [] } = {}) {
-  mkdirSync(BUILD, { recursive: true });
-  const profile = mkdtempSync(join(BUILD, 'chrome-profile-'));
+// Asks Chrome to close and waits for it to go; `kill` is only for a Chrome that
+// could not be asked, or has not gone in time. A killed Chrome loses what it has
+// not yet written to its profile.
+export async function shutDown({ ask, gone, kill, ms }) {
+  if (ask()) {
+    let timer;
+    await Promise.race([gone, new Promise((done) => { timer = setTimeout(done, ms); })]);
+    clearTimeout(timer);
+  }
+  kill();
+  await gone;
+}
+
+export async function startChrome({ headless = true, args = [], profile: kept } = {}) {
+  mkdirSync(kept ?? BUILD, { recursive: true });
+  const profile = kept ?? mkdtempSync(join(BUILD, 'chrome-profile-'));
+  // A kept profile holds the port of its last run.
+  if (kept) rmSync(join(kept, 'DevToolsActivePort'), { force: true });
   const child = spawn(CHROME, [
     `--user-data-dir=${profile}`,
     '--remote-debugging-port=0',
@@ -38,7 +54,9 @@ export async function startChrome({ headless = true, args = [] } = {}) {
     ...(headless ? ['--headless=new'] : []),
     ...args,
     'about:blank',
-  ], { stdio: 'ignore' });
+  // A kept profile's Chrome is in a process group of its own, so that Control-C
+  // in the terminal reaches only us, and we close it properly.
+  ], { stdio: 'ignore', detached: Boolean(kept) });
 
   let over = false;
   const gone = new Promise((done) => {
@@ -46,25 +64,37 @@ export async function startChrome({ headless = true, args = [] } = {}) {
     child.once('error', () => { over = true; done(); });
   });
   const kill = () => { if (!over) child.kill('SIGKILL'); };
-  const remove = () => rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-  // Stopped from outside: there is no time to ask Chrome to close.
-  const interrupted = () => { kill(); remove(); process.exit(130); };
-  process.once('exit', kill);
-  process.once('SIGINT', interrupted);
-  process.once('SIGTERM', interrupted);
-
+  const remove = () => {
+    if (!kept) rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  };
   let socket;
-  async function close() {
-    if (!over && socket?.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ id: 0, method: 'Browser.close' }));
-      await Promise.race([gone, wait(5000)]);
+  const ask = () => {
+    if (over || socket?.readyState !== WebSocket.OPEN) return false;
+    socket.send(JSON.stringify({ id: 0, method: 'Browser.close' }));
+    return true;
+  };
+  // Stopped from outside. A throwaway Chrome is killed at once. A kept one is
+  // closed first; a repeated signal changes nothing, and the time limit ends it.
+  let stopping = false;
+  const interrupted = () => {
+    if (!kept) {
+      kill();
+      remove();
+      process.exit(130);
     }
-    kill();
-    await gone;
+    if (stopping) return;
+    stopping = true;
+    shutDown({ ask, gone, kill, ms: 10000 }).then(() => process.exit(130));
+  };
+  const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+  process.once('exit', kill);
+  for (const signal of SIGNALS) process.on(signal, interrupted);
+
+  async function close() {
+    await shutDown({ ask, gone, kill, ms: 5000 });
     socket?.close();
     process.removeListener('exit', kill);
-    process.removeListener('SIGINT', interrupted);
-    process.removeListener('SIGTERM', interrupted);
+    for (const signal of SIGNALS) process.removeListener(signal, interrupted);
     remove();
   }
 
@@ -156,7 +186,10 @@ export async function startChrome({ headless = true, args = [] } = {}) {
       await unlessGone(loaded, gone);
     }
 
-    return { send, run, goto, errors, gone, close };
+    // Every event Chrome sends about the page, for a check that wants them.
+    const listen = (listener) => { listeners.push(listener); };
+
+    return { send, run, goto, listen, errors, gone, close };
   } catch (error) {
     await close();
     throw error;

@@ -10,12 +10,14 @@
 //   Also: --wasm <file>, --replays <probe file>, --crowd <folder>, --no-crowd
 //
 // 64-bit numbers are stored as text, and travel as BigInt. The recordings are
-// read and played by the rules themselves; this script only compares.
+// played by the rules themselves; this script reads them by the same rules
+// (tools/replay-file.mjs, docs/replay-format.md) and compares.
 import { spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { readProbes, readRecording, u64 } from './replay-file.mjs';
 import { load, withBytes } from './wasm.mjs';
 
 const root = new URL('..', import.meta.url);
@@ -35,8 +37,6 @@ function stop(message) {
   process.exit(1);
 }
 
-const isU64 = (text) =>
-  typeof text === 'string' && /^\d{1,20}$/.test(text) && BigInt(text) === BigInt.asUintN(64, BigInt(text));
 const isU32 = (n) => Number.isInteger(n) && n >= 0 && n <= 0xffffffff;
 
 async function browserFile(name) {
@@ -54,7 +54,7 @@ async function browserFile(name) {
 async function probeCases() {
   let cases;
   try {
-    ({ cases } = JSON.parse(readFileSync(options.replays, 'utf8')));
+    cases = readProbes(readFileSync(options.replays, 'utf8'));
   } catch (error) {
     stop(`cannot read ${options.replays}: ${error.message}`);
   }
@@ -63,18 +63,26 @@ async function probeCases() {
   const exports = await browserFile('probe');
   let different = 0;
   for (const c of cases) {
-    if (!isU64(c.seed) || !isU64(c.answer) || !isU32(c.draws)) stop(`bad case: ${JSON.stringify(c)}`);
+    let seed;
+    let answer;
+    try {
+      seed = u64(c.seed, 'seed');
+      answer = u64(c.answer, 'answer').toString();
+      if (!isU32(c.draws)) throw new Error('draws is not a whole number');
+    } catch (error) {
+      stop(`bad case: ${JSON.stringify(c)}: ${error.message}`);
+    }
     let got;
     try {
-      got = BigInt.asUintN(64, exports.probe(BigInt.asIntN(64, BigInt(c.seed)), c.draws)).toString();
+      got = BigInt.asUintN(64, exports.probe(BigInt.asIntN(64, seed), c.draws)).toString();
     } catch (error) {
       got = `a crash (${error.message})`;
     }
-    if (got === c.answer) {
+    if (got === answer) {
       console.log(`same       ${c.name}: ${got}`);
     } else {
       different += 1;
-      console.log(`DIFFERENT  ${c.name}: expected ${c.answer}, got ${got}`);
+      console.log(`DIFFERENT  ${c.name}: expected ${answer}, got ${got}`);
     }
   }
   return { different, total: cases.length };
@@ -84,13 +92,14 @@ async function probeCases() {
 const refusals = [
   'the output buffer is too small',
   'not a readable recording',
-  'unknown version',
+  'a newer format than this reader knows (1)',
   'seed is not a number',
   'too many bodies',
   'too many ticks',
-  'orders out of tick order',
-  'order past the end',
-  'checkpoints out of order or past the end',
+  'inputs out of tick order',
+  'input past the end',
+  'expected ticks out of order or past the end',
+  'made with other numbers than these rules hold',
 ];
 const hex = (value) => value.toString(16).padStart(16, '0');
 
@@ -137,13 +146,18 @@ async function crowdRecordings() {
   for (const name of names) {
     const path = resolve(join(options.crowd, name));
     let bytes;
-    let expected;
     try {
       bytes = readFileSync(path);
-      expected = JSON.parse(bytes.toString('utf8')).checkpoints ?? [];
-      if (!Array.isArray(expected)) throw new Error('checkpoints is not a list');
     } catch (error) {
       stop(`cannot read ${path}: ${error.message}`);
+    }
+    let expected;
+    try {
+      expected = readRecording(bytes.toString('utf8')).expect;
+    } catch (error) {
+      different += 1;
+      console.log(`DIFFERENT  ${name}: refused: ${error.message}`);
+      continue;
     }
 
     let got;

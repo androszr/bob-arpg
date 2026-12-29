@@ -1,12 +1,14 @@
 {
-  "v": 1,
+  "format": 1,
+  "name": "crowd-chase",
   "seed": "1001",
-  "bodies": 300,
   "ticks": 1800,
-  "orders": [
+  "content": "crowd-1",
+  "bodies": 300,
+  "inputs": [
     {"tick":0,"x":30720,"y":28672}
   ],
-  "checkpoints": [
+  "expect": [
     {"tick":0,"fingerprint":"a095883256538f2c"},
     {"tick":300,"fingerprint":"7f6abd2b9bafe1c4"},
     {"tick":600,"fingerprint":"3bd9a3c147a6f3a2"},

@@ -1,9 +1,11 @@
 {
-  "v": 1,
+  "format": 1,
+  "name": "crowd-turns",
   "seed": "2002",
-  "bodies": 300,
   "ticks": 1800,
-  "orders": [
+  "content": "crowd-1",
+  "bodies": 300,
+  "inputs": [
     {"tick":5,"x":0,"y":7168},
     {"tick":48,"x":17408,"y":36864},
     {"tick":91,"x":34816,"y":24576},
@@ -53,7 +55,7 @@
     {"tick":1521,"x":3072,"y":29696},
     {"tick":1564,"x":20480,"y":17408}
   ],
-  "checkpoints": [
+  "expect": [
     {"tick":0,"fingerprint":"9546e01249b6eb44"},
     {"tick":300,"fingerprint":"7ece0f8ff6bc46db"},
     {"tick":600,"fingerprint":"0c9a804ad11c4686"},

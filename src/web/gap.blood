@@ -17,6 +17,7 @@ pub const GAP_TEXTURE: u8 = 7
 /// The kinds of part in a frame.
 pub const PART_KIT: u8 = 0
 pub const PART_GAP: u8 = 1
+pub const PART_FACT: u8 = 2
 
 pub struct Gap {
     pub bytes: std.bytes.Bytes
@@ -98,6 +99,14 @@ pub fn Frame.add_kit(mut f: Frame, k: web.GpuBuf) {
 
 pub fn Frame.add_gap(mut f: Frame, g: Gap) {
     f.part(PART_GAP, g.bytes.view_of())
+}
+
+/// A game fact for the page to count: a code (web/facts.js) and a whole number.
+pub fn Frame.add_fact(mut f: Frame, code: u32, value: u32) {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_u32_le(code)
+    bytes.push_u32_le(value)
+    f.part(PART_FACT, bytes.view_of())
 }
 
 pub fn Frame.into_vec(move f: Frame) -> Vec<u8> {

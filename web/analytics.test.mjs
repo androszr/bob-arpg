@@ -1,0 +1,132 @@
+// web/analytics.test.mjs: the event wrapper, with a stand-in for the browser's
+// storage.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createTracker, KEY, OFF_KEY, RECENT_CAP } from './analytics.js';
+import { FACT_FIRST_PICTURE, factFound, loadFailed } from './facts.js';
+
+function memory(start = {}) {
+  const held = new Map(Object.entries(start));
+  return {
+    held,
+    getItem: (key) => (held.has(key) ? held.get(key) : null),
+    setItem: (key, value) => { held.set(key, String(value)); },
+    removeItem: (key) => { held.delete(key); },
+  };
+}
+
+const day = (text) => () => new Date(`${text}T12:00:00`);
+const stored = (store) => JSON.parse(store.held.get(KEY));
+
+test('web/analytics: the first event is counted, with what every event carries', () => {
+  const store = memory();
+  createTracker({ store, now: day('2026-12-29') }).track('game_opened', { load_ms: 41 });
+  const got = stored(store);
+  assert.equal(got.format, 1);
+  assert.deepEqual(got.counts.game_opened, { total: 1, last_day: '2026-12-29' });
+  assert.deepEqual(got.recent, [{
+    event: 'game_opened',
+    day: '2026-12-29',
+    props: { load_ms: 41, app: 'arpg-blood', app_version: '0.1.0', platform: 'web', build: 'release' },
+  }]);
+});
+
+test('a repeated event adds to the total and moves the last day', () => {
+  const store = memory();
+  createTracker({ store, now: day('2026-12-29') }).track('game_opened');
+  createTracker({ store, now: day('2026-12-30') }).track('game_opened');
+  assert.deepEqual(stored(store).counts.game_opened, { total: 2, last_day: '2026-12-30' });
+});
+
+test('the recent list holds 500 and lets the oldest go', () => {
+  const store = memory();
+  const tracker = createTracker({ store });
+  for (let i = 0; i < RECENT_CAP + 3; i += 1) tracker.track('game_opened', { load_ms: i });
+  const got = stored(store);
+  assert.equal(RECENT_CAP, 500);
+  assert.equal(got.recent.length, 500);
+  assert.equal(got.recent[0].props.load_ms, 3);
+  assert.equal(got.counts.game_opened.total, 503);
+});
+
+test('long strings and values of other kinds are dropped', () => {
+  const store = memory();
+  createTracker({ store }).track('game_opened', {
+    long: 'x'.repeat(65), just: 'x'.repeat(64), nan: NaN, endless: Infinity,
+    list: [1], thing: { a: 1 }, nothing: null, gone: undefined, yes: false, app: 'someone-else',
+  });
+  const { props } = stored(store).recent[0];
+  assert.deepEqual(Object.keys(props).sort(), ['app', 'app_version', 'build', 'just', 'platform', 'yes']);
+  assert.equal(props.app, 'arpg-blood');
+});
+
+test('data that cannot be read is set aside, not deleted', () => {
+  const store = memory({ [KEY]: '{broken' });
+  createTracker({ store }).track('game_opened');
+  assert.equal(store.held.get(`${KEY}.unreadable`), '{broken');
+  assert.equal(stored(store).counts.game_opened.total, 1);
+  // A second damaged value does not write over the first.
+  store.held.set(KEY, '[1]');
+  createTracker({ store }).track('game_opened');
+  assert.equal(store.held.get(`${KEY}.unreadable`), '{broken');
+  assert.equal(store.held.get(`${KEY}.unreadable-2`), '[1]');
+});
+
+test('unknown keys are kept and missing keys get a default', () => {
+  const store = memory({
+    [KEY]: JSON.stringify({ later: { a: 1 }, counts: { old_event: { total: 4, note: 'kept' } } }),
+  });
+  createTracker({ store, now: day('2026-12-29') }).track('old_event');
+  const got = stored(store);
+  assert.deepEqual(got.later, { a: 1 });
+  assert.deepEqual(got.counts.old_event, { total: 5, note: 'kept', last_day: '2026-12-29' });
+  assert.equal(got.format, 1);
+  assert.equal(got.recent.length, 1);
+});
+
+test('data of a later format is left as it is', () => {
+  const later = JSON.stringify({ format: 2, counts: 'another shape' });
+  const store = memory({ [KEY]: later });
+  createTracker({ store }).track('game_opened');
+  assert.equal(store.held.get(KEY), later);
+  assert.equal(store.held.size, 1);
+});
+
+test('the opt-out flag stops the counting, and clearing keeps the flag', () => {
+  const store = memory();
+  const tracker = createTracker({ store });
+  tracker.setOff(true);
+  tracker.track('game_opened');
+  assert.equal(store.held.has(KEY), false);
+  tracker.clear();
+  assert.equal(store.held.get(OFF_KEY), '1');
+  tracker.setOff(false);
+  tracker.track('game_opened');
+  assert.equal(stored(store).counts.game_opened.total, 1);
+  tracker.clear();
+  assert.equal(store.held.has(KEY), false);
+});
+
+test('storage that refuses, or is not there, never reaches the caller', () => {
+  const refuses = () => { throw new Error('refused'); };
+  const tracker = createTracker({ store: { getItem: refuses, setItem: refuses, removeItem: refuses } });
+  assert.doesNotThrow(() => {
+    tracker.track('game_opened');
+    tracker.setOff(true);
+    tracker.clear();
+  });
+  assert.doesNotThrow(() => createTracker({ store: null }).track('game_opened'));
+  assert.doesNotThrow(() => createTracker({ store: memory() }).track('game_opened', 7));
+});
+
+test('a fact and a failure become the two catalogued events', () => {
+  const held = memory();
+  globalThis.localStorage = held;
+  factFound(FACT_FIRST_PICTURE, 300, 12.6);
+  factFound(99, 1, 1);
+  loadFailed('no_webgl');
+  loadFailed('something else');
+  const got = JSON.parse(held.held.get(KEY));
+  assert.deepEqual(got.recent.map((r) => [r.event, r.props.load_ms ?? r.props.reason]),
+    [['game_opened', 13], ['game_load_failed', 'no_webgl'], ['game_load_failed', 'start_failed']]);
+});

@@ -2,8 +2,11 @@
 // modules and nothing else.
 //
 //   node tools/serve.mjs          serve and print the address
-//   node tools/serve.mjs --open   also open it in Chrome with a new profile,
-//                                 and stop when that Chrome is quit
+//   node tools/serve.mjs --open   also open it in Chrome with the profile kept
+//                                 for playing, and stop when that Chrome is quit
+//
+// Playing uses one fixed port, because the browser's storage (the counts)
+// belongs to the port. The checks take any free port and a throwaway profile.
 import { readFile, realpath } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, sep } from 'node:path';
@@ -12,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
   '.wasm': 'application/wasm',
   '.png': 'image/png',
 };
@@ -32,6 +36,10 @@ async function inside(root, url) {
     return null;
   }
 }
+
+export const PLAY_PORT = 8377;
+// Kept between plays, so that the counts add up. Git-ignored.
+const PLAY_PROFILE = fileURLToPath(new URL('../user-data/play-profile', import.meta.url));
 
 export async function serve(folder, port = 0) {
   const root = await realpath(folder);
@@ -67,11 +75,18 @@ export async function serve(folder, port = 0) {
 export const address = (server) => `http://127.0.0.1:${server.address().port}/`;
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const server = await serve(fileURLToPath(new URL('../build/web', import.meta.url)));
+  const server = await serve(fileURLToPath(new URL('../build/web', import.meta.url)), PLAY_PORT)
+    .catch((error) => {
+      console.error(`serve: port ${PLAY_PORT} is not free (${error.code}). Is the game already being served?`);
+      process.exit(1);
+    });
   console.log(`serving build/web at ${address(server)}`);
   if (process.argv.includes('--open')) {
+    console.log(`counts at ${address(server)}counts.html (open it in the game's own Chrome window)`);
     const { startChrome } = await import('./chrome.mjs');
-    const chrome = await startChrome({ headless: false, args: ['--window-size=1600,1000'] });
+    const chrome = await startChrome({
+      headless: false, profile: PLAY_PROFILE, args: ['--window-size=1600,1000'],
+    });
     try {
       await chrome.goto(address(server));
       console.log('quit that Chrome (Command-Q), or press Control-C here, to stop');

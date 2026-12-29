@@ -1,0 +1,731 @@
+// tools/skeleton.test.mjs: the tree follows the documents. It reads two tables:
+// the folders in docs/architecture.md and the packages in docs/dependencies.md.
+//
+// Every check takes a project (a list of files and a way to read one), so that
+// each can also be run against a small planted bad example. A check that can
+// never fail would otherwise go unnoticed.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { basename, posix } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { readProbes, readRecording } from './replay-file.mjs';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+
+const real = {
+  files: execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+    { cwd: ROOT, encoding: 'utf8' }).split('\0').filter((path) => path && existsSync(ROOT + path)),
+  read: (path) => readFileSync(ROOT + path, 'utf8'),
+};
+
+// A small project made of the given files.
+const planted = (files) => ({
+  files: Object.keys(files),
+  read: (path) => {
+    if (!(path in files)) throw new Error(`no ${path}`);
+    return files[path];
+  },
+});
+
+// The real project with some files changed or added.
+const changed = (files) => ({
+  files: [...new Set([...real.files, ...Object.keys(files)])],
+  read: (path) => files[path] ?? real.read(path),
+});
+
+const isTest = (path) => /\.test\.mjs$|_tests\.blood$/.test(path);
+const under = (project, pattern) => project.files.filter((path) => pattern.test(path) && !isTest(path));
+
+// The rows of the first table after `heading`, as lists of cells.
+function table(text, heading) {
+  const start = text.indexOf(heading);
+  if (start < 0) return [];
+  const rows = [];
+  for (const line of text.slice(start + heading.length).split('\n')) {
+    if (line.startsWith('|')) rows.push(line.slice(1, line.lastIndexOf('|')).split('|').map((c) => c.trim()));
+    else if (rows.length > 0) break;
+  }
+  return rows.slice(2);
+}
+
+// --- 1. folders -------------------------------------------------------------
+
+function folderFaults(project) {
+  const rows = table(project.read('docs/architecture.md'), '## Folders')
+    .map((cells) => ({ path: cells[0].replace(/`/g, '').replace(/\/$/, ''), now: cells.at(-1) }));
+  if (rows.length === 0) return ['docs/architecture.md has no table of folders'];
+  const faults = [];
+  const there = (path) => project.files.some((f) => f === path || f.startsWith(`${path}/`));
+  for (const { path, now } of rows) {
+    if (now.startsWith('yes') && !there(path)) faults.push(`${path} is in the table and not in the project`);
+    if (now.startsWith('no') && there(path)) faults.push(`${path} is there now; the table says it is not`);
+  }
+  const folders = new Set();
+  for (const file of project.files) {
+    const parts = file.split('/');
+    if (parts.length > 1 && !parts[0].startsWith('.') && parts[0] !== 'design') folders.add(parts[0]);
+    if (parts.length > 2 && parts[0] === 'src') folders.add(`src/${parts[1]}`);
+  }
+  for (const folder of folders) {
+    const listed = rows.some(({ path }) => path === folder || path.startsWith(`${folder}/`));
+    if (!listed) faults.push(`${folder}/ is not in the table of folders in docs/architecture.md`);
+  }
+  return faults;
+}
+
+test('1 the folders are the ones the architecture names', () => {
+  assert.deepEqual(folderFaults(real), []);
+});
+
+test('1 planted: a folder outside the table, and a table row with no folder', () => {
+  const doc = '## Folders\n\n| Path | Holds | May use | There now |\n|---|---|---|---|\n'
+    + '| `src/rules/` | a | b | yes |\n| `web/` | a | b | yes |\n';
+  const faults = folderFaults(planted({
+    'docs/architecture.md': doc, 'src/rules/a.blood': '', 'src/extra/a.blood': '', 'junk/a': '',
+  }));
+  assert.match(faults.join('\n'), /web is in the table and not in the project/);
+  assert.match(faults.join('\n'), /src\/extra\/ is not in the table/);
+  assert.match(faults.join('\n'), /junk\/ is not in the table/);
+});
+
+// --- source reading ---------------------------------------------------------
+
+// Blood source with comments and string contents blanked, line numbers kept.
+function code(text) {
+  return text.replace(/r#"[\s\S]*?"#|r"[^"]*"|"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])+'|\/\/[^\n]*/g,
+    (found) => (found.startsWith('//') ? '' : `""${'\n'.repeat(found.split('\n').length - 1)}`));
+}
+
+function lines(project, pattern, faultAt) {
+  const faults = [];
+  for (const path of under(project, pattern)) {
+    const raw = project.read(path).split('\n');
+    code(project.read(path)).split('\n').forEach((line, i) => {
+      const why = faultAt(line, raw[i] ?? '', path);
+      if (why) faults.push(`${path}:${i + 1}: ${why}`);
+    });
+  }
+  return faults;
+}
+
+const RULES = /^src\/rules\/.*\.blood$/;
+const DRAWING = /^src\/web\/.*\.blood$/;
+const BLOOD = /^src\/.*\.blood$/;
+
+// --- 2 and 3. the rules package ---------------------------------------------
+
+function capsFaults(project) {
+  const manifest = code(project.read('src/rules/package.blood'));
+  const faults = [];
+  if (!/^\s*caps:\s*\[\s*\]/m.test(manifest)) faults.push('src/rules/package.blood does not declare caps: []');
+  if (/\bdeps\b/.test(manifest) && /name:\s*""/.test(manifest)) {
+    faults.push('src/rules/package.blood depends on another package');
+  }
+  return faults.concat(lines(project, RULES, (line) => /\bgame\.\w/.test(line) && 'uses the drawing package'));
+}
+
+test('2 the rules declare no host access and use nothing from the drawing', () => {
+  assert.deepEqual(capsFaults(real), []);
+});
+
+test('2 planted: a capability, a dependency and a call into the drawing', () => {
+  const faults = capsFaults(planted({
+    'src/rules/package.blood': 'Package {\n  caps: [.Fs]\n  deps: [Dep { name: "game" }]\n}',
+    'src/rules/a.blood': 'fn a() { game.draw() }',
+  }));
+  assert.equal(faults.length, 3, faults.join('\n'));
+});
+
+const forbidden = (project) => lines(project, RULES, (line) => {
+  const found = line.match(/std\.ffi|std\.hot\.with_box|std\.hot\.try_with_box|std\.rand\.below/);
+  return found && `uses ${found[0]}`;
+});
+
+test('3 the rules use none of the forbidden calls', () => {
+  assert.deepEqual(forbidden(real), []);
+});
+
+test('3 planted: each forbidden call is found, and a comment naming one is not', () => {
+  const faults = forbidden(planted({
+    'src/rules/a.blood': '// std.ffi is banned\nstd.ffi.x()\nstd.hot.with_box(h)\nstd.rand.below(3)\n',
+  }));
+  assert.equal(faults.length, 3, faults.join('\n'));
+});
+
+// --- 4 and 5. outside packages ----------------------------------------------
+
+function packageRows(project) {
+  return table(project.read('docs/dependencies.md'), '## Packages and programs');
+}
+
+// What the shell words of a script are. Quoted text is data, except for what a
+// `$( … )` inside double quotes runs.
+function shellCommands(text) {
+  let flat = '';
+  const stack = [];
+  const top = () => stack.at(-1);
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (top() === "'") {
+      if (c === "'") stack.pop();
+    } else if (c === '\\') {
+      i += 1;
+      if (text[i] !== '\n') flat += ' _ ';
+    } else if (c === '$' && text.startsWith('((', i + 1)) {
+      // Arithmetic, not a command.
+      i = text.indexOf('))', i) + 1;
+      flat += '_';
+    } else if (c === '$' && text[i + 1] === '(') {
+      stack.push('(');
+      flat += '\n';
+      i += 1;
+    } else if (top() === '"') {
+      if (c === '"') stack.pop();
+    } else if (c === '#' && /(^|\s)$/.test(flat)) {
+      while (i + 1 < text.length && text[i + 1] !== '\n') i += 1;
+    } else if (c === "'" || c === '"') {
+      stack.push(c);
+      flat += '_';
+    } else if (c === '(') {
+      stack.push('(');
+      flat += '\n';
+    } else if (c === ')') {
+      if (top() === '(') stack.pop();
+      flat += '\n';
+    } else {
+      flat += c;
+    }
+  }
+  const functions = new Set([...text.matchAll(/^\s*(\w+)\(\)\s*\{/gm)].map((m) => m[1]));
+  const words = new Set();
+  for (const segment of flat.replace(/\[\[[^\]]*\]\]/g, ' ').split(/[\n;|&{}]+/)) {
+    const rest = segment.trim().split(/\s+/);
+    while (rest.length && (/^[A-Za-z_]\w*(\[[^\]]*\])?\+?=/.test(rest[0])
+      || /^(then|do|else|elif|if|while|until|!|exec|time|command)$/.test(rest[0]))) {
+      // `command -v name` only asks whether a program is there.
+      if (rest.shift() === 'command' && rest[0] === '-v') rest.length = 0;
+    }
+    const word = rest[0] ?? '';
+    if (/^(\/[\w.+-]+)+$|^[a-z][\w.+-]*$/.test(word) && !functions.has(word)) words.add(basename(word));
+  }
+  const builtins = new Set(['cd', 'echo', 'printf', 'read', 'set', 'unset', 'export', 'source', 'exit',
+    'return', 'shift', 'trap', 'local', 'for', 'case', 'esac', 'fi', 'done', 'in', 'true', 'false',
+    'test', 'break', 'continue', 'wait', 'eval', 'pwd']);
+  // A program named by its full path anywhere (env.sh keeps them in variables).
+  for (const found of text.matchAll(/(?:\/(?:opt|usr|bin|sbin)\/[\w.@/-]*\/|(?<![\w./}])\/bin\/)([\w.+-]+)/g)) {
+    words.add(found[1]);
+  }
+  return [...words].filter((word) => !builtins.has(word));
+}
+
+function moduleCommands(text) {
+  const words = new Set();
+  for (const found of text.matchAll(/\b(?:spawn|spawnSync|execFile|execFileSync|exec|execSync)\(\s*['"]([^'" ]+)/g)) {
+    words.add(basename(found[1]));
+  }
+  for (const found of text.matchAll(/['"](\/(?:usr|bin|sbin|opt|Applications)\/[^'"\n]+)['"]/g)) {
+    words.add(basename(found[1]));
+  }
+  return [...words];
+}
+
+function programsUsed(project) {
+  const used = new Map();
+  for (const path of under(project, /^tools\/.*\.(sh|mjs)$/)) {
+    const found = path.endsWith('.sh') ? shellCommands(project.read(path)) : moduleCommands(project.read(path));
+    for (const word of found) used.set(word, path);
+  }
+  return used;
+}
+
+// The words a row's name covers: its text outside and inside backticks.
+const namesIn = (cell) => new Set([...cell.matchAll(/`([^`]+)`/g)].map((m) => m[1])
+  .concat(cell.replace(/`[^`]*`|\(.*\)/g, ' ').trim()));
+
+function unlisted(project) {
+  const covered = new Set(packageRows(project).flatMap((row) => [...namesIn(row[0])]));
+  const faults = [];
+  const need = (name, why) => {
+    if (!covered.has(name)) faults.push(`${name} (${why}) has no row in docs/dependencies.md`);
+  };
+  const vendored = new Set(project.files.filter((f) => f.startsWith('vendor/')).map((f) => f.split('/')[1]));
+  for (const folder of vendored) need(folder, 'vendor/');
+  const manifests = project.files.filter((f) => /(^|\/)package\.blood$/.test(f) && !f.startsWith('tools/fault-'));
+  const ours = new Set(manifests.filter((f) => !f.startsWith('vendor/'))
+    .map((f) => project.read(f).match(/^\s*name:\s*"([^"]+)"/m)?.[1]));
+  for (const path of manifests) {
+    for (const found of project.read(path).matchAll(/Dep\s*\{\s*name:\s*"([^"]+)"/g)) {
+      if (!ours.has(found[1])) need(found[1], `named in ${path}`);
+    }
+  }
+  for (const [word, path] of programsUsed(project)) need(word, `run by ${path}`);
+  return faults;
+}
+
+test('4 everything from outside that is used has a row', () => {
+  assert.ok(packageRows(real).length >= 8);
+  assert.deepEqual(unlisted(real), []);
+});
+
+test('4 planted: an unlisted folder, package and program are each found', () => {
+  const faults = unlisted(planted({
+    'docs/dependencies.md': '## Packages and programs\n\n| Name | a | b | c | Why | d |\n|---|---|---|---|---|---|\n'
+      + '| Node (`node`) | 1 | run | MIT | why | never |\n',
+    'vendor/left-pad/index.js': '',
+    'src/web/package.blood': 'Package {\n name: "game"\n deps: [Dep { name: "math" }]\n}',
+    'tools/a.sh': 'node x.mjs\nX="$(curl -s y)"\n',
+    'tools/b.mjs': "spawnSync('ffmpeg', []);",
+  }));
+  const text = faults.join('\n');
+  for (const name of ['left-pad', 'math', 'curl', 'ffmpeg']) assert.match(text, new RegExp(`^${name} `, 'm'));
+  assert.equal(faults.length, 4, text);
+});
+
+const noReason = (project) => packageRows(project)
+  .filter((row) => !/[A-Za-z]{3}/.test(row[4] ?? ''))
+  .map((row) => `${row[0]} has no reason`);
+
+test('5 every row says why Blood cannot do it', () => {
+  assert.deepEqual(noReason(real), []);
+});
+
+test('5 planted: an empty reason and a dash are found', () => {
+  const doc = '## Packages and programs\n\n| Name | a | b | c | Why | d |\n|---|---|---|---|---|---|\n'
+    + '| one | 1 | run | MIT |  | never |\n| two | 1 | run | MIT | - | never |\n';
+  assert.equal(noReason(planted({ 'docs/dependencies.md': doc })).length, 2);
+});
+
+// --- 6. no outside packages in our own code ---------------------------------
+
+function packageFaults(project) {
+  const faults = project.files
+    .filter((f) => /(^|\/)(package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|requirements\.txt)$/.test(f))
+    .map((f) => `${f} is a package file`);
+  for (const path of project.files.filter((f) => /^(web|tools)\/.*\.(mjs|js)$/.test(f))) {
+    const found = project.read(path).matchAll(
+      /(?:^\s*(?:(?:import|export)\b[^'"\n;]*?\bfrom|import)\s*|\bimport\(\s*|\brequire\(\s*|^\}\s*from\s*)['"]([^'"\n]+)['"]/gm);
+    for (const [, name] of found) {
+      if (!name.startsWith('.') && !name.startsWith('node:')) faults.push(`${path} imports ${name}`);
+    }
+  }
+  return faults;
+}
+
+test('6 no npm or pip file, and every import is our own or Node\'s', () => {
+  assert.deepEqual(packageFaults(real), []);
+});
+
+test('6 planted: a package file and a package import are found', () => {
+  const load = 'imp' + 'ort';
+  const faults = packageFaults(planted({
+    'package.json': '{}',
+    'web/a.js': `${load} * as three from 'three';\n${load} './b.js';\n`,
+    'tools/a.mjs': `const x = await ${load}('left-pad');\n${load} fs from 'node:fs';\n`,
+  }));
+  assert.equal(faults.length, 3, faults.join('\n'));
+});
+
+// --- 7. the Blood rules for agents ------------------------------------------
+
+function agentFaults(project) {
+  const text = project.read('AGENTS.md');
+  const pin = project.read('workspace.blood').match(/toolchain:\s*"([\d.]+)"/)?.[1];
+  const end = text.indexOf('<!-- END DARK ARMY PACK -->');
+  const at = text.search(/^## Blood$/m);
+  const restore = 'restore the `## Blood` section below the END marker from `git log -p -- AGENTS.md`';
+  if (end < 0 || at < end) return [`AGENTS.md has no ## Blood section below the END marker: ${restore}`];
+  if (!pin || !text.slice(at).includes(pin)) return [`the ## Blood section does not name Blood ${pin}`];
+  return [];
+}
+
+test('7 the working agreement carries the Blood rules with the pinned version', () => {
+  assert.deepEqual(agentFaults(real), []);
+});
+
+test('7 planted: a section a resync dropped, one inside the block, and an old version', () => {
+  const pin = { 'workspace.blood': 'toolchain: "9.9.9"' };
+  const end = '<!-- END DARK ARMY PACK -->\n';
+  for (const text of [end, `## Blood\n9.9.9\n${end}`, `${end}## Blood\n0.0.1\n`]) {
+    assert.equal(agentFaults(planted({ ...pin, 'AGENTS.md': text })).length, 1, text);
+  }
+  assert.deepEqual(agentFaults(planted({ ...pin, 'AGENTS.md': `${end}## Blood\n9.9.9\n` })), []);
+});
+
+// --- 8. recordings and the counting code ------------------------------------
+
+const SENDS = /\bfetch\b|sendBeacon|XMLHttpRequest|WebSocket|EventSource/;
+
+function recordingFaults(project) {
+  const faults = [];
+  const files = project.files.filter((f) => f.startsWith('replays/'));
+  if (files.length === 0) faults.push('there are no recordings');
+  for (const path of files) {
+    try {
+      const text = project.read(path);
+      if (!('format' in JSON.parse(text))) throw new Error('no format key');
+      if (posix.basename(path) === 'probe.json') {
+        readProbes(text);
+      } else {
+        const r = readRecording(text);
+        if (r.expect.at(-1)?.tick !== r.ticks) throw new Error('nothing is expected at the last tick');
+      }
+    } catch (error) {
+      faults.push(`${path}: ${error.message}`);
+    }
+  }
+  if (SENDS.test(project.read('web/analytics.js'))) faults.push('web/analytics.js can send');
+  return faults;
+}
+
+test('8 the recordings follow the format and the counting code cannot send', () => {
+  assert.deepEqual(recordingFaults(real), []);
+});
+
+test('8 planted: a recording of no format, one with no last tick, and a sender', () => {
+  const faults = recordingFaults(planted({
+    'replays/crowd-a.json': '{"seed":"1","ticks":5,"bodies":1}',
+    'replays/crowd-b.json': '{"format":1,"seed":"1","ticks":5,"bodies":1,"expect":[]}',
+    'web/analytics.js': 'navigator.sendBeacon("/x")',
+  }));
+  assert.equal(faults.length, 3, faults.join('\n'));
+});
+
+// --- R2 to R14 of docs/architecture.md --------------------------------------
+
+const clocks = (project) => lines(project, RULES, (line) => /std\.perf|std\.time|\bClock\b/.test(line) && 'reads a clock');
+
+test('R2 the rules read no clock', () => {
+  assert.deepEqual(clocks(real), []);
+});
+
+test('R2 planted: the clock the typecheck lets through', () => {
+  assert.equal(clocks(planted({ 'src/rules/a.blood': 'let t = std.perf.now_ns()' })).length, 1);
+});
+
+// What drawing and app may name from the rules (docs/architecture.md, "Who does
+// what"): start, step, view, fingerprint, the constants, and the answer check's
+// probe.
+const RULES_NAMES = new Set(['start', 'start_heap', 'step', 'Order', 'World', 'fingerprint', 'play',
+  'ReplayError', 'probe', 'ARENA', 'UNIT', 'MAX_BODIES', 'TICKS_PER_SECOND', 'EVERY']);
+
+const reaches = (project) => lines(project, DRAWING, (line) => {
+  for (const [, name] of line.matchAll(/\brules\.(\w+)/g)) {
+    if (!RULES_NAMES.has(name)) return `uses rules.${name}`;
+  }
+  if (/\bworld(\.\w+|\[[^\]]*\])+\s*([-+*/%]?=)(?!=)/.test(line)) return 'writes into the rules\' state';
+  if (/\bworld(\.\w+|\[[^\]]*\])*\.(push|pop|clear|insert|remove)\(/.test(line)) return 'changes the rules\' state';
+  if (/\bmut (\w+\.)*world\b/.test(line) && !/rules\.step\(|run_tick\(|^\s*(pub )?(priv )?fn /.test(line)) {
+    return 'hands the state out to be changed';
+  }
+  return null;
+});
+
+test('R4 drawing reads the rules\' state and changes it only by a tick', () => {
+  assert.deepEqual(reaches(real), []);
+});
+
+test('R4 planted: a write, a push, a hand-out and a private helper', () => {
+  const faults = reaches(planted({
+    'src/web/a.blood': 's.world.tick = 0\nworld.bodies.push(b)\nshove(mut s.world)\nrules.separate(w)\nif world.tick == 0 {}',
+  }));
+  assert.equal(faults.length, 4, faults.join('\n'));
+});
+
+// Generic brackets would read as shifts, so they are taken out first.
+function withoutGenerics(line) {
+  let out = line;
+  for (let before = ''; before !== out;) {
+    before = out;
+    out = out.replace(/\b[A-Za-z_][\w.]*<[\w\s,.;[\]]*>/g, 'T');
+  }
+  return out;
+}
+
+const shifts = (project) => lines(project, BLOOD, (line, raw) => (
+  /<<|>>/.test(withoutGenerics(line)) && !raw.includes('// masked u32') && 'a shift not marked as masked 32-bit'));
+
+test('R5 no shift in src/ without the masked 32-bit mark', () => {
+  assert.deepEqual(shifts(real), []);
+});
+
+test('R5 planted: shifts are found, generics and marked lines are not', () => {
+  const faults = shifts(planted({
+    'src/web/a.blood': 'let a = b<<2\nlet c = d >> 3\nlet v: Vec<Option<u8>> = []\nlet e = (f << 1) & m // masked u32',
+  }));
+  assert.equal(faults.length, 2, faults.join('\n'));
+});
+
+// Closures written with parameters, and trailing ones after a call. A closure
+// with no parameters inside an `if` header is left to review.
+function closureTries(project) {
+  const faults = [];
+  for (const path of under(project, BLOOD)) {
+    const text = code(project.read(path));
+    const open = /\{\s*(?:mut |move )?\w+(?:\s*:\s*[\w.<>]+)?(?:\s*,\s*\w+(?:\s*:\s*[\w.<>]+)?)*\s*=>|\b\w+(?:<[\w.]+>)?\([^(){}\n]*\)\s+\{/g;
+    for (const found of text.matchAll(open)) {
+      const before = text.slice(text.lastIndexOf('\n', found.index) + 1, found.index);
+      if (/\b(match|catch)\b[^{}]*$/.test(before)) continue;
+      if (!found[0].startsWith('{') && /\b(fn|if|while|for|match|else|test|loop|catch|try|provide|struct|impl)\b/.test(before)) continue;
+      let depth = 0;
+      let i = found.index + found[0].indexOf('{');
+      for (; i < text.length; i += 1) {
+        if (text[i] === '{') depth += 1;
+        if (text[i] === '}' && (depth -= 1) === 0) break;
+      }
+      const body = text.slice(found.index, i).replace(/\?\?/g, '');
+      if (body.includes('?')) faults.push(`${path}:${text.slice(0, found.index).split('\n').length}: ? in a closure`);
+    }
+  }
+  return faults;
+}
+
+test('R6 no ? inside a closure', () => {
+  assert.deepEqual(closureTries(real), []);
+});
+
+test('R6 planted: with a parameter and trailing; ?? and a plain ? are fine', () => {
+  const faults = closureTries(planted({
+    'src/web/a.blood': 'let a = xs.map { x => parse(x)? }\nretry() {\n  read()?\n}\n'
+      + 'fn b() {\n  let c = read()?\n  let d = xs.map { x => x ?? 0 }\n}',
+  }));
+  assert.equal(faults.length, 2, faults.join('\n'));
+});
+
+// A `mut` argument written inside a call that is itself an argument.
+function nestedChanges(project) {
+  const faults = [];
+  for (const path of under(project, BLOOD)) {
+    const text = code(project.read(path));
+    const calls = [];
+    for (let i = 0; i < text.length; i += 1) {
+      if (text[i] === '(') calls.push(/[\w>]$/.test(text.slice(0, i)) && !/\b(if|while|match|for)$/.test(text.slice(0, i)));
+      else if (text[i] === ')') calls.pop();
+      else if (/^mut\s/.test(text.slice(i, i + 4)) && /[(,\s]/.test(text[i - 1] ?? '')
+        && calls.filter(Boolean).length >= 2) {
+        faults.push(`${path}:${text.slice(0, i).split('\n').length}: a value is changed inside another call's arguments`);
+      }
+    }
+  }
+  return faults;
+}
+
+test('R7 no value is changed inside another call\'s arguments', () => {
+  assert.deepEqual(nestedChanges(real), []);
+});
+
+test('R7 planted: a nested mut argument; a plain one is fine', () => {
+  const faults = nestedChanges(planted({ 'src/web/a.blood': 'f(v, g(mut v))\nrules.step(mut world, orders)' }));
+  assert.equal(faults.length, 1, faults.join('\n'));
+});
+
+// The loader may call only these, so it cannot drive the rules.
+const LOADER_EXPORTS = new Set(['__wasm_call_ctors', 'blood_alloc', 'memory', 'scene_open', 'scene_frame']);
+const LOADER = /^web\/.*\.(js|html)$/;
+
+function loaderFaults(project) {
+  const faults = [];
+  for (const path of under(project, LOADER)) {
+    const text = project.read(path);
+    for (const [, name] of text.matchAll(/\b(?:game|exports)\.([a-z_]\w*)\b(?!['"])/g)) {
+      if (path.endsWith('.js') && !LOADER_EXPORTS.has(name) && /\bgame = instance\.exports\b/.test(text)) {
+        faults.push(`${path} reaches game.${name}`);
+      }
+    }
+    if (/Math\.random|getRandomValues/.test(text)) faults.push(`${path} draws random numbers`);
+  }
+  return faults;
+}
+
+test('R10 the loader makes no game decision', () => {
+  assert.deepEqual(loaderFaults(real), []);
+});
+
+test('R10 planted: a loader that drives the crowd and rolls dice', () => {
+  const faults = loaderFaults(planted({
+    'web/a.js': 'const game = instance.exports;\ngame.crowd_tick(1, 2, 3);\nMath.random();',
+  }));
+  assert.equal(faults.length, 2, faults.join('\n'));
+});
+
+// Orders are the only way to decide anything in a fight. Two places may give
+// one: the trial circle (until step 08) and the timing export.
+const MAY_ORDER = new Set(['src/web/scene.blood', 'src/web/root.blood']);
+
+const decisions = (project) => lines(project, DRAWING, (line, raw, path) => {
+  if (/std\.rand/.test(line)) return 'draws random numbers';
+  if (/rules\.(Order\s*\{|step\()/.test(line) && !MAY_ORDER.has(path)) return 'gives the rules an order';
+  return null;
+});
+
+test('R11 drawing and app makes no game decision', () => {
+  assert.deepEqual(decisions(real), []);
+});
+
+test('R11 planted: an order and a die outside the two places', () => {
+  const faults = decisions(planted({ 'src/web/a.blood': 'rules.Order { x: 1, y: 2 }\nstd.rand.seeded(1)' }));
+  assert.equal(faults.length, 2, faults.join('\n'));
+});
+
+test('R12 is cases 4 and 5: an added package with no row fails', () => {
+  assert.equal(unlisted(changed({ 'vendor/three/LICENSE': 'MIT' })).length, 1);
+});
+
+// What each directive of a page's policy may allow. A directive not listed here
+// is a fault too: loosening the policy means changing this list and saying why.
+const POLICY = {
+  'default-src': ["'self'"],
+  'script-src': ["'self'", "'wasm-unsafe-eval'"],
+  'style-src': ["'self'"],
+  'connect-src': ["'self'"],
+  'img-src': ["'self'", 'data:'],
+  'object-src': ["'none'"],
+  'base-uri': ["'none'"],
+  'form-action': ["'none'"],
+};
+
+function policyFaults(path, text) {
+  // A policy inside a comment is no policy.
+  const live = text.replace(/<!--[\s\S]*?(-->|$)/g, '');
+  const policies = [...live.matchAll(/http-equiv="Content-Security-Policy"\s+content="([^"]*)"/g)];
+  if (policies.length === 0 || !policies.every(([, policy]) => /default-src 'self'/.test(policy))) {
+    return [`${path} has no content policy`];
+  }
+  return policies.flatMap(([, policy]) => {
+    const parts = policy.split(';').map((part) => part.trim().split(/\s+/)).filter(([name]) => name);
+    const named = new Set(parts.map(([name]) => name));
+    return [
+      ...Object.keys(POLICY).filter((name) => !named.has(name))
+        .map((name) => `${path} leaves ${name} out of its content policy`),
+      ...parts.flatMap(([name, ...sources]) => sources.filter((source) => !POLICY[name]?.includes(source))
+        .map((source) => `${path} loosens its content policy: ${name} ${source}`)),
+    ];
+  });
+}
+
+// Nothing is sent: the page and what it loads ask only for their own files, and
+// no address outside this Mac is written in the game or the tools.
+function sendFaults(project) {
+  const faults = [];
+  for (const path of under(project, /^(web|src|tools)\/.*\.(js|mjs|html|css|blood|sh)$/)) {
+    const text = project.read(path);
+    if (path !== 'tools/install-blood.sh') {
+      for (const [, host] of text.matchAll(/(?:https?|wss?):\/\/([\w.$\-{}]*)/g)) {
+        if (host !== '127.0.0.1') faults.push(`${path} names an address: ${host}`);
+      }
+    }
+    if (path.startsWith('web/')) {
+      if (/sendBeacon|XMLHttpRequest|WebSocket|EventSource|RTCPeerConnection/.test(text)) faults.push(`${path} can send`);
+      for (const [call] of text.matchAll(/\bfetch\([^)]*\)?/g)) {
+        if (!/^fetch\('(?!\/\/)[\w./-]+'\)/.test(call)) faults.push(`${path} fetches something not written out: ${call}`);
+      }
+    }
+    if (path.endsWith('.html')) faults.push(...policyFaults(path, text));
+    if (BLOOD.test(path) && /std\.net|std\.sys\.Net/.test(code(text))) faults.push(`${path} opens the network`);
+  }
+  return faults;
+}
+
+test('R13 nothing in the game or the tools sends anything out', () => {
+  assert.deepEqual(sendFaults(real), []);
+});
+
+test('R13 planted: an address, a socket, a built-up fetch and a page with no policy', () => {
+  const faults = sendFaults(planted({
+    'tools/a.mjs': "const at = 'https://example.com/x';",
+    'web/a.js': "new WebSocket(u);\nfetch(target);\nfetch('game.wasm');",
+    'web/a.html': '<html></html>',
+  }));
+  assert.equal(faults.length, 4, faults.join('\n'));
+});
+
+// A whole policy, with some directives replaced (null leaves one out).
+const page = (changes = {}) => {
+  const policy = Object.entries({ ...Object.fromEntries(Object.entries(POLICY)
+    .map(([name, sources]) => [name, sources.join(' ')])), ...changes })
+    .filter(([, sources]) => sources !== null).map(([name, sources]) => `${name} ${sources}`).join('; ');
+  return `<meta http-equiv="Content-Security-Policy"\n  content="${policy}">`;
+};
+
+test('R13 planted: loosened policies, one fault for each source that is not allowed', () => {
+  const faults = sendFaults(planted({
+    'web/a.html': page({ 'script-src': "'self' data:" }),
+    'web/b.html': page({ 'script-src': "'self' blob:" }),
+    'web/c.html': page({ 'connect-src': "'self' wss:" }),
+    'web/d.html': page({ 'connect-src': "'self' evil.example" }),
+    'web/e.html': page({ 'img-src': '*' }),
+    'web/f.html': page({ 'worker-src': "'self'" }),
+  }));
+  assert.equal(faults.length, 6, faults.join('\n'));
+  assert.deepEqual(sendFaults(planted({ 'web/a.html': page() })), []);
+});
+
+test('R13 planted: each directive left out, and a policy that is only a comment', () => {
+  for (const name of Object.keys(POLICY).filter((key) => key !== 'default-src')) {
+    const faults = sendFaults(planted({ 'web/a.html': page({ [name]: null }) }));
+    assert.deepEqual(faults, [`web/a.html leaves ${name} out of its content policy`]);
+  }
+  for (const text of [page({ 'default-src': null }), `<!-- ${page()} -->`, `<!-- ${page()}`]) {
+    assert.deepEqual(sendFaults(planted({ 'web/a.html': text })), ['web/a.html has no content policy']);
+  }
+});
+
+// Colours live in src/web/palette.blood; shaders write amounts of light, the
+// same for red, green and blue. Bob's own files carry their colours.
+const colours = (project) => under(project, DRAWING)
+  .filter((path) => path !== 'src/web/palette.blood' && !/^src\/web\/bob(\/|\.blood)/.test(path))
+  .flatMap((path) => project.read(path).split('\n').flatMap((line, i) => {
+    const at = `${path}:${i + 1}`;
+    if (/#[0-9a-fA-F]{6}\b/.test(line) && !/r#"/.test(line)) return [`${at}: a colour written here`];
+    if (/\bconst (INK|PAPER|GLOW_WHITE)\b/.test(line)) return [`${at}: a palette colour set here`];
+    if (/\b(out_light|o)\s*=/.test(line)) {
+      for (const [, r, g, b] of line.matchAll(/vec[34]\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/g)) {
+        if (r !== g || g !== b) return [`${at}: a shader writes a colour`];
+      }
+    }
+    return [];
+  }));
+
+test('R14 the picture\'s colours are set only in the palette', () => {
+  assert.deepEqual(colours(real), []);
+});
+
+test('R14 planted: a shader that writes red and a second ink', () => {
+  const faults = colours(planted({
+    'src/web/a.blood': 'o = vec4(1.0, 0.0, 0.0, 1.0);\npub const INK: f32 = 0.1\no = vec4(4.0, 4.0, 4.0, 1.0);',
+  }));
+  assert.equal(faults.length, 2, faults.join('\n'));
+});
+
+// docs/look.md, "How the look is checked": the order of brightness and the
+// contrast relations, worked out from the palette, and every palette value a
+// grey (one number for red, green and blue). Bob's own colours join in step 08.
+function paletteFaults(project) {
+  const text = project.read('src/web/palette.blood');
+  const faults = [];
+  const values = {};
+  for (const [, name, type, value] of text.matchAll(/^pub const (\w+): ([^=]+?)\s*=\s*(.+)$/gm)) {
+    if (type === 'f32' && Number.isFinite(Number(value))) values[name] = Number(value);
+    else faults.push(`${name} is not one number, so it may not be a grey`);
+  }
+  const { INK, PAPER, GLOW_WHITE } = values;
+  if ([INK, PAPER, GLOW_WHITE].includes(undefined)) return [...faults, 'INK, PAPER or GLOW_WHITE is missing'];
+  // The picture's values reach the screen as they are, so they are sRGB.
+  const light = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  if ((light(PAPER) + 0.05) / (light(INK) + 0.05) < 8) faults.push('paper against ink is under 8 to 1');
+  if (!(INK < PAPER && PAPER < GLOW_WHITE)) faults.push('the order of brightness is not ink, paper, white');
+  return faults;
+}
+
+test('look: the palette is grey, in order, and paper stands out from ink', () => {
+  assert.deepEqual(paletteFaults(real), []);
+});
+
+test('look planted: a colour, a pale ink and white below paper', () => {
+  const faults = paletteFaults(planted({
+    'src/web/palette.blood': 'pub const INK: f32 = 0.6\npub const PAPER: f32 = 0.88\n'
+      + 'pub const GLOW_WHITE: f32 = 0.7\npub const GREEN: [f32; 3] = [0.0, 1.0, 0.0]\n',
+  }));
+  assert.equal(faults.length, 3, faults.join('\n'));
+});

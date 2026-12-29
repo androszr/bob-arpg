@@ -18,19 +18,19 @@ mkdir -p build/native
 
 for file in "${files[@]}"; do
   printed=$(build/native/replay "$file")
-  node -e '
-    const fs = require("node:fs");
-    const [file, printed] = process.argv.slice(1);
-    const recording = JSON.parse(fs.readFileSync(file, "utf8"));
-    recording.checkpoints = printed.trim().split("\n").map((line) => {
+  node --input-type=module -e '
+    const [reader, file, printed] = process.argv.slice(1);
+    const { readFileSync, writeFileSync } = await import("node:fs");
+    const { readRecording, writeRecording } = await import(reader);
+    const text = readFileSync(file, "utf8");
+    // Refuses a file of a format this project does not know, before writing.
+    readRecording(text);
+    const recording = JSON.parse(text);
+    recording.expect = printed.trim().split("\n").map((line) => {
       const [tick, fingerprint] = line.split(" ");
       return { tick: Number(tick), fingerprint };
     });
-    // One order and one checkpoint a line, so that a change reads well.
-    const { orders = [], checkpoints, ...head } = recording;
-    const list = (items) => items.length ? `[\n    ${items.map((i) => JSON.stringify(i)).join(",\n    ")}\n  ]` : "[]";
-    const lines = Object.entries(head).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)},`);
-    fs.writeFileSync(file, `{\n${lines.join("\n")}\n  "orders": ${list(orders)},\n  "checkpoints": ${list(checkpoints)}\n}\n`);
-  ' "$file" "$printed"
+    writeFileSync(file, writeRecording(recording));
+  ' "$ROOT/tools/replay-file.mjs" "$file" "$printed"
   echo "updated $file"
 done

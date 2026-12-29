@@ -51,3 +51,10 @@ test "a frame is parts with a kind and a length" {
     assert same(got[10..19], kit_head)
     assert got.len() == 10 + 5 + 17
 }
+
+test "a fact is a part of its own: a code and a whole number" {
+    let f = Frame.new()
+    f.add_fact(1, 300)
+    let want: [u8; 13] = [2, 8,0,0,0, 1,0,0,0, 44,1,0,0]
+    assert same(f.out.view_of(), want)
+}

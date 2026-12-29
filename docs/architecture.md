@@ -64,9 +64,11 @@ One picture today: the ground, the ants (264 triangles each, one instanced call)
 and the lamp in a 4-sample 16-bit float target with depth, a resolve, glow at
 half and quarter size, and the final picture. Meshes and shaders travel only in
 the first picture. The page takes `?bodies=`, `?freeze=<tick>`, `?reverse=1` and
-`?glow=0`. `bash tools/play.sh` builds, serves on 127.0.0.1 and opens Chrome with
-a new profile. `tools/draw-check.mjs` and `tools/measure.mjs` are not gates; both
-start Chrome only through `tools/chrome.mjs`.
+`?glow=0`. `bash tools/play.sh` builds, serves on the fixed port
+`127.0.0.1:8377` and opens Chrome with the profile kept for playing
+(`user-data/play-profile`). `tools/draw-check.mjs` and `tools/measure.mjs` are not
+gates; every check starts Chrome only through `tools/chrome.mjs`, with a
+throwaway profile.
 
 Bob is green: his pictures carry their own colours. Today's picture cannot show
 them, because the final pass in `src/web/shaders.blood` reads one grey channel
@@ -99,12 +101,13 @@ The rules package's public surface is five kinds of call:
 | save and load | not built |
 | fingerprint | `rules.fingerprint`; `rules.play` runs a recording and returns fingerprints |
 
-`rules` makes more public today than those five kinds: `probe` (the answer
-check), `read` and the recording types with `ReplayError` (checking a recording),
-`hex16` (printing a fingerprint), the number helpers `root`, `length`, `toward`
-and `clamp_i32` with `Vec2`, and the constants `ARENA`, `UNIT`, `MAX_BODIES`,
-`TICKS_PER_SECOND` and `EVERY`. Drawing and app code should not come to depend on
-more than the five kinds and those constants; step 07 sorts the rest.
+`rules` makes more public than those five kinds: `probe` (the answer check),
+`read` and the recording types with `ReplayError` (checking a recording), `hex16`
+(printing a fingerprint), the number helpers `root`, `length`, `toward` and
+`clamp_i32` with `Vec2`, and the constants `ARENA`, `UNIT`, `MAX_BODIES`,
+`TICKS_PER_SECOND`, `EVERY` and `CONTENT`. They stay public for the tools and
+tests. Drawing and app code uses only the five kinds, the constants, `probe` and
+`ReplayError`; case R4 of `tools/skeleton.test.mjs` holds that list.
 
 Every `@export` lives in `src/web/root.blood`, because an export can only be
 called from its own package. A new export goes into `ffi.symbols` in
@@ -116,8 +119,11 @@ Where today's code differs:
 - `src/web/scene.blood` chooses the point the crowd chases (a circle). That is a
   trial of step 03. Step 08 replaces it with the player's inputs.
 - `probe`, `replay`, `crowd_new`, `crowd_tick` and `crowd_drop` are exports for
-  the checks and timing, not for play. Step 07 sorts what stays.
-- There is no input, event, sound, save or counting code yet.
+  the checks and timing, not for play. All five stay, because
+  `tools/parity.mjs` and `tools/draw-check.mjs` call them; the loader may not
+  (case R10).
+- There is no input, sound or save code yet. Counting has one fact from Blood,
+  "the first picture was made".
 
 ## What crosses between the parts
 
@@ -133,12 +139,12 @@ Blood's memory layout. Rules take and give whole numbers. Positions are in
 | Read-only view of the state | rules | drawing and app | every picture | the public fields of `rules.World` |
 | Events of the tick: hit, death, drop, pick-up, dash | rules | drawing and app | every tick | flat list: kind and whole numbers |
 | Fingerprint | rules | checks | every 300 ticks of a recording and at listed ticks | one 64-bit number, stored as 16 hexadecimal digits |
-| Recording | file in `replays/` | rules | in checks | plain JSON with a version: seed, inputs by tick, expected fingerprints |
+| Recording | file in `replays/` | rules | in checks | plain JSON with a version: seed, inputs by tick, expected fingerprints (`docs/replay-format.md`) |
 | Save bytes | rules and app | loader, browser storage | between places | our own versioned bytes |
 | Settings | drawing and app | loader, browser storage | when changed | kept apart from the save |
-| Drawing orders | drawing and app | loader | every picture | `scene_frame` writes parts, each a kind and a length: kit orders (`web.GpuBuf`) or gap orders |
+| Drawing orders | drawing and app | loader | every picture | `scene_frame` writes parts, each a kind and a length: kit orders (`web.GpuBuf`), gap orders, or a fact to count |
 | Sound orders | drawing and app | loader | when something sounds | flat list: which sound, how loud, where |
-| Counts of use | drawing and app | loader | when something happens | a code and whole numbers; counted on this Mac only |
+| Counts of use | drawing and app | loader | when something happens | a part of the frame: a code and a whole number; counted on this Mac only. An import into the browser file was not used: the linker flag it needs breaks the native test build |
 
 Recordings are read only by `src/rules/replay.blood`: the Blood tests, the native
 program in `tools/replay/` and the browser export `replay` all use it, and
@@ -155,8 +161,9 @@ The numbers for skills, enemies, waves and finds are compiled into package
 `rules`, as constants and tables in `src/rules/content.blood` (step 08 starts it, with the movement and dash numbers;
 split it into more `content` files beside it if it grows). They are not read from
 files and not passed to start: the rules have `caps: []`. A number turned while
-playing arrives as an input to a tick, so it is part of the recording. From step
-07 on, a recording will name the set of numbers it was made with.
+playing arrives as an input to a tick, so it is part of the recording. A
+recording names the set of numbers it was made with (`content`, `rules.CONTENT`);
+a change to a number that changes a fight changes that name.
 
 ## The game loop and the time budget
 
@@ -217,22 +224,22 @@ Large data goes in `Vec`, not in arrays on the small stack.
 
 ## Folders
 
-| Path | What it holds | There now |
-|---|---|---|
-| `src/rules/` | the rules and their tests | yes |
-| `src/web/` | drawing and app, the exports, their tests | yes |
-| `src/web/bob/` | Bob's pictures, the one art not made by our own code | no (step 08) |
-| `web/` | the page and the loader | yes |
-| `replays/` | recordings and expected answers | yes |
-| `tools/` | gates, checks, the native replay program, the program of fault 4424 | yes |
-| `vendor/blood-web/` | four unchanged files of blood-web and their fingerprints | yes |
-| `docs/` | this document and the others | yes |
-| `design/web/` | Dark Army's design kit; the game does not use it | yes |
-| `analytics/events.md` | the list of counted events | no (step 07) |
+`tools/skeleton.test.mjs` reads this table: a row marked `yes` has to exist, one
+marked `no` must not yet, and every folder at the root (but `design/` and the
+dot folders) and under `src/` needs a row.
 
-`src/web/` uses `src/rules/`, never the other way round. `src/rules/` uses nothing
-but Blood's own standard library. `web/` talks to the browser file only through
-its exports. `tools/` may use all of them; nothing uses `tools/`.
+| Path | What it holds | May use | There now |
+|---|---|---|---|
+| `src/rules/` | the rules and their tests | Blood's standard library only | yes |
+| `src/web/` | drawing and app, the exports, their tests | `src/rules/`, `vendor/blood-web/` | yes |
+| `src/web/bob/` | Bob's pictures, the one art not made by our own code | `src/web/` | no (step 08) |
+| `web/` | the page, the loader and the counter | the browser file's exports | yes |
+| `replays/` | recordings and expected answers | nothing | yes |
+| `tools/` | gates, checks, the native replay program, the program of fault 4424 | all of the above; nothing uses `tools/` | yes |
+| `vendor/blood-web/` | four unchanged files of blood-web and their fingerprints | nothing of ours | yes |
+| `docs/` | this document and the others | nothing | yes |
+| `design/web/` | Dark Army's design kit; the game does not use it | nothing | yes |
+| `analytics/events.md` | the list of counted events | nothing | yes |
 
 `workspace.blood` at the root lists the packages and pins the compiler. Build
 output goes into `build/`, which is not committed. `tools/env.sh` holds the paths
@@ -281,38 +288,34 @@ costs more than a day twice; Blood stops being released.
 
 ## Rules the code follows
 
-`tools/skeleton.test.mjs` does not exist yet. Step 07 writes it and calls it from
-`tools/test.sh`. Its planned cases cover R1, R12 and, for the counting code only,
-R13. It has no case yet for R4, R5, R6, R7, R10, R11, R14 or the rest of R13, nor
-for the clock gap in R2: step 07 still has to add one for each, and until then no
-command checks them.
+`tools/skeleton.test.mjs`, run by `tools/test.sh`, checks the rules that name it.
+Each of its checks is also run against a planted bad example.
 
 | Id | Rule | Check | Wired in by |
 |---|---|---|---|
-| R1 | The rules package declares `caps: []` | `node --test tools/skeleton.test.mjs` | step 07 |
-| R2 | In the rules, time is only a count of ticks; no clock is read | `bash tools/typecheck.sh` | in part: `caps: []` refuses `std.sys.Clock` but not `std.perf.now_ns`; step 07 must add a case for that |
+| R1 | The rules package declares `caps: []` | `node --test tools/skeleton.test.mjs` | exists |
+| R2 | In the rules, time is only a count of ticks; no clock is read | `node --test tools/skeleton.test.mjs` | exists; `caps: []` also refuses `std.sys.Clock` at typecheck |
 | R3 | Randomness is only the seeded generator, never `std.rand.below` | `bash tools/lint.sh` | exists |
-| R4 | Drawing never changes rules state; it reads the state and hands inputs to a tick | `node --test tools/skeleton.test.mjs` | step 07 must add a case; none is planned yet |
-| R5 | No shifts on 8 or 16 bit numbers: the check refuses any shift in `src/` that is not marked as a masked 32-bit one | `node --test tools/skeleton.test.mjs` | step 07 must add a case; none is planned yet |
-| R6 | No `?` inside a closure | `node --test tools/skeleton.test.mjs` | step 07 must add a case; none is planned yet |
-| R7 | No value is changed inside another call's arguments; the check finds a `mut` argument written there, review covers methods that change their receiver | `node --test tools/skeleton.test.mjs` | step 07 must add a case; none is planned yet |
+| R4 | Drawing never changes rules state; it reads the state and hands inputs to a tick | `node --test tools/skeleton.test.mjs` | exists |
+| R5 | No shifts on 8 or 16 bit numbers: the check refuses any shift in `src/` that is not marked as a masked 32-bit one | `node --test tools/skeleton.test.mjs` | exists |
+| R6 | No `?` inside a closure | `node --test tools/skeleton.test.mjs` | exists; a closure with no parameter inside an `if` or `while` header is left to review |
+| R7 | No value is changed inside another call's arguments; the check finds a `mut` argument written there, review covers methods that change their receiver | `node --test tools/skeleton.test.mjs` | exists |
 | R8 | One command builds for the browser, with 128-bit SIMD off set inside it; a file with vector instructions is refused | `bash tools/build.sh` | exists |
 | R9 | Every recording gives the same fingerprints in the tests, the native program and the browser file | `bash tools/test.sh` | exists |
-| R10 | No game decision is made in `web/` | `node --test tools/skeleton.test.mjs` | step 07 must add a case; none is planned yet |
-| R11 | No game decision is made in `src/web/`; the trial circle of step 03 is the one exception until step 08 | `node --test tools/skeleton.test.mjs` | step 07 must add a case; none is planned yet. Step 08 tightens it |
-| R12 | Every outside package has a written reason why Blood cannot do its job | `node --test tools/skeleton.test.mjs` | step 07 (`docs/dependencies.md`) |
-| R13 | Nothing is sent over the network | `node --test tools/skeleton.test.mjs` | step 07's planned case covers only the counting code, and it must add one for the rest; the page's content policy already allows only its own origin |
-| R14 | The picture's colours are set only in `src/web/palette.blood` and the shaders write amounts of light; Bob's pictures, those we draw in his grid and his tongue effect are exempt and carry their own colours | `node --test tools/skeleton.test.mjs` | step 07 must add a case; none is planned yet |
+| R10 | No game decision is made in `web/` | `node --test tools/skeleton.test.mjs` | exists |
+| R11 | No game decision is made in `src/web/`; the trial circle of step 03 is the one exception until step 08 | `node --test tools/skeleton.test.mjs` | exists: orders are given only by the trial circle and the timing export. Step 08 tightens it |
+| R12 | Every outside package has a written reason why Blood cannot do its job | `node --test tools/skeleton.test.mjs` | exists |
+| R13 | Nothing is sent over the network | `node --test tools/skeleton.test.mjs` | exists, and `node tools/play_check.mjs open` watches the requests Chrome makes |
+| R14 | The picture's colours are set only in `src/web/palette.blood` and the shaders write amounts of light; Bob's pictures, those we draw in his grid and his tongue effect are exempt and carry their own colours | `node --test tools/skeleton.test.mjs` | exists |
 | R15 | No `std.ffi`, `std.hot.with_box` or `std.hot.try_with_box` | `bash tools/lint.sh` | exists |
 | R16 | Vendored files stay unchanged | `bash tools/lint.sh` | exists |
 
-A clock read through `std.perf.now_ns` passes the typecheck, lint and build
-gates today. The replay tests catch it only when what it reads changes the rules'
-state.
+A check that reads source text is a net, not a proof: review still covers what it
+cannot see.
 
-The page's own black background and white error text in `web/index.html` are not
+The page's own black background and white error text in `web/page.css` are not
 part of the picture that R14 covers. The other rules around open Blood faults are
-under Conventions in `docs/context.md`.
+under `## Blood` in `AGENTS.md`.
 
 ## Every question answered
 

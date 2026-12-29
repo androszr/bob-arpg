@@ -3,6 +3,8 @@
 
 const KIT = 0;
 const GAP = 1;
+// A game fact to count, not a drawing order (web/facts.js).
+export const FACT = 2;
 // How many 32-bit numbers follow each order's byte.
 const OPERANDS = { 1: 4, 2: 3, 3: 1, 4: 4, 5: 2, 6: 2, 7: 2 };
 
@@ -14,12 +16,19 @@ export function splitFrame(bytes) {
     if (at + 5 > bytes.length) throw new Error('frame: a part is cut off');
     const kind = bytes[at];
     const length = view.getUint32(at + 1, true);
-    if (kind !== KIT && kind !== GAP) throw new Error(`frame: unknown part ${kind}`);
+    if (kind !== KIT && kind !== GAP && kind !== FACT) throw new Error(`frame: unknown part ${kind}`);
     if (at + 5 + length > bytes.length) throw new Error('frame: a part is cut off');
     parts.push({ kind, bytes: bytes.subarray(at + 5, at + 5 + length) });
     at += 5 + length;
   }
   return parts;
+}
+
+// A fact part is two 32-bit numbers: the code and its whole number.
+export function readFact(bytes) {
+  if (bytes.length !== 8) throw new Error('frame: a fact is cut off');
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return { code: view.getUint32(0, true), value: view.getUint32(4, true) };
 }
 
 function needFloatTargets(gl) {
