@@ -46,7 +46,7 @@ as a JavaScript number. The Node side reads them with `BigInt`.
 | `held` | false | the button is down; it stays so until an input says otherwise |
 | `stay` | false | `x` and `y` are not a new target |
 | `dash` | false | a press of the dash |
-| `ax`, `ay` | 0 | where the dash is aimed |
+| `ax`, `ay` | 0 | where the dash is aimed; it may lie outside the arena |
 
 The game records its own run in this format (`src/web/record.blood`), with a
 fingerprint every 300 ticks, and stops after 30 minutes. One logged after a

@@ -56,11 +56,15 @@ function listen(send) {
     send(kind, event.clientX - box.left, event.clientY - box.top);
   };
   canvas.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0) return;
     canvas.setPointerCapture(event.pointerId);
-    at(INPUT.down, event);
+    if (event.button === 0) at(INPUT.down, event);
   });
-  canvas.addEventListener('pointermove', (event) => at(INPUT.move, event));
+  // While another button is down, the left one's press and release come as a
+  // move that names the button.
+  canvas.addEventListener('pointermove', (event) => {
+    if (event.button !== 0) at(INPUT.move, event);
+    else at((event.buttons & 1) !== 0 ? INPUT.down : INPUT.up, event);
+  });
   canvas.addEventListener('pointerup', (event) => { if (event.button === 0) at(INPUT.up, event); });
   for (const name of ['pointercancel', 'lostpointercapture']) {
     canvas.addEventListener(name, () => send(INPUT.pointerLost, 0, 0));

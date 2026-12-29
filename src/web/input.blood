@@ -97,20 +97,20 @@ pub struct Screen {
     pub height: f32
 }
 
-// A place of the ground in the rules' units.
-priv fn units(metres: f32) -> i32 {
+// A place of the ground in the rules' units, at most `past` outside the arena.
+priv fn units(metres: f32, past: i32) -> i32 {
     let middle = (rules.ARENA / 2).to_f32()
     let v = metres * rules.UNIT.to_f32() + middle
     if !std.f32.is_finite(v) { return rules.ARENA / 2 }
-    (std.f32.clamp(v, 0.0, rules.ARENA.to_f32()) + 0.5).to_i32()
+    std.f32.floor(std.f32.clamp(v, (-past).to_f32(), (rules.ARENA + past).to_f32()) + 0.5).to_i32()
 }
 
-priv fn under(screen: Screen, at: Spot) -> Option<rules.Order> {
+priv fn under(screen: Screen, at: Spot, past: i32) -> Option<rules.Order> {
     if screen.width < 1.0 || screen.height < 1.0 { return .None }
     let nx = at.x / screen.width * 2.0 - 1.0
     let ny = 1.0 - at.y / screen.height * 2.0
     let hit = ground_at(screen.vp, nx, ny)
-    if hit is .Some(g) { return .Some(rules.Order.to(units(g.x), units(g.z))) }
+    if hit is .Some(g) { return .Some(rules.Order.to(units(g.x, past), units(g.z, past))) }
     .None
 }
 
@@ -124,7 +124,7 @@ pub fn Controls.order(mut c: Controls, screen: Screen, hero_x: i32, hero_y: i32)
     c.dash = false
 
     let target: Option<rules.Order> = .None
-    if wants { target = under(screen, if click { c.click } else { c.pointer }) }
+    if wants { target = under(screen, if click { c.click } else { c.pointer }, 0) }
 
     let order = rules.Order.to(c.told_x, c.told_y)
     order.stay = true
@@ -139,7 +139,8 @@ pub fn Controls.order(mut c: Controls, screen: Screen, hero_x: i32, hero_y: i32)
         order.aim_x = hero_x
         order.aim_y = hero_y
         if c.dash_seen {
-            let aim = under(screen, c.dash_at)
+            // Past the edge too, so that the way is the one to the pointer.
+            let aim = under(screen, c.dash_at, rules.ARENA)
             if aim is .Some(a) {
                 order.aim_x = a.x
                 order.aim_y = a.y

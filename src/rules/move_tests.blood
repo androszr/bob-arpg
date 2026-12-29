@@ -293,3 +293,20 @@ test "an early press just ahead of the running Bob keeps the direction it was pr
     wait_for(mut world, DASH_TICKS)
     assert world.players[0].x == before + 7480
 }
+
+test "at the edge a dash still goes toward a pointer outside the arena" {
+    let world = open_floor()
+    world.players[0].x = ARENA - HERO_RADIUS
+    world.players[0].face_x = -UNIT
+    world.players[0].face_y = 0
+    give(mut world, dash_order(ARENA + 3000, 20480))
+    wait_for(mut world, 9)
+    // The pointer is past the edge, not on him: he does not dash back.
+    assert world.players[0].x == ARENA - HERO_RADIUS
+    // Mostly out and a little down: he keeps that way, sliding only a little.
+    let near = open_floor()
+    near.players[0].x = ARENA - 2048
+    give(mut near, dash_order(ARENA + 10000, 20480 + 3000))
+    assert near.players[0].dash_x > 3 * near.players[0].dash_y
+    assert near.players[0].dash_y > 0
+}

@@ -157,6 +157,23 @@ async function moving({ chrome, base, report }) {
   report('2 held', share >= 0.9,
     `${(far(from, to) / UNIT).toFixed(2)} m in ${to.tick - from.tick} ticks, ${(share * 100).toFixed(1)}% of speed times time`);
 
+  // 2b. The left button pressed and let go while the right one is down.
+  const right = (type, buttons) => mouse(type, w * 0.8, h * 0.5, { button: 'right', buttons });
+  const calm = await settled();
+  await hover(w * 0.8, h * 0.5);
+  await right('mousePressed', 2);
+  await mouse('mousePressed', w * 0.8, h * 0.5, { buttons: 3 });
+  const both = await ticks(40);
+  await mouse('mouseReleased', w * 0.8, h * 0.5, { buttons: 2 });
+  await ticks(3);
+  const aimed = await state();
+  const after = await ticks(60);
+  await right('mouseReleased', 0);
+  report('2b both buttons', far(calm, both) > 30 * RUN_A_TICK
+    && after.goalX === aimed.goalX && after.goalY === aimed.goalY,
+  `${(far(calm, both) / UNIT).toFixed(2)} m with the right button down; let go, the target `
+    + `${after.goalX === aimed.goalX && after.goalY === aimed.goalY ? 'stays' : 'STILL FOLLOWS the pointer'}`);
+
   // 3. Space, and Space held down.
   await settled();
   await hover(w * 0.8, h * 0.5);

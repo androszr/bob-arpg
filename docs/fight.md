@@ -3,8 +3,9 @@
 Written 29 December 2026. The later steps build and tune the fight from this file.
 [`architecture.md`](architecture.md) wins where the two differ. This file decides
 when something happens and how long it lasts; [`look.md`](look.md) decides how it
-appears inside that time. Nothing here is built yet, and none of our own figures
-is measured: they are starting targets. Desktop Chrome only; there is no mobile
+appears inside that time. Built so far: running, the dash and the arena they are
+played in. `Move speed` is held by a test; the other figures of ours are not
+measured: they are starting targets. Desktop Chrome only; there is no mobile
 behaviour.
 
 Time is counted in ticks, 60 a second. Places and distances are whole numbers in

@@ -113,8 +113,10 @@ pub fn take(mut p: Player, order: Order, tick: u32, posts: [Post]) {
         p.pressed_at = tick
         // The way is settled now, not the spot: he may have run past the spot
         // by the time the dash starts.
-        let dx = clamp_i32(order.aim_x.to_i64(), 0, ARENA) - p.x
-        let dy = clamp_i32(order.aim_y.to_i64(), 0, ARENA) - p.y
+        // The aim may lie past the edge: held to it, the way would bend, and at
+        // the edge itself it would seem to be on him.
+        let dx = clamp_i32(order.aim_x.to_i64(), -ARENA, 2 * ARENA) - p.x
+        let dy = clamp_i32(order.aim_y.to_i64(), -ARENA, 2 * ARENA) - p.y
         // With the pointer on Bob he dashes the way he faces.
         let on_him = length(dx, dy) <= HERO_RADIUS
         p.way_x = if on_him { 0 } else { dx }
