@@ -1,5 +1,5 @@
 #!/bin/bash
-# The only way the expected answers in replays/crowd-*.json are rewritten. It
+# The only way the expected answers in the recordings in replays/ are rewritten. It
 # takes them from the native program. No gate calls it: a changed fingerprint
 # hides a real difference unless its reason is known, so write the reason in the
 # commit text.
@@ -11,7 +11,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 files=()
 for file in "$@"; do files+=("$(cd "$(dirname "$file")" && pwd -P)/$(basename "$file")"); done
 cd "$ROOT"
-if [ "${#files[@]}" -eq 0 ]; then files=(replays/crowd-*.json); fi
+if [ "${#files[@]}" -eq 0 ]; then files=(replays/crowd-*.json replays/move-*.json replays/fight-*.json); fi
 
 mkdir -p build/native
 "$BLOOD" build replay.main -o build/native/replay

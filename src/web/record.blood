@@ -1,0 +1,51 @@
+namespace game
+
+// The run so far in the format of docs/replay-format.md, sent to the page a line
+// at a time inside the frames, so that it is still there after a crash.
+
+pub const RECORD_HEAD: u8 = 0
+pub const RECORD_INPUT: u8 = 1
+pub const RECORD_MARK: u8 = 2
+/// The newest tick and its fingerprint; it replaces the one before.
+pub const RECORD_END: u8 = 3
+/// The tick the run is about to reach, sent before those ticks are run.
+pub const RECORD_UNTIL: u8 = 4
+
+/// Recording stops after thirty minutes; the game goes on.
+pub const RECORD_TICKS: u32 = 108000
+
+pub fn head_line(seed: u64) -> str {
+    "\"format\":1,\"name\":\"live\",\"scene\":\"arena\",\"content\":\"${rules.MOVE_CONTENT}\",\"seed\":\"$seed\",\"bodies\":0"
+}
+
+pub fn input_line(tick: u32, o: rules.Order) -> str {
+    let out = "{\"tick\":$tick,\"x\":${o.x},\"y\":${o.y}"
+    if o.held { out.push(",\"held\":true") }
+    if o.stay { out.push(",\"stay\":true") }
+    if o.dash {
+        out.push(",\"dash\":true,\"ax\":")
+        std.text.push_i64(mut out, o.aim_x.to_i64())
+        out.push(",\"ay\":")
+        std.text.push_i64(mut out, o.aim_y.to_i64())
+    }
+    out.push("}")
+    out
+}
+
+pub fn mark_line(tick: u32, fingerprint: u64) -> str {
+    let hex = rules.hex16(fingerprint)
+    "{\"tick\":$tick,\"fingerprint\":\"$hex\"}"
+}
+
+/// The lines the next recording is made of; web/gap.js joins them on the page.
+pub struct Kept {
+    pub head: str
+    pub inputs: Vec<str>
+    pub marks: Vec<str>
+    pub end: str
+    pub end_tick: u32
+}
+
+pub fn Kept.new() -> Kept {
+    Kept { head: "", inputs: [], marks: [], end: "", end_tick: 0 }
+}

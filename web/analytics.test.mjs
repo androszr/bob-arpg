@@ -3,7 +3,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createTracker, KEY, OFF_KEY, RECENT_CAP } from './analytics.js';
-import { FACT_FIRST_PICTURE, factFound, loadFailed } from './facts.js';
+import {
+  FACT_DASHES, FACT_FIRST_PICTURE, FACT_MOVE_ORDERS, FACT_RUN_STARTED, FACT_RUN_TICKS,
+  factFound, loadFailed, runEnded, runResumed,
+} from './facts.js';
 
 function memory(start = {}) {
   const held = new Map(Object.entries(start));
@@ -129,4 +132,25 @@ test('a fact and a failure become the two catalogued events', () => {
   const got = JSON.parse(held.held.get(KEY));
   assert.deepEqual(got.recent.map((r) => [r.event, r.props.load_ms ?? r.props.reason]),
     [['game_opened', 13], ['game_load_failed', 'no_webgl'], ['game_load_failed', 'start_failed']]);
+});
+
+test('a page restored after it was left counts the rest of the run as its own', () => {
+  const held = memory();
+  globalThis.localStorage = held;
+  const said = (ticks, orders, dashes) => {
+    factFound(FACT_RUN_TICKS, ticks, 0);
+    factFound(FACT_MOVE_ORDERS, orders, 0);
+    factFound(FACT_DASHES, dashes, 0);
+  };
+  factFound(FACT_RUN_STARTED, 1, 0);
+  said(600, 4, 2);
+  runEnded();
+  runEnded();
+  runResumed();
+  said(900, 7, 3);
+  runEnded();
+  const got = JSON.parse(held.held.get(KEY)).recent;
+  assert.deepEqual(got.map((r) => r.event), ['run_started', 'run_ended', 'run_started', 'run_ended']);
+  assert.deepEqual(got.filter((r) => r.event === 'run_ended')
+    .map((r) => [r.props.duration_ms, r.props.move_orders, r.props.dashes]), [[10000, 4, 2], [5000, 3, 1]]);
 });

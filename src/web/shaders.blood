@@ -3,7 +3,8 @@ namespace game
 // The shaders. Each starts with its version on the first line, as WebGL asks.
 //
 // The scene is drawn as how much paper shows: 0 is solid ink, 1 is bare paper,
-// more than 1 glows. The hatching is worked out here, from the place on the
+// more than 1 glows. The world writes the same amount to red, green and blue;
+// Bob writes the amounts that give his own colours. The hatching is worked out here, from the place on the
 // ground or on the body, so it stays put when the picture moves.
 
 pub const SCENE_VERT: str = r"#version 300 es
@@ -17,12 +18,22 @@ out vec3 v_world;
 out vec3 v_local;
 out vec3 v_normal;
 flat out float v_kind;
+uniform vec2 u_squash;                  // height, width
+uniform vec3 u_lean;                    // leaning back: angle, the way to the camera (x, z)
 void main() {
   vec2 f = a_place.zw;
   mat3 turn = mat3(vec3(f.x, 0.0, f.y), vec3(0.0, 1.0, 0.0), vec3(-f.y, 0.0, f.x));
-  v_world = turn * (a_pos * a_form.x) + vec3(a_place.x, a_form.y, a_place.y);
+  // Leaning comes after turning, so that it never rolls him on the picture.
+  float c = cos(u_lean.x), t = sin(u_lean.x);
+  vec3 near = vec3(u_lean.y, 0.0, u_lean.z);
+  vec3 up = vec3(0.0, 1.0, 0.0);
+  vec3 side = cross(up, near);
+  mat3 frame = mat3(side, up, near);
+  mat3 lean = frame * mat3(vec3(1.0, 0.0, 0.0), vec3(0.0, c, -t), vec3(0.0, t, c)) * transpose(frame);
+  vec3 posed = lean * (turn * (a_pos * vec3(u_squash.y, u_squash.x, u_squash.y) * a_form.x));
+  v_world = posed + vec3(a_place.x, a_form.y, a_place.y);
   v_local = a_pos;
-  v_normal = turn * a_normal;
+  v_normal = lean * (turn * a_normal);
   v_kind = a_kind;
   gl_Position = u_view_proj * vec4(v_world, 1.0);
 }
@@ -36,6 +47,12 @@ in vec3 v_normal;
 flat in float v_kind;
 uniform vec3 u_lamp;
 uniform vec3 u_eye;
+uniform vec3 u_pale;                    // Bob's x and z: where the paper is pale
+uniform vec3 u_spot;                    // the dark spot under him: x, z, radius
+uniform vec3 u_mark;                    // where a click landed: x, z, age 0 to 1
+uniform float u_half;                   // half the arena's width; 0 for none
+uniform vec3 u_bob_full[7];
+uniform vec3 u_bob_dim[7];
 out vec4 out_light;
 
 // The share of this spot that a set of pen lines of the given width covers.
@@ -53,19 +70,30 @@ void main() {
     out_light = vec4(4.0, 4.0, 4.0, 1.0);
     return;
   }
-  bool ground = v_kind > 1.5;
+  bool ground = v_kind > 1.5 && v_kind < 2.5;
+  bool bob = v_kind > 2.5;
   vec3 n = normalize(v_normal);
   vec3 to_lamp = u_lamp - v_world;
   float d = length(to_lamp);
   vec3 l = to_lamp / d;
   vec3 view = normalize(u_eye - v_world);
   float falloff = 1.0 / (1.0 + d * d / 40.0);
-  float reach = 1.0 - smoothstep(8.0, 15.0, length(v_world.xz - u_lamp.xz));
+  // In the game the paper is pale around Bob; the checks' crowd has the lamp.
+  bool arena = u_half > 0.0;
+  float reach = arena ? 1.0 - smoothstep(7.0, 14.0, length(v_world.xz - u_pale.xy))
+                      : 1.0 - smoothstep(8.0, 15.0, length(v_world.xz - u_lamp.xz));
   float diffuse = max(dot(n, l), 0.0) * falloff * 2.0;
   float fill = max(dot(n, normalize(vec3(-0.4, 0.8, 0.5))), 0.0) * 0.04;
   float light;
-  if (ground) {
+  if (ground && !arena) {
     light = (diffuse + fill) * reach;
+  } else if (ground) {
+    // Fully pale out to 7 m from Bob, ink by 14 m; dim outside the arena.
+    light = reach;
+    if (max(abs(v_world.x), abs(v_world.z)) > u_half) light *= 0.2;
+    if (length(v_world.xz - u_spot.xy) < u_spot.z) light *= 0.45;
+  } else if (bob) {
+    light = (max(dot(n, l), 0.0) * 0.7 + max(dot(n, view), 0.0) * 0.5) * reach;
   } else {
     float spec = pow(max(dot(n, normalize(l + view)), 0.0), 24.0) * falloff * 1.6;
     // Held to 0 and 1: rounding can take the dot product past 1, and pow of a
@@ -83,6 +111,18 @@ void main() {
   cover = max(cover, crossed);
   cover = mix(cover, 1.0, smoothstep(0.86, 0.98, dark));
   float paper = 1.0 - cover;
+  if (bob) {
+    int i = int(v_kind - 2.5);
+    // Lines run over his greens and never cross his eyes; a hatched green stays
+    // at its shaded colour.
+    float lit = i < 3 ? paper : 1.0;
+    out_light = vec4(mix(u_bob_dim[i], u_bob_full[i], lit), 1.0);
+    return;
+  }
+  if (ground && u_mark.z < 1.0) {
+    float ring = abs(length(v_world.xz - u_mark.xy) - 0.2 - 0.25 * u_mark.z);
+    paper *= 1.0 - (1.0 - smoothstep(0.03, 0.06, ring)) * (1.0 - u_mark.z);
+  }
   out_light = vec4(paper, paper, paper, 1.0);
 }
 "
@@ -94,7 +134,9 @@ in vec2 v_uv;
 uniform sampler2D u_src;
 out vec4 o;
 void main() {
-  o = vec4(max(texture(u_src, v_uv).rgb - 1.0, 0.0), 1.0);
+  // Only what all three channels have above paper: Bob's colours never glow.
+  vec3 c = texture(u_src, v_uv).rgb;
+  o = vec4(vec3(max(min(c.r, min(c.g, c.b)) - 1.0, 0.0)), 1.0);
 }
 "
 
@@ -126,9 +168,9 @@ uniform vec3 u_paper;
 uniform vec3 u_white;
 out vec4 o;
 void main() {
-  float shows = texture(u_scene, v_uv).r;
+  vec3 shows = texture(u_scene, v_uv).rgb;
   float glow = (texture(u_near, v_uv).r * 0.75 + texture(u_wide, v_uv).r * 0.9) * u_glow;
-  float v = shows + glow;
+  vec3 v = shows + glow;
   vec3 c = mix(u_ink, u_paper, clamp(v, 0.0, 1.0));
   o = vec4(mix(c, u_white, clamp(v - 1.0, 0.0, 1.0)), 1.0);
 }

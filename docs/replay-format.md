@@ -2,7 +2,8 @@
 
 A recording is one run of the rules, written so that it can be played back with
 the same result: the seed, what was asked and when, and the fingerprint the state
-had at several moments. Recordings are plain JSON in `replays/crowd-*.json`.
+had at several moments. Recordings are plain JSON in
+`replays/crowd-*.json`, `replays/move-*.json` and `replays/fight-*.json`.
 
 Two readers follow this page: `src/rules/replay.blood` (the Blood tests, the
 native program in `tools/replay/` and the browser file) and
@@ -14,12 +15,13 @@ native program in `tools/replay/` and the browser file) and
 |---|---|---|---|
 | `format` | whole number | yes | the version of this format; it is 1 |
 | `name` | text | no, `""` | what the recording is called |
+| `scene` | text | no, `"crowd"` | `crowd`: bodies walking to a point; `arena`: Bob among the arena's posts; `run`: the trial scene of `docs/fight.md` |
 | `seed` | text of a whole number up to 64 bits | yes | the seed of the run |
-| `ticks` | whole number up to 100,000 | yes | how many ticks the run has, 60 a second |
-| `content` | text | no, `"crowd-1"` | the set of numbers the run was made with; left out means the first set, `crowd-1`, whatever the rules hold now |
+| `ticks` | whole number up to 108,000 (30 minutes) | yes | how many ticks the run has, 60 a second |
+| `content` | text | no, `"crowd-1"` | the set of numbers the run was made with; left out means the first set, `crowd-1`, whatever the rules hold now. `arena` and `run` need `move-1` |
 | `bodies` | whole number up to 5,000 | yes | how many bodies start |
 | `heap` | true or false | no, `false` | every body starts on one spot |
-| `inputs` | list of `{tick, x, y}` | no, empty | what was asked, in tick order, only at ticks where something changed |
+| `inputs` | list of `{tick, x, y, …}` (below) | no, empty | what was asked, in tick order, only at ticks where something changed |
 | `expect` | list of `{tick, fingerprint}` | no, empty | the fingerprint after `tick` steps, in tick order |
 
 - A recording kept in `replays/` expects at least its last tick.
@@ -32,12 +34,30 @@ native program in `tools/replay/` and the browser file) and
 `seed` and fingerprints are text, because a 64-bit whole number does not survive
 as a JavaScript number. The Node side reads them with `BigInt`.
 
+## An input
+
+`tick`, `x` and `y` are needed; the rest may be left out. In a `crowd` only
+`x` and `y` count.
+
+| Key | Left out | Meaning with Bob |
+|---|---|---|
+| `x`, `y` | | where to run |
+| `player` | 0 | whose input |
+| `held` | false | the button is down; it stays so until an input says otherwise |
+| `stay` | false | `x` and `y` are not a new target |
+| `dash` | false | a press of the dash |
+| `ax`, `ay` | 0 | where the dash is aimed |
+
+The game records its own run in this format (`src/web/record.blood`), with a
+fingerprint every 300 ticks, and stops after 30 minutes. One logged after a
+crash runs to the ticks that were about to run, past its last expected answer.
+
 ## Not in the format yet
 
-`docs/fight.md` also asks for a `scene` key and for turned numbers. No rules
-read either today, so neither is defined here. The step that adds the rules adds
-them: a turned number is an input of its tick (`docs/architecture.md`), and a new
-key is optional with a default, so the recordings kept now stay readable.
+`docs/fight.md` also asks for turned numbers. No rules read them today, so they
+are not defined here. The step that adds the rules adds them: a turned number is
+an input of its tick (`docs/architecture.md`), and a new key is optional with a
+default, so the recordings kept now stay readable.
 
 ## Reading rules
 

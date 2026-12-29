@@ -268,6 +268,10 @@ measure), and hatching lines do not cross his eyes. At that floor his body green
 still stands 3.2 to 1 against ink and 4.8 to 1 against paper. The
 bugs' lines are as thick as his outline, about a third of one of his pixels.
 
+Built so: he turns at most 45 degrees toward where he goes, changes side only
+when at least a fifth of his way leads up or down the picture, and leans back
+0.6 radians.
+
 **His sword** is always in his hand, drawn by us in the same grid, in paper and
 ink: over the shoulder at rest, trailing behind in a hop, level and wide in a
 sweep.

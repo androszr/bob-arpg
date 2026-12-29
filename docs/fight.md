@@ -208,6 +208,12 @@ Click or hold to move. Every input goes to the next tick. Bob runs 154 a tick,
 - The browser's menu on the right button is switched off over the game.
 - A controller comes after the proof.
 
+## The arena of the proof
+
+Until the fight has enemies, the arena is the 40 m square with five round
+posts, radius 0.6 to 1.4 m, none within 8 m of the middle
+(`src/rules/content.blood`). Bob starts in the middle.
+
 ## Skills
 
 A skill is a row of data, not code. All lengths in time are ticks. The wait is

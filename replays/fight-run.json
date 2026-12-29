@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "name": "fight-run",
+  "scene": "run",
+  "content": "move-1",
+  "seed": "8",
+  "ticks": 180,
+  "bodies": 0,
+  "inputs": [
+    {"tick":0,"x":35840,"y":20480,"held":true}
+  ],
+  "expect": [
+    {"tick":0,"fingerprint":"33b5c1eae97767bd"},
+    {"tick":180,"fingerprint":"2dee42121a7657ab"}
+  ]
+}

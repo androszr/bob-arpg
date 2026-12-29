@@ -68,9 +68,23 @@ export async function startChrome({ headless = true, args = [], profile: kept } 
     if (!kept) rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   };
   let socket;
+  // Set once a kept page can be left: it then hears that it is going away, and
+  // writes what it counts on leaving. Browser.close alone does not tell it.
+  let leave = null;
   const ask = () => {
     if (over || socket?.readyState !== WebSocket.OPEN) return false;
-    socket.send(JSON.stringify({ id: 0, method: 'Browser.close' }));
+    const closeBrowser = () => socket.send(JSON.stringify({ id: 0, method: 'Browser.close' }));
+    if (!leave) {
+      closeBrowser();
+      return true;
+    }
+    // A page that will not be left, or a tab already closed, does not stop this.
+    let timer;
+    Promise.race([leave().catch(() => {}), new Promise((done) => { timer = setTimeout(done, 2000); })])
+      .then(() => {
+        clearTimeout(timer);
+        if (!over) closeBrowser();
+      });
     return true;
   };
   // Stopped from outside. A throwaway Chrome is killed at once. A kept one is
@@ -185,6 +199,8 @@ export async function startChrome({ headless = true, args = [], profile: kept } 
       if (errorText) throw new Error(`cannot open ${url}: ${errorText}`);
       await unlessGone(loaded, gone);
     }
+
+    if (kept) leave = () => goto('about:blank');
 
     // Every event Chrome sends about the page, for a check that wants them.
     const listen = (listener) => { listeners.push(listener); };

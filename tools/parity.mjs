@@ -1,9 +1,9 @@
 // The answer check: asks the browser file the same questions the Blood tests
 // ask, and fails if one answer differs from what replays/ holds.
 //
-//   node tools/parity.mjs                    the probe cases and every crowd
-//                                            recording, in build/web/game.wasm
-//   node tools/parity.mjs --native <binary>  the crowd recordings, in the
+//   node tools/parity.mjs                    the probe cases and every
+//                                            recording in replays/, in build/web/game.wasm
+//   node tools/parity.mjs --native <binary>  the recordings, in the
 //                                            native program (tools/replay)
 //   node tools/parity.mjs --timing           how long one crowd tick takes in
 //                                            the browser file, under Node
@@ -100,6 +100,7 @@ const refusals = [
   'input past the end',
   'expected ticks out of order or past the end',
   'made with other numbers than these rules hold',
+  'a scene these rules do not know',
 ];
 const hex = (value) => value.toString(16).padStart(16, '0');
 
@@ -136,11 +137,11 @@ function playNatively(path) {
 async function crowdRecordings() {
   let names;
   try {
-    names = readdirSync(options.crowd).filter((n) => /^crowd-.*\.json$/.test(n)).sort();
+    names = readdirSync(options.crowd).filter((n) => /^(crowd|move|fight)-.*\.json$/.test(n)).sort();
   } catch (error) {
     stop(`cannot read ${options.crowd}: ${error.message}`);
   }
-  if (names.length === 0) stop(`no recordings (crowd-*.json) in ${options.crowd}`);
+  if (names.length === 0) stop(`no recordings (crowd-*, move-*, fight-*.json) in ${options.crowd}`);
 
   let different = 0;
   for (const name of names) {

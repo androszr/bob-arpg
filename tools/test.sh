@@ -12,6 +12,8 @@ if [ "$recorded" != "$BLOOD_PIN" ]; then
   exit 1
 fi
 
+# The names of the Blood tests, so that the output shows what ran.
+"$BLOOD" test --list
 "$BLOOD" test
 "$BLOOD" test --release
 bash tools/build.sh

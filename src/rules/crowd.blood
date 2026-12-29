@@ -25,10 +25,25 @@ priv const MAX_SPEED: i32 = 101
 // One pass of pushing leaves a chasing crowd squeezed into itself.
 priv const PASSES: u32 = 4
 
+/// What is asked of one tick. In a crowd with no player, only `x` and `y` count:
+/// the place the crowd walks to. With a player, `x`, `y` are where to run (not
+/// when `stay`), `held` whether the button is down, `dash` a press of the dash
+/// toward `aim_x`, `aim_y`.
 @derive(Copy)
 pub struct Order {
     pub x: i32
     pub y: i32
+    pub player: u32
+    pub held: bool
+    pub stay: bool
+    pub dash: bool
+    pub aim_x: i32
+    pub aim_y: i32
+}
+
+/// Run to (x, y).
+pub fn Order.to(x: i32, y: i32) -> Order {
+    Order { x: x, y: y, player: 0, held: false, stay: false, dash: false, aim_x: 0, aim_y: 0 }
 }
 
 @derive(Copy)
@@ -51,6 +66,10 @@ pub struct World {
     pub goal_x: i32
     pub goal_y: i32
     pub bodies: Vec<Body>
+    /// Empty in a crowd that only walks to a point.
+    pub players: Vec<Player>
+    pub posts: Vec<Post>
+    pub tune: Tune
 }
 
 /// `count` bodies placed by the seeded generator all over the arena. The goal
@@ -83,24 +102,62 @@ priv fn place(seed: u64, count: u32, heap: bool) -> World {
             speed: speed, face_x: UNIT, face_y: 0, radius: radius,
         })
     }
-    World { tick: 0, rng: rng, goal_x: ARENA / 2, goal_y: ARENA / 2, bodies: bodies }
+    World {
+        tick: 0, rng: rng, goal_x: ARENA / 2, goal_y: ARENA / 2, bodies: bodies,
+        players: [], posts: [], tune: Tune.start(),
+    }
 }
 
-/// One tick: take the orders (the last one wins), walk toward the goal, push
-/// neighbours apart, stay in the arena.
+/// The arena: Bob in the middle of it, among its posts.
+pub fn start_arena(seed: u64) -> World {
+    let world = start(seed, 0)
+    world.players.push(Player.at(ARENA / 2, ARENA / 2))
+    world.posts = arena_posts()
+    world
+}
+
+/// The trial scene `run` of docs/fight.md: Bob at 5, 20 on bare ground.
+pub fn start_run(seed: u64) -> World {
+    let world = start(seed, 0)
+    world.players.push(Player.at(5 * UNIT, 20 * UNIT))
+    world
+}
+
+/// One tick. With no player the last order is the place the crowd walks to;
+/// with players each order goes to its own, and each moves. Then the crowd
+/// walks, pushes neighbours apart and stays in the arena.
 pub fn step(mut world: World, orders: [Order]) {
-    for order in orders {
-        world.goal_x = clamp_i32(order.x.to_i64(), 0, ARENA)
-        world.goal_y = clamp_i32(order.y.to_i64(), 0, ARENA)
+    if world.players.is_empty() {
+        for order in orders {
+            world.goal_x = clamp_i32(order.x.to_i64(), 0, ARENA)
+            world.goal_y = clamp_i32(order.y.to_i64(), 0, ARENA)
+        }
+    } else {
+        move_players(mut world, orders)
     }
-    steer(mut world)
-    for _ in 0..PASSES {
-        separate(mut world)
-    }
-    for i in 0..world.bodies.len() {
-        keep_inside(mut world.bodies[i])
+    if !world.bodies.is_empty() {
+        steer(mut world)
+        for _ in 0..PASSES {
+            separate(mut world)
+        }
+        for i in 0..world.bodies.len() {
+            keep_inside(mut world.bodies[i])
+        }
     }
     world.tick += 1
+}
+
+priv fn move_players(mut world: World, orders: [Order]) {
+    let tick = world.tick
+    let tune = world.tune
+    for i in 0..world.players.len() {
+        let player = world.players[i]
+        for order in orders {
+            if order.player.to_u64() == i { take(mut player, order, tick, world.posts.view_of()) }
+        }
+        move_player(mut player, tick, tune, world.posts.view_of())
+        world.players[i] = player
+    }
 }
 
 priv fn steer(mut world: World) {
@@ -231,7 +288,9 @@ priv fn mix_i32(h: u64, v: i32) -> u64 {
 /// One number for the whole state. The order is fixed: tick, generator, goal x,
 /// goal y, the number of bodies, then for each body in index order x, y,
 /// prev_x, prev_y, speed, face_x, face_y, radius. Nothing is left out: the grid
-/// is rebuilt from the bodies each tick and holds no state of its own.
+/// is rebuilt from the bodies each tick and holds no state of its own. A world
+/// with players adds, after the bodies, each player, each post and the tune; a
+/// crowd with none reaches the numbers it always did.
 pub fn fingerprint(world: World) -> u64 {
     let h = mix(0, world.tick.to_u64())
     h = mix(h, world.rng.state)
@@ -248,5 +307,45 @@ pub fn fingerprint(world: World) -> u64 {
         h = mix_i32(h, b.face_y)
         h = mix_i32(h, b.radius)
     }
-    h
+    if world.players.is_empty() { return h }
+    fingerprint_players(h, world)
+}
+
+priv fn mix_flag(h: u64, v: bool) -> u64 {
+    mix(h, if v { 1 } else { 0 })
+}
+
+priv fn fingerprint_players(from: u64, world: World) -> u64 {
+    let h = mix(from, world.players.len())
+    for p in world.players {
+        h = mix_i32(h, p.x)
+        h = mix_i32(h, p.y)
+        h = mix_i32(h, p.prev_x)
+        h = mix_i32(h, p.prev_y)
+        h = mix_i32(h, p.face_x)
+        h = mix_i32(h, p.face_y)
+        h = mix_i32(h, p.goal_x)
+        h = mix_i32(h, p.goal_y)
+        h = mix_flag(h, p.running)
+        h = mix_flag(h, p.held)
+        h = mix_flag(h, p.dashing)
+        h = mix(h, p.dash_left.to_u64())
+        h = mix_i32(h, p.dash_x)
+        h = mix_i32(h, p.dash_y)
+        h = mix(h, p.ready_at.to_u64())
+        h = mix_flag(h, p.pressed)
+        h = mix(h, p.pressed_at.to_u64())
+        h = mix_i32(h, p.way_x)
+        h = mix_i32(h, p.way_y)
+    }
+    h = mix(h, world.posts.len())
+    for post in world.posts {
+        h = mix_i32(h, post.x)
+        h = mix_i32(h, post.y)
+        h = mix_i32(h, post.r)
+    }
+    h = mix_i32(h, world.tune.run_speed)
+    h = mix_i32(h, world.tune.dash_step)
+    h = mix(h, world.tune.dash_ticks.to_u64())
+    mix(h, world.tune.dash_wait.to_u64())
 }

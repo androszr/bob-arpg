@@ -74,8 +74,8 @@ changing code; its rules `R1` onwards name the check for each.
 - **Ports and profiles.** Playing is served on the fixed port `127.0.0.1:8377`
   (browser storage belongs to the port) with the profile kept in
   `user-data/play-profile`. Checks use any free port and a throwaway profile.
-- **Chrome check.** `node tools/play_check.mjs open` drives the built game;
-  `keep` proves that stopping play loses nothing stored. Run by hand, not gates.
+- **Chrome check.** `node tools/play_check.mjs open` drives the built game,
+  `move` plays it with real pointer and keys; `keep` proves that stopping play loses nothing stored. Run by hand, not gates.
 - **No online build, on purpose.** If a Dark Army resync brings
   `.github/workflows/` back, remove it again.
 - **Planning check.** The preflight still holds template checks about money and
@@ -116,7 +116,8 @@ Green proves nothing about these surfaces:
 
 - **Chrome itself.** The gates run the browser file under Node. Only
   `tools/draw-check.mjs` and `tools/play_check.mjs`, run by hand, draw it in
-  Chrome. Nothing takes input yet.
+  Chrome. Only `node tools/play_check.mjs move` sends it real pointer and key
+  events.
 - **Frame rate and feel.** Only a real screen on this Mac shows them.
 - **A fresh install.** No test installs Blood or the Homebrew tools again;
   `tools/install-blood.sh --verify-only` repeats the two download checks.

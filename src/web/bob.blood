@@ -1,0 +1,245 @@
+namespace game
+
+// Bob, the hero: his pixels (src/web/bob/) with a little depth, his back and his
+// sword from docs/look.md, and how he stands, hops and turns. All of it is
+// picture only.
+
+/// His pixel in metres.
+pub const PIXEL: f32 = 0.15
+// The picture's grid is 15 wide; the feet stand on its row 14.
+priv const MIDDLE: f32 = 7.5
+priv const FLOOR: f32 = 14.0
+priv const HALF_DEPTH: f32 = 0.15
+
+/// His materials, from this kind on; the shader takes a colour for each.
+pub const KIND_BOB: f32 = 3.0
+priv const BODY: u32 = 0
+priv const BELLY: u32 = 1
+priv const CHEEK: u32 = 2
+priv const EYE: u32 = 3
+priv const PUPIL: u32 = 4
+priv const STEEL: u32 = 5
+priv const OUTLINE: u32 = 6
+pub const BOB_COLOURS: u32 = 7
+
+/// `g` body, `b` belly, `s` cheek or back line, `e` eye, `K` ink, `P` the
+/// sword's paper, `.` nothing. Column 14 above the arm is the sword at rest.
+priv const FRONT: [str; 15] = [
+    "..............P",
+    "..............P",
+    "..............P",
+    "..............P",
+    "..ggggg..gggggP",
+    ".geeeegggeeeegP",
+    ".geeKKgggKKeegP",
+    ".geeKKgggKKeegK",
+    "ggggbbbbbbbgggg",
+    "ggsgbbbbbbbgsgg",
+    "..ggbbbbbbbgg..",
+    "..ggggggggggg..",
+    "...g.g...g.g...",
+    "...g.g...g.g...",
+    "...............",
+]
+
+priv const BACK: [str; 15] = [
+    ".............P.",
+    "............KPK",
+    "...........KPK.",
+    "..........KPK..",
+    ".........KPK...",
+    "..ggggg.KPKggg.",
+    ".ggggggKPKgggg.",
+    ".gggggKPKggggg.",
+    ".ggggKPKgggggg.",
+    "gggPKPKsggggggg",
+    "ggKKgggsggggggg",
+    "..gggggsggggg..",
+    "..gggggsggggg..",
+    "...g.g...g.g...",
+    "...g.g...g.g...",
+]
+
+@derive(Copy)
+pub struct Rgb {
+    pub r: f32
+    pub g: f32
+    pub b: f32
+}
+
+priv fn rgb(r: u32, g: u32, b: u32) -> Rgb {
+    Rgb { r: r.to_f32() / 255.0, g: g.to_f32() / 255.0, b: b.to_f32() / 255.0 }
+}
+
+// Shade never takes a colour below three quarters of its brightness.
+priv const SHADE: f32 = 0.89
+
+/// Colour `i` of his (body, belly, cheek, eye, pupil, sword paper, outline), in
+/// full light or in shade.
+pub fn bob_colour(i: u32, shaded: bool) -> Rgb {
+    let c = if i == BODY {
+        rgb(46, 125, 58)
+    } else if i == BELLY {
+        rgb(110, 196, 110)
+    } else if i == CHEEK {
+        rgb(69, 160, 79)
+    } else if i == EYE {
+        rgb(212, 238, 212)
+    } else if i == PUPIL {
+        rgb(17, 17, 17)
+    } else if i == STEEL {
+        Rgb { r: PAPER, g: PAPER, b: PAPER }
+    } else {
+        Rgb { r: INK, g: INK, b: INK }
+    }
+    if !shaded || i > EYE { return c }
+    Rgb { r: c.r * SHADE, g: c.g * SHADE, b: c.b * SHADE }
+}
+
+// How much paper a channel of this brightness is: 0 ink, 1 paper, 2 white.
+priv fn amount(v: f32) -> f32 {
+    if v <= PAPER { return std.f32.max((v - INK) / (PAPER - INK), 0.0) }
+    1.0 + (v - PAPER) / (GLOW_WHITE - PAPER)
+}
+
+/// The colour as the amounts the scene is drawn in.
+pub fn bob_amounts(i: u32, shaded: bool) -> Rgb {
+    let c = bob_colour(i, shaded)
+    Rgb { r: amount(c.r), g: amount(c.g), b: amount(c.b) }
+}
+
+priv fn pixel_at(rows: [str], row: u64, col: u64) -> u8 {
+    rows[row].byte(col)
+}
+
+priv fn is_sword(rows: [str], back: bool, row: u64, col: u64) -> bool {
+    let p = pixel_at(rows, row, col)
+    if back { return p == 'P' || p == 'K' }
+    col == 14 && row < 8 && p != '.'
+}
+
+// The colour a body pixel has, or BOB_COLOURS for none. Where the back picture
+// has the sword over him, the body carries on underneath.
+priv fn body_colour(rows: [str], back: bool, row: u64, col: u64) -> u32 {
+    let p = pixel_at(rows, row, col)
+    if is_sword(rows, back, row, col) {
+        let front = FRONT[row].byte(col)
+        let covered = front != '.' && !(col == 14 && row < 8)
+        return if back && covered { BODY } else { BOB_COLOURS }
+    }
+    if p == 'g' { return BODY }
+    if p == 'b' { return BELLY }
+    if p == 's' { return CHEEK }
+    if p == 'e' { return EYE }
+    if p == 'K' { return PUPIL }
+    BOB_COLOURS
+}
+
+// The pixel at (row, col) as a box from depth z0 to z1, grown by `grow`.
+priv fn block(mut m: Mesh, row: u64, col: u64, z0: f32, z1: f32, grow: f32, colour: u32) {
+    let x = (col.to_f32() - MIDDLE) * PIXEL
+    let y = (FLOOR - row.to_f32() - 1.0) * PIXEL
+    slab(mut m, x - grow, y - grow, z0, x + PIXEL + grow, y + PIXEL + grow, z1, KIND_BOB + colour.to_f32())
+}
+
+priv fn grid(back: bool) -> [str; 15] {
+    if back { BACK } else { FRONT }
+}
+
+/// His body seen from the front or from behind, with an ink edge behind it.
+pub fn bob_body(back: bool) -> Mesh {
+    let rows = grid(back)
+    let m = Mesh.empty()
+    for row in 0..15u64 {
+        for col in 0..15u64 {
+            let colour = body_colour(rows, back, row, col)
+            if colour == BOB_COLOURS { continue }
+            // His eyes stand out a little.
+            let front = if colour == EYE || colour == PUPIL { HALF_DEPTH + 0.04 } else { HALF_DEPTH }
+            block(mut m, row, col, -HALF_DEPTH, front, 0.0, colour)
+            block(mut m, row, col, -HALF_DEPTH - 0.03, -HALF_DEPTH - 0.01, PIXEL / 3.0, OUTLINE)
+        }
+    }
+    m
+}
+
+/// His sword at rest: beside him seen from the front, over his shoulder from
+/// behind.
+pub fn bob_sword(back: bool) -> Mesh {
+    let rows = grid(back)
+    let m = Mesh.empty()
+    for row in 0..15u64 {
+        for col in 0..15u64 {
+            if !is_sword(rows, back, row, col) { continue }
+            let colour = if pixel_at(rows, row, col) == 'P' { STEEL } else { OUTLINE }
+            block(mut m, row, col, HALF_DEPTH, HALF_DEPTH + 0.08, 0.0, colour)
+            if colour == STEEL {
+                block(mut m, row, col, HALF_DEPTH - 0.03, HALF_DEPTH - 0.01, PIXEL / 3.0, OUTLINE)
+            }
+        }
+    }
+    m
+}
+
+/// The sword trailing behind him in a hop: it lies along -x of the way it faces.
+pub fn bob_trail() -> Mesh {
+    let m = Mesh.empty()
+    // It starts past his arm, so that the grip never shows through him.
+    slab(mut m, -2.15, 0.56, -0.05, -1.15, 0.70, 0.05, KIND_BOB + STEEL.to_f32())
+    slab(mut m, -2.18, 0.53, -0.04, -1.12, 0.73, 0.04, KIND_BOB + OUTLINE.to_f32())
+    slab(mut m, -1.15, 0.48, -0.10, -1.00, 0.78, 0.10, KIND_BOB + OUTLINE.to_f32())
+    m
+}
+
+// Which side shows changes only past this much of the way up or down.
+priv const MARGIN: f32 = 0.2
+
+/// Whether he shows his back. `toward` is how much of his way leads toward the
+/// camera, down the picture, -1 to 1. Standing still he shows his face.
+pub fn shows_back(toward: f32, moving: bool, was: bool) -> bool {
+    if !moving { return false }
+    if toward < -MARGIN { return true }
+    if toward > MARGIN { return false }
+    was
+}
+
+/// How far he turns from facing the camera toward where he goes: at most a
+/// quarter of the way to edge on. `right` is how much of his way leads right.
+pub fn turn_offset(right: f32, moving: bool, back: bool) -> f32 {
+    if !moving { return 0.0 }
+    let turn = std.f32.clamp(right, -1.0, 1.0) * std.f32.PI / 4.0
+    if back { -turn } else { turn }
+}
+
+/// The angle `t` of the way from `a` to `b` along the shorter way round.
+pub fn shortest(a: f32, b: f32, t: f32) -> f32 {
+    let d = b - a
+    if d > std.f32.PI { d -= std.f32.TAU }
+    if d < -std.f32.PI { d += std.f32.TAU }
+    a + d * t
+}
+
+/// A hop: how high he is and how tall he is drawn.
+@derive(Copy)
+pub struct Hop {
+    pub height: f32
+    pub tall: f32
+}
+
+/// `length` of ground a running hop covers, its height, and the dash's.
+pub const HOP_LENGTH: f32 = 2.25
+priv const HOP_HEIGHT: f32 = 0.3
+priv const DASH_HEIGHT: f32 = 1.3
+
+/// A running hop, `phase` 0 to 1 from landing to landing.
+pub fn run_hop(phase: f32) -> Hop {
+    let near_ground = std.f32.min(phase, 1.0 - phase)
+    let squash = std.f32.max(0.0, 1.0 - near_ground / 0.12)
+    Hop { height: HOP_HEIGHT * std.f32.sin(std.f32.PI * phase), tall: 1.0 - 0.14 * squash }
+}
+
+/// The one big hop of a dash, `part` 0 to 1 of it done.
+pub fn dash_hop(part: f32) -> Hop {
+    let p = std.f32.clamp(part, 0.0, 1.0)
+    Hop { height: DASH_HEIGHT * std.f32.sin(std.f32.PI * p), tall: 1.0 + 0.08 * std.f32.sin(std.f32.PI * p) }
+}

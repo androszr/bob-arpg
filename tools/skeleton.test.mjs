@@ -408,7 +408,9 @@ test('R2 planted: the clock the typecheck lets through', () => {
 // what"): start, step, view, fingerprint, the constants, and the answer check's
 // probe.
 const RULES_NAMES = new Set(['start', 'start_heap', 'step', 'Order', 'World', 'fingerprint', 'play',
-  'ReplayError', 'probe', 'ARENA', 'UNIT', 'MAX_BODIES', 'TICKS_PER_SECOND', 'EVERY']);
+  'ReplayError', 'probe', 'ARENA', 'UNIT', 'MAX_BODIES', 'TICKS_PER_SECOND', 'EVERY',
+  // Bob's arena, and what the recording of a run needs.
+  'start_arena', 'Player', 'MOVE_CONTENT', 'hex16', 'clamp_i32']);
 
 const reaches = (project) => lines(project, DRAWING, (line) => {
   for (const [, name] of line.matchAll(/\brules\.(\w+)/g)) {
@@ -521,7 +523,8 @@ test('R7 planted: a nested mut argument; a plain one is fine', () => {
 });
 
 // The loader may call only these, so it cannot drive the rules.
-const LOADER_EXPORTS = new Set(['__wasm_call_ctors', 'blood_alloc', 'memory', 'scene_open', 'scene_frame']);
+const LOADER_EXPORTS = new Set(['__wasm_call_ctors', 'blood_alloc', 'memory', 'scene_open', 'scene_frame',
+  'scene_ask', 'scene_input', 'scene_state']);
 const LOADER = /^web\/.*\.(js|html)$/;
 
 function loaderFaults(project) {
@@ -549,13 +552,18 @@ test('R10 planted: a loader that drives the crowd and rolls dice', () => {
   assert.equal(faults.length, 2, faults.join('\n'));
 });
 
-// Orders are the only way to decide anything in a fight. Two places may give
-// one: the trial circle (until step 08) and the timing export.
-const MAY_ORDER = new Set(['src/web/scene.blood', 'src/web/root.blood']);
+// Orders are the only way to decide anything in a fight. They come from the
+// pointer and keys (input.blood), and from the timing export. Only the scene
+// hands them to a tick.
+const MAY_ORDER = new Set(['src/web/input.blood', 'src/web/root.blood']);
+const MAY_STEP = new Set(['src/web/scene.blood', 'src/web/root.blood']);
 
 const decisions = (project) => lines(project, DRAWING, (line, raw, path) => {
   if (/std\.rand/.test(line)) return 'draws random numbers';
-  if (/rules\.(Order\s*\{|step\()/.test(line) && !MAY_ORDER.has(path)) return 'gives the rules an order';
+  if (/rules\.Order(\.to\(|\s*\{)/.test(line) && !/->|:\s*rules\.Order/.test(line) && !MAY_ORDER.has(path)) {
+    return 'gives the rules an order';
+  }
+  if (/rules\.step\(/.test(line) && !MAY_STEP.has(path)) return 'steps the rules';
   return null;
 });
 
@@ -564,8 +572,10 @@ test('R11 drawing and app makes no game decision', () => {
 });
 
 test('R11 planted: an order and a die outside the two places', () => {
-  const faults = decisions(planted({ 'src/web/a.blood': 'rules.Order { x: 1, y: 2 }\nstd.rand.seeded(1)' }));
-  assert.equal(faults.length, 2, faults.join('\n'));
+  const faults = decisions(planted({
+    'src/web/a.blood': 'rules.Order { x: 1, y: 2 }\nrules.Order.to(1, 2)\nrules.step(mut w, o)\nstd.rand.seeded(1)',
+  }));
+  assert.equal(faults.length, 4, faults.join('\n'));
 });
 
 test('R12 is cases 4 and 5: an added package with no row fails', () => {

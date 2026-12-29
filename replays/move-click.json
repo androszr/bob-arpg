@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "name": "move-click",
+  "scene": "arena",
+  "content": "move-1",
+  "seed": "8",
+  "ticks": 900,
+  "bodies": 0,
+  "inputs": [
+    {"tick":0,"x":24000,"y":21000},
+    {"tick":90,"x":16000,"y":25000},
+    {"tick":110,"x":26000,"y":26000},
+    {"tick":240,"x":29696,"y":15360},
+    {"tick":420,"x":-5000,"y":20480},
+    {"tick":600,"x":20480,"y":20480},
+    {"tick":760,"x":20480,"y":20480}
+  ],
+  "expect": [
+    {"tick":0,"fingerprint":"c1ee95a20e6d7b54"},
+    {"tick":300,"fingerprint":"a738ee78c305a69f"},
+    {"tick":600,"fingerprint":"441d997c589c0746"},
+    {"tick":900,"fingerprint":"05be759d6ee7ce3e"}
+  ]
+}

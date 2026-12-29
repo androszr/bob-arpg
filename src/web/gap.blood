@@ -18,6 +18,7 @@ pub const GAP_TEXTURE: u8 = 7
 pub const PART_KIT: u8 = 0
 pub const PART_GAP: u8 = 1
 pub const PART_FACT: u8 = 2
+pub const PART_RECORD: u8 = 3
 
 pub struct Gap {
     pub bytes: std.bytes.Bytes
@@ -107,6 +108,14 @@ pub fn Frame.add_fact(mut f: Frame, code: u32, value: u32) {
     bytes.push_u32_le(code)
     bytes.push_u32_le(value)
     f.part(PART_FACT, bytes.view_of())
+}
+
+/// A line of the run's recording for the page to keep (src/web/record.blood).
+pub fn Frame.add_record(mut f: Frame, stream: u8, text: str) {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_byte(stream)
+    bytes.push_str(text)
+    f.part(PART_RECORD, bytes.view_of())
 }
 
 pub fn Frame.into_vec(move f: Frame) -> Vec<u8> {
