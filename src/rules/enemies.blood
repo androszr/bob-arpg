@@ -269,6 +269,11 @@ priv fn pushes(mut world: World) {
     world.most_near = 0
     for i in 0..world.enemies.len() {
         let push = Vec2 { x: 0, y: 0 }
+        // A sleeping one is not moved, and costs almost nothing.
+        if !world.enemies[i].awake {
+            world.grid.push.push(push)
+            continue
+        }
         let used = gather(world, i, 0, 1, 0, mut push)
         used = gather(world, i, 1, 2, used, mut push)
         used = gather(world, i, 2, 4, used, mut push)
@@ -296,17 +301,30 @@ priv fn warn(mut e: Enemy, ticks: u32, charge: bool) {
 }
 
 // A new step toward Bob, and a warning when one may begin.
-priv fn decide(mut e: Enemy, hero: Player, tick: u32, mut busy: u32) -> bool {
+priv fn decide(mut e: Enemy, hero: Player, tick: u32, mut busy: u32, ground: Dungeon) -> bool {
     let kind = stats(e.kind)
     let dx = hero.x - e.x
     let dy = hero.y - e.y
     let far = length(dx, dy)
     let way = stretched(dx, dy, UNIT, e.id)
+    // With a wall between, it follows the way through the passages and cannot
+    // begin a strike.
+    let walled = ground.number > 0
+        && !clear_line(ground.tiles.view_of(), Vec2 { x: e.x, y: e.y }, Vec2 { x: hero.x, y: hero.y }, kind.radius)
+    // What is left to the next spot on the way; far when nothing is in between.
+    let short = Vec2 { x: ARENA, y: ARENA }
+    if walled {
+        let next = waypoint(ground.tiles.view_of(), ground.to_hero, Vec2 { x: e.x, y: e.y }, kind.radius)
+        if next.x != e.x || next.y != e.y {
+            short = Vec2 { x: next.x - e.x, y: next.y - e.y }
+            way = stretched(short.x, short.y, UNIT, e.id)
+        }
+    }
     e.face_x = way.x
     e.face_y = way.y
     let vx = way.x * kind.speed / UNIT
     let vy = way.y * kind.speed / UNIT
-    if e.kind == WASP {
+    if e.kind == WASP && !walled {
         // From side to side by the tick and its number: a zigzag from -8 to 8.
         let phase = clamp_i32(((tick / THINK_EVERY + e.id * 5) % 32).to_u64().to_i64(), 0, 31)
         let swing = if phase < 16 { phase - 8 } else { 24 - phase }
@@ -316,9 +334,15 @@ priv fn decide(mut e: Enemy, hero: Player, tick: u32, mut busy: u32) -> bool {
         vx = held.x
         vy = held.y
     }
+    // Round a wall it lands on the spot it heads for. Passing it by would send
+    // it back from the other side, for good.
+    if length(short.x, short.y) < kind.speed * THINK_EVERY.to_i32() {
+        vx = short.x / THINK_EVERY.to_i32()
+        vy = short.y / THINK_EVERY.to_i32()
+    }
     e.vel_x = vx
     e.vel_y = vy
-    if hero.down || busy >= MAX_BUSY { return false }
+    if walled || hero.down || busy >= MAX_BUSY { return false }
     let near = far - HERO_RADIUS <= kind.reach
     if near && e.rest == 0 {
         warn(mut e, kind.warn, false)
@@ -371,7 +395,7 @@ priv fn act(mut world: World, i: u64, mut busy: u32) {
             }
         }
     } else if world.tick % THINK_EVERY == e.id % THINK_EVERY {
-        if decide(mut e, hero, world.tick, mut busy) {
+        if decide(mut e, hero, world.tick, mut busy, world.dungeon) {
             world.events.push(Event.of(WARNED, e.id, e.x, e.y, clamp_i32(e.kind.to_u64().to_i64(), 0, 2), 0))
         }
     }
@@ -433,8 +457,16 @@ priv fn walk(mut world: World, i: u64) {
     }
     let wanted_x = at.x
     let wanted_y = at.y
-    let blocked = keep_clear(mut at, kind.radius, world.posts.view_of())
-    if blocked && walks {
+    let blocked = false
+    if world.dungeon.number > 0 {
+        // In parts from where it stood, so that no push takes it through a wall.
+        let spot = travel(world.dungeon.tiles.view_of(), Vec2 { x: e.x, y: e.y }, at, kind.radius)
+        blocked = spot.x != at.x || spot.y != at.y
+        at = spot
+    } else {
+        blocked = keep_clear(mut at, kind.radius, world.posts.view_of())
+    }
+    if blocked && walks && world.dungeon.number == 0 {
         // Round the obstacle, each to its own side.
         let side: i32 = if e.id % 2 == 0 { 1 } else { -1 }
         at.x += -e.vel_y * side / 2
@@ -460,6 +492,11 @@ priv fn walk(mut world: World, i: u64) {
 pub fn move_enemies(mut world: World) {
     arrive(mut world)
     wake_near(mut world)
+    if world.dungeon.number > 0 {
+        // One search from Bob, redone when he enters another tile, for them all.
+        let p = world.players[0]
+        flood(world.dungeon.tiles.view_of(), mut world.dungeon.to_hero, tile_of(p.x, p.y))
+    }
     pushes(mut world)
     let busy = busy_now(world)
     for i in 0..world.enemies.len() {

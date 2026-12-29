@@ -24,6 +24,9 @@ pub const INPUT_SHOW: u32 = 13
 pub const INPUT_SOUND: u32 = 14
 /// x is 1 while the Mac asks for reduced motion.
 pub const INPUT_CALM: u32 = 15
+/// After a dungeon: the next number, or the same one again.
+pub const INPUT_NEXT: u32 = 16
+pub const INPUT_AGAIN: u32 = 17
 
 /// A place in CSS pixels from the canvas's top left.
 @derive(Copy)

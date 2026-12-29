@@ -21,6 +21,9 @@ pub const PICKED: u32 = 12
 /// The flare sounds again (its radius), and a line of ink struck an enemy.
 pub const ECHOED: u32 = 13
 pub const WAKED: u32 = 14
+/// A dungeon's lamp lit (which), and the run finished.
+pub const LIT: u32 = 15
+pub const DONE: u32 = 16
 
 // A push is made in parts no longer than this.
 priv const PUSH_PART: i32 = 256
@@ -79,7 +82,7 @@ pub fn tide_speed(speed: i32, tide: i32) -> i32 {
 /// An enemy's blow on Bob.
 pub fn strike_hero(mut world: World, amount: i32) {
     let p = world.players[0]
-    if p.down || p.dashing || p.unharmed > 0 || p.hurt_wait > 0 { return }
+    if world.dungeon.finished || p.down || p.dashing || p.unharmed > 0 || p.hurt_wait > 0 { return }
     p.hurt_wait = HURT_WAIT
     p.life = if p.life > amount { p.life - amount } else { 0 }
     tell(mut world, Event.of(HURT, 0, p.x, p.y, amount, p.life))
@@ -96,6 +99,7 @@ pub fn strike_hero(mut world: World, amount: i32) {
         p.flare_buf = 0
         p.hunting = false
         p.foe = 0
+        if world.dungeon.number > 0 { world.dungeon.falls += 1 }
         tell(mut world, Event.of(FELL, 0, p.x, p.y, 0, 0))
     }
     world.players[0] = p
@@ -122,6 +126,12 @@ priv fn wound(mut world: World, i: u64, amount: i32, heavy: bool) {
 /// The same for a given amount.
 pub fn hit_enemy(mut world: World, i: u64, amount: i32) {
     wound(mut world, i, amount, false)
+}
+
+// Whether nothing stands between (x, y) and (to_x, to_y): a wall stops a sweep,
+// a flare and the tongue.
+pub fn sees(ground: Dungeon, x: i32, y: i32, to_x: i32, to_y: i32) -> bool {
+    ground.number == 0 || clear_line(ground.tiles.view_of(), Vec2 { x: x, y: y }, Vec2 { x: to_x, y: to_y }, 0)
 }
 
 // Rolls and deals one strike, then pushes the struck straight away from Bob, or
@@ -155,7 +165,14 @@ priv fn strike_enemy(mut world: World, i: u64, low: i32, high: i32, added: i32, 
     for k in 0..parts {
         at.x = e.x + by_x * (k + 1) / parts
         at.y = e.y + by_y * (k + 1) / parts
-        if keep_clear(mut at, stats(e.kind).radius, world.posts.view_of()) { break }
+        if world.dungeon.number > 0 {
+            let spot = push_out(world.dungeon.tiles.view_of(), at, stats(e.kind).radius)
+            let blocked = spot.x != at.x || spot.y != at.y
+            at = spot
+            if blocked { break }
+        } else if keep_clear(mut at, stats(e.kind).radius, world.posts.view_of()) {
+            break
+        }
     }
     e.x = at.x
     e.y = at.y
@@ -165,11 +182,11 @@ priv fn strike_enemy(mut world: World, i: u64, low: i32, high: i32, added: i32, 
 }
 
 // Whether `e` is within the sweep's reach and arc from Bob, facing (fx, fy).
-priv fn in_arc(p: Player, e: Enemy, fx: i32, fy: i32, shape: Sweep) -> bool {
+priv fn in_arc(p: Player, e: Enemy, fx: i32, fy: i32, shape: Sweep, ground: Dungeon) -> bool {
     let dx = e.x - p.x
     let dy = e.y - p.y
     let far = length(dx, dy)
-    if far > shape.reach + enemy_radius(e.kind) { return false }
+    if far > shape.reach + enemy_radius(e.kind) || !sees(ground, p.x, p.y, e.x, e.y) { return false }
     shape.round || fx.to_i64() * dx.to_i64() + fy.to_i64() * dy.to_i64() >= shape.cos.to_i64() * far.to_i64()
 }
 
@@ -248,7 +265,7 @@ priv fn choose(mut world: World, mut p: Player, dashing: bool) {
             if at.is_none() {
                 p.hunting = false
                 if p.held {
-                    let spot = free_spot(p.point_x, p.point_y, world.posts.view_of())
+                    let spot = free_spot_in(world.dungeon, p.point_x, p.point_y, world.posts.view_of())
                     p.goal_x = spot.x
                     p.goal_y = spot.y
                     p.running = true
@@ -257,7 +274,8 @@ priv fn choose(mut world: World, mut p: Player, dashing: bool) {
         }
         if at is .Some(i) {
             let e = world.enemies[i]
-            if length(e.x - p.x, e.y - p.y) <= sweep_shape(world, false).reach + enemy_radius(e.kind) {
+            if length(e.x - p.x, e.y - p.y) <= sweep_shape(world, false).reach + enemy_radius(e.kind)
+                && sees(world.dungeon, p.x, p.y, e.x, e.y) {
                 p.running = false
                 let way = way_to(p, e.x, e.y)
                 face(mut p, way.x, way.y)
@@ -282,7 +300,7 @@ priv fn choose(mut world: World, mut p: Player, dashing: bool) {
         // Running with the button held, he sweeps what comes into the arc.
         let shape = sweep_shape(world, false)
         for e in world.enemies {
-            if e.life > 0 && in_arc(p, e, way.x, way.y, shape) {
+            if e.life > 0 && in_arc(p, e, way.x, way.y, shape, world.dungeon) {
                 start_sweep(mut world, mut p, way.x, way.y)
                 break
             }
@@ -298,7 +316,7 @@ priv fn skill_hits(mut world: World) {
         let added = sweep_added(world)
         for i in 0..world.enemies.len() {
             let e = world.enemies[i]
-            if e.life <= 0 || e.struck_by == p.swing_use || !in_arc(p, e, p.swing_x, p.swing_y, shape) { continue }
+            if e.life <= 0 || e.struck_by == p.swing_use || !in_arc(p, e, p.swing_x, p.swing_y, shape, world.dungeon) { continue }
             world.enemies[i].struck_by = p.swing_use
             strike_enemy(mut world, i, SWEEP_LOW, SWEEP_HIGH, added, 0, SWEEP_PUSH)
         }
@@ -327,7 +345,8 @@ priv fn ring(mut world: World, reach: i32, percent: i32) {
     let push = if has_find(world, UNDERTOW) { -FLARE_PUSH } else { FLARE_PUSH }
     for i in 0..world.enemies.len() {
         let e = world.enemies[i]
-        if e.life <= 0 || length(e.x - f.x, e.y - f.y) > reach + enemy_radius(e.kind) { continue }
+        if e.life <= 0 || length(e.x - f.x, e.y - f.y) > reach + enemy_radius(e.kind)
+            || !sees(world.dungeon, f.x, f.y, e.x, e.y) { continue }
         world.enemies[i].struck_by = use_no
         strike_enemy(mut world, i, FLARE_LOW, FLARE_HIGH, 0, percent, push)
     }
@@ -511,6 +530,7 @@ priv fn rise(mut world: World) {
         world = move next
     } else {
         world.players[0] = Player.at(world.start_x, world.start_y)
+        if world.dungeon.number > 0 { send_home(mut world) }
     }
     let p = world.players[0]
     risen(old, mut p)
@@ -533,7 +553,7 @@ pub fn fight(mut world: World, orders: [Order]) {
                 p.down = false
                 // A button still held counts at once.
                 if p.held && !p.stand {
-                    let spot = free_spot(p.point_x, p.point_y, world.posts.view_of())
+                    let spot = free_spot_in(world.dungeon, p.point_x, p.point_y, world.posts.view_of())
                     p.goal_x = spot.x
                     p.goal_y = spot.y
                     p.running = true
@@ -543,7 +563,7 @@ pub fn fight(mut world: World, orders: [Order]) {
         }
         for order in orders {
             if order.player.to_u64() == i {
-                take(mut p, order, tick, world.posts.view_of())
+                take(mut p, order, tick, world.posts.view_of(), world.dungeon)
                 aim(mut world, mut p, order)
             }
         }
@@ -558,7 +578,9 @@ pub fn fight(mut world: World, orders: [Order]) {
             let speed = run_speed_of(world, tune.run_speed, p.tide)
             let slow = p.swing_t < SWEEP_SLOW || p.flare_t < FLARE_TICKS
             let ready = p.ready_at
-            move_player(mut p, tick, tune, if slow { speed / 2 } else { speed }, world.posts.view_of())
+            move_player(
+                mut p, tick, tune, if slow { speed / 2 } else { speed }, world.posts.view_of(), mut world.dungeon,
+            )
             let started = p.ready_at != ready
             if started {
                 // A dash cuts a sweep, and a flare before it fires.
@@ -581,6 +603,7 @@ pub fn fight(mut world: World, orders: [Order]) {
     move_enemies(mut world)
     finds(mut world)
     remove_fallen(mut world)
+    lamps(mut world)
     let hero = world.players[0]
     if hero.down && hero.down_for == RISE_AT { rise(mut world) }
 }

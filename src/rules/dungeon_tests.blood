@@ -1,0 +1,211 @@
+namespace rules
+
+// A place from its number (docs/fight.md, F24 to F26 and F39), over many
+// numbers. A failing test names the number.
+
+priv fn on_floor(d: Dungeon, x: i32, y: i32, r: i32) -> bool {
+    let held = push_out(d.tiles.view_of(), Vec2 { x: x, y: y }, r)
+    held.x == x && held.y == y
+}
+
+// Every floor tile can be walked to from the first lamp, the lamps are on floor
+// and the last is under a minute of running away.
+priv fn sound_place(w: World) -> bool {
+    let rooms = w.dungeon.rooms.len()
+    if rooms < 5 || rooms > 7 { return false }
+    let start = w.dungeon.lamps[0]
+    let field = Field.none()
+    flood(w.dungeon.tiles.view_of(), mut field, tile_of(start.x, start.y))
+    for i in 0..w.dungeon.tiles.len() {
+        if w.dungeon.tiles[i] == FLOOR && !reached(field, i) { return false }
+    }
+    for lamp in w.dungeon.lamps {
+        if !on_floor(w.dungeon, lamp.x, lamp.y, HERO_RADIUS) { return false }
+    }
+    let end = w.dungeon.lamps[w.dungeon.lamps.len() - 1]
+    let cost = field.cost[tile_of(end.x, end.y)]
+    let far = clamp_i32(cost.to_u64().to_i64(), 0, 100000) * UNIT / 2
+    far / RUN_SPEED < 3600
+}
+
+// The wall lines between cells are shut or open at least three tiles together.
+priv fn wide_passages(w: World) -> bool {
+    for line in 1..4i32 {
+        for cell in 0..CELLS {
+            for across in 0..2i32 {
+                let open: i32 = 0
+                let longest: i32 = 0
+                for k in (cell * CELL_TILES + 1)..(cell * CELL_TILES + 10) {
+                    let wall = if across == 0 {
+                        solid(w.dungeon.tiles.view_of(), line * CELL_TILES, k)
+                    } else {
+                        solid(w.dungeon.tiles.view_of(), k, line * CELL_TILES)
+                    }
+                    open = if wall { 0 } else { open + 1 }
+                    if open > longest { longest = open }
+                }
+                if longest > 0 && longest < 3 { return false }
+            }
+        }
+    }
+    true
+}
+
+priv fn sound_packs(w: World) -> bool {
+    let start = w.dungeon.lamps[0]
+    let hall = w.dungeon.lamps[2].room
+    let in_hall: u32 = 0
+    for i in 0..w.enemies.len() {
+        let e = w.enemies[i]
+        let home = home_of(w.dungeon, e.id)
+        if e.awake || home.room == 0 { return false }
+        if length(e.x - start.x, e.y - start.y) < CLEAR_OF_BOB { return false }
+        if !on_floor(w.dungeon, e.x, e.y, enemy_radius(e.kind)) { return false }
+        if home.room == hall { in_hall += 1 }
+    }
+    in_hall >= 100 && w.enemies.len() <= MAX_ENEMIES.to_u64() && w.enemies.len() >= 140
+        && w.dungeon.homes.len() == w.enemies.len()
+}
+
+test "numbers 1 to 1,000 make sound places" {
+    let failed: u32 = 0
+    for number in 1..1001u32 {
+        let w = start_dungeon(1, number)
+        if failed == 0 && !(sound_place(w) && sound_packs(w) && wide_passages(w)) { failed = number }
+    }
+    assert failed == 0
+}
+
+test "the same number gives the same place and others give others" {
+    let prints: Vec<u64> = []
+    for number in 1..1001u32 {
+        prints.push(tiles_print(start_dungeon(1, number).dungeon))
+    }
+    for a in 0..20u64 {
+        for b in (a + 1)..20u64 {
+            assert prints[a] != prints[b]
+        }
+    }
+    prints.sort()
+    let distinct: u32 = 1
+    for i in 1..prints.len() {
+        if prints[i] != prints[i - 1] { distinct += 1 }
+    }
+    assert distinct >= 990
+    let once = start_dungeon(1, 7)
+    let again = start_dungeon(1, 7)
+    assert place_print(once.dungeon) == place_print(again.dungeon)
+    assert fingerprint(once) == fingerprint(again)
+}
+
+test "another run of one number has the same place and other chances" {
+    let a = start_dungeon_loot(1, 7)
+    let b = start_dungeon_loot(2, 7)
+    assert place_print(a.dungeon) == place_print(b.dungeon)
+    assert a.rng_fight.state != b.rng_fight.state
+    assert a.loot.rng.state != b.loot.rng.state
+    assert fingerprint(a) != fingerprint(b)
+}
+
+test "a number outside 1 to 999,999 is clamped into it" {
+    assert dungeon_number(0) == 1
+    assert dungeon_number(1000000) == 999999
+    assert dungeon_number(999999) == 999999
+    assert start_dungeon(1, 0).dungeon.number == 1
+    assert start_dungeon(1, 1000000).dungeon.number == 999999
+    assert place_print(start_dungeon(1, 0).dungeon) == place_print(start_dungeon(1, 1).dungeon)
+}
+
+test "the arena holds no dungeon" {
+    assert start_arena(1).dungeon.number == 0
+    assert start_loot(1).dungeon.tiles.is_empty()
+}
+
+test "packs sleep until Bob comes near, and the hall wakes whole" {
+    let w = start_dungeon(1, 1)
+    idle(mut w, 120)
+    for e in w.enemies {
+        assert !e.awake
+    }
+    let hall = w.dungeon.lamps[2].room
+    let first: u64 = 0
+    for i in 0..w.enemies.len() {
+        if home_of(w.dungeon, w.enemies[i].id).room == hall { first = i }
+    }
+    hit_enemy(mut w, first, 1)
+    for e in w.enemies {
+        assert e.awake == (home_of(w.dungeon, e.id).room == hall)
+    }
+}
+
+// Takes the living of one room out of the world.
+priv fn empty_room(mut w: World, room: u32) {
+    for i in 0..w.enemies.len() {
+        if home_of(w.dungeon, w.enemies[i].id).room == room { w.enemies[i].life = 0 }
+    }
+    remove_fallen(mut w)
+}
+
+priv fn stand_at(mut w: World, lamp: u64) {
+    let at = w.dungeon.lamps[lamp]
+    w.players[0].x = at.x
+    w.players[0].y = at.y
+    w.players[0].goal_x = at.x
+    w.players[0].goal_y = at.y
+}
+
+test "a lamp lights only when its room is empty, fills life and the last one finishes" {
+    let w = start_dungeon(1, 3)
+    w.players[0].life = 40
+    stand_at(mut w, 1)
+    w.players[0].unharmed = 1000
+    idle(mut w, 1)
+    assert !w.dungeon.lamps[1].lit
+    empty_room(mut w, w.dungeon.lamps[1].room)
+    idle(mut w, 1)
+    assert w.dungeon.lamps[1].lit
+    assert w.dungeon.last == 1
+    assert w.players[0].life == HERO_LIFE
+    assert !w.dungeon.finished
+    empty_room(mut w, w.dungeon.lamps[2].room)
+    stand_at(mut w, 2)
+    idle(mut w, 1)
+    assert w.dungeon.finished
+    assert w.dungeon.done_at == w.tick - 1
+}
+
+// Strikes the whole room down and runs the tick that takes them off.
+priv fn kill_room(mut w: World, room: u32) {
+    for i in 0..w.enemies.len() {
+        if home_of(w.dungeon, w.enemies[i].id).room == room { hit_enemy(mut w, i, 100000) }
+    }
+    idle(mut w, 1)
+}
+
+test "the last of the side room and of the hall drop a find" {
+    let side: u32 = 0
+    let hall: u32 = 0
+    for number in 1..21u32 {
+        let w = start_dungeon_loot(number.to_u64(), number)
+        w.players[0].unharmed = 1000
+        let rooms = w.dungeon.rooms.len()
+        let serial = w.loot.next_serial
+        kill_room(mut w, clamp_i32(rooms.to_i64(), 1, 15).to_u32() - 1)
+        if w.loot.next_serial > serial { side += 1 }
+        let before = w.loot.next_serial
+        kill_room(mut w, w.dungeon.lamps[2].room)
+        if w.loot.next_serial > before { hall += 1 }
+    }
+    assert side == 20
+    assert hall >= 19
+}
+
+test "no find lands in a wall" {
+    let w = start_dungeon_loot(1, 2)
+    let at = lay(mut w, WHETSTONE, 3, 0, 0)
+    if lying_at(w.loot, at) is .Some(spot) {
+        assert on_floor(w.dungeon, spot.x, spot.y, HERO_RADIUS)
+    } else {
+        assert false
+    }
+}

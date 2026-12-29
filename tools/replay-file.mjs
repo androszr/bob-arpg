@@ -35,9 +35,10 @@ function parsed(text) {
 export function readRecording(text) {
   const file = parsed(text);
   known(file.format);
-  const got = { name: '', content: FIRST_CONTENT, heap: false, inputs: [], expect: [], ...file };
+  const got = { name: '', content: FIRST_CONTENT, heap: false, dungeon: 0, inputs: [], expect: [], ...file };
   got.seed = u64(got.seed, 'seed');
-  for (const key of ['ticks', 'bodies']) {
+  // The dungeon's number; 0, or left out, is no dungeon.
+  for (const key of ['ticks', 'bodies', 'dungeon']) {
     if (!isU32(got[key])) throw new Error(`${key} is not a whole number`);
   }
   if (!Array.isArray(got.inputs)) throw new Error('inputs is not a list');

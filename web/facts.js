@@ -18,6 +18,24 @@ export const FACT_SOUND = 11;
 export const FACT_IN_VIEW = 12;
 export const FACT_FIND_DROPPED = 13;
 export const FACT_FIND_COLLECTED = 14;
+export const FACT_DUNGEON_NUMBER = 15;
+export const FACT_DUNGEON_STARTED = 16;
+export const FACT_FELL_ROOM = 17;
+export const FACT_FELL_NEAR = 18;
+export const FACT_HERO_FELL = 19;
+export const FACT_HERO_RETURNED = 20;
+export const FACT_END_FALLS = 21;
+export const FACT_END_KILLS = 22;
+export const FACT_END_FINDS = 23;
+export const FACT_DUNGEON_FINISHED = 24;
+
+const STARTED = ['opened', 'next', 'again'];
+// The dungeon now shown, and what was said about it for the next event.
+const dungeon = {
+  number: 0, room: 0, near: 0, falls: 0, kills: 0, finds: 0,
+};
+// Ticks as milliseconds, at 60 a second.
+const tickMs = (ticks) => Math.round((ticks * 1000) / 60);
 
 const RARITIES = ['pebble', 'shell', 'pearl'];
 // A find's fact as Blood packs it (find_fact, src/web/treasure.blood).
@@ -33,7 +51,7 @@ const runMs = () => (run ? Math.round(((run.ticks - run.from.ticks) * 1000) / 60
 // A picture slower than this, in milliseconds, is counted as slow.
 const SLOW = 18;
 
-const PLACES = { 1: 'arena' };
+const PLACES = { 1: 'arena', 2: 'dungeon' };
 // The run now being played: its ticks and counts, as Blood last said them.
 let run = null;
 const none = () => ({
@@ -99,9 +117,48 @@ export function factFound(code, value, ms) {
       if (run?.fallen) {
         track("hero_revived", { wait_ms: Math.round((value * 1000) / 60) });
         run.fallen = false;
-        resume();
+        // He may fall on the tick the last lamp lights: that run is over.
+        if (!run.finished) resume();
       }
       break;
+    case FACT_DUNGEON_NUMBER:
+      dungeon.number = value;
+      break;
+    case FACT_DUNGEON_STARTED:
+      track("dungeon_started", { dungeon_number: dungeon.number, started_by: STARTED[value] ?? 'opened' });
+      break;
+    case FACT_FELL_ROOM:
+      dungeon.room = value;
+      break;
+    case FACT_FELL_NEAR:
+      dungeon.near = value;
+      break;
+    case FACT_HERO_FELL:
+      track("hero_fell", {
+        dungeon_number: dungeon.number, room_index: dungeon.room, run_ms: tickMs(value), enemies_near: dungeon.near,
+      });
+      break;
+    case FACT_HERO_RETURNED:
+      track("hero_returned", { return_ms: tickMs(value) });
+      break;
+    case FACT_END_FALLS:
+      dungeon.falls = value;
+      break;
+    case FACT_END_KILLS:
+      dungeon.kills = value;
+      break;
+    case FACT_END_FINDS:
+      dungeon.finds = value;
+      break;
+    case FACT_DUNGEON_FINISHED: {
+      const { number, falls, kills, finds } = dungeon;
+      track("dungeon_finished", {
+        dungeon_number: number, duration_ms: tickMs(value), falls, kills, finds,
+      });
+      ended('finished');
+      if (run) run.finished = true;
+      break;
+    }
     default:
       break;
   }
@@ -179,7 +236,7 @@ export function runEnded() {
 // The page came back from the back/forward cache. While Bob is down the next
 // run starts when he stands again.
 export function runResumed() {
-  if (!run || !run.ended || run.fallen) return;
+  if (!run || !run.ended || run.fallen || run.finished) return;
   resume();
 }
 

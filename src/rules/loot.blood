@@ -99,6 +99,8 @@ pub fn Loot.new(seed: u64) -> Loot {
 pub fn loot_on(mut world: World) {
     world.loot = Loot.new(world.seed)
     world.loot.on = true
+    // In a dungeon the finds are the run's and the number's.
+    if world.dungeon.number > 0 { world.loot.rng = run_stream(world.seed, world.dungeon.number, 3) }
 }
 
 pub fn loot_every(mut world: World) {
@@ -265,7 +267,7 @@ pub fn drop_roll(mut loot: Loot, fallen: Fallen) -> Drop {
 /// Puts a find on the ground at (x, y), inside the arena and clear of the posts.
 /// Past the most, the oldest of the lowest rank goes. Answers its serial.
 pub fn lay(mut world: World, no: u32, roll: i32, x: i32, y: i32) -> u32 {
-    let spot = free_spot(x, y, world.posts.view_of())
+    let spot = free_spot_in(world.dungeon, x, y, world.posts.view_of())
     let serial = world.loot.next_serial
     world.loot.next_serial += 1
     world.loot.ground.push(Lying { serial: serial, no: no, roll: roll, x: spot.x, y: spot.y, passed_over: false })
@@ -316,7 +318,7 @@ priv fn within(world: World) -> Option<u64> {
     }
     for i in 0..world.loot.ground.len() {
         let f = world.loot.ground[i]
-        if length(f.x - p.x, f.y - p.y) > TAKE_REACH { continue }
+        if length(f.x - p.x, f.y - p.y) > TAKE_REACH || !sees(world.dungeon, p.x, p.y, f.x, f.y) { continue }
         if f.serial == world.loot.wanted { return .Some(i) }
         let place = find_place(f.no)
         if place == asked || f.passed_over { continue }
@@ -340,6 +342,18 @@ pub fn lying_at(loot: Loot, serial: u32) -> Option<Vec2> {
     .None
 }
 
+// In a dungeon, the kind of the room whose last enemy the fallen at `i` is;
+// ROOM_START, which holds none, otherwise.
+priv fn last_of(world: World, i: u64) -> u32 {
+    if world.dungeon.number == 0 { return ROOM_START }
+    let room = home_of(world.dungeon, world.enemies[i].id).room
+    for j in 0..world.enemies.len() {
+        let other = world.enemies[j]
+        if (other.life > 0 || j > i) && home_of(world.dungeon, other.id).room == room { return ROOM_START }
+    }
+    world.dungeon.rooms[room.to_u64()].kind
+}
+
 /// The last step of a tick: what the fallen drop, enemies in the order of their
 /// numbers, and then what Bob's tongue takes.
 pub fn finds(mut world: World) {
@@ -347,7 +361,10 @@ pub fn finds(mut world: World) {
     for i in 0..world.enemies.len() {
         let e = world.enemies[i]
         if e.life > 0 { continue }
-        let got = drop_roll(mut world.loot, Fallen { kind: e.kind, champion: false, last_side: false, last_hall: false })
+        let kind = last_of(world, i)
+        let got = drop_roll(mut world.loot, Fallen {
+            kind: e.kind, champion: false, last_side: kind == ROOM_SIDE, last_hall: kind == ROOM_HALL,
+        })
         if got.no == 0 { continue }
         let serial = lay(mut world, got.no, got.roll, e.x, e.y)
         if lying_at(world.loot, serial) is .Some(at) {

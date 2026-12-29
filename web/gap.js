@@ -67,7 +67,11 @@ export function readText(bytes) {
 export const newRecord = () => ({ head: '', inputs: [], marks: [], end: '', until: 0 });
 
 export function keepRecord(kept, { stream, text }) {
-  if (stream === 0) kept.head = text;
+  if (stream === 0) {
+    // Another head starts another run: the next dungeon, or a recording played.
+    if (kept.head) Object.assign(kept, newRecord());
+    kept.head = text;
+  }
   else if (stream === 1) kept.inputs.push(text);
   else if (stream === 2) kept.marks.push(text);
   else if (stream === 3) kept.end = text;

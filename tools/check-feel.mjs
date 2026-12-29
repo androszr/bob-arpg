@@ -251,7 +251,7 @@ async function feedback(base) {
   mkdirSync(out, { recursive: true });
   const chrome = await startChrome();
   try {
-    await open(chrome, base);
+    await open(chrome, base, '?arena=1');
     await chrome.run('(window.game.stop(), window.game.setSize(1280, 800), window.clockMs = 0, window.game.draw(0))');
     // One picture, or `n`; answers the last read-out.
     const draw = async (n = 1) => decode(await chrome.run(`(() => {
@@ -451,7 +451,7 @@ async function events(base) {
       if (method === 'Network.webSocketCreated') asked.push(params.url);
     });
     await chrome.send('Network.enable');
-    await open(chrome, base);
+    await open(chrome, base, '?arena=1');
     await wait(800);
     await click(chrome, 700, 300);
     await wait(800);

@@ -69,6 +69,28 @@ pub const FACT_IN_VIEW: u32 = 12
 /// A find landed, and Bob took one (find_fact).
 pub const FACT_FIND_DROPPED: u32 = 13
 pub const FACT_FIND_COLLECTED: u32 = 14
+/// A dungeon run: its number, then how it began (0 opened, 1 the next one, 2 the
+/// same again).
+pub const FACT_DUNGEON_NUMBER: u32 = 15
+pub const FACT_DUNGEON_STARTED: u32 = 16
+/// He fell: the room's place in the list, the enemies within 5 m, then the run's
+/// ticks. And he is in control again: the ticks since the blow.
+pub const FACT_FELL_ROOM: u32 = 17
+pub const FACT_FELL_NEAR: u32 = 18
+pub const FACT_HERO_FELL: u32 = 19
+pub const FACT_HERO_RETURNED: u32 = 20
+/// The last lamp lit: falls, kills and finds, then the run's ticks.
+pub const FACT_END_FALLS: u32 = 21
+pub const FACT_END_KILLS: u32 = 22
+pub const FACT_END_FINDS: u32 = 23
+pub const FACT_DUNGEON_FINISHED: u32 = 24
+
+pub const STARTED_OPENED: u32 = 0
+pub const STARTED_NEXT: u32 = 1
+pub const STARTED_AGAIN: u32 = 2
+
+// How near an enemy counts as round him when he falls, in the rules' units.
+priv const NEAR_A_FALL: i32 = 5120
 
 priv const CANVAS: u32 = 0
 priv const SCENE: u32 = 1
@@ -178,6 +200,7 @@ pub struct Scene {
     pub said_line: str
     pub said_list: str
     pub said_labels: str
+    pub said_end: str
     /// Finds' facts not yet told, and enemies struck by a line of ink so far.
     pub found: Vec<Told>
     pub waked: u32
@@ -203,6 +226,19 @@ pub struct Scene {
     pub rose: bool
     /// For the picture checks: 1 leaves out the fight, 2 his outline as well.
     pub show: u32
+    /// The dungeon's meshes; the finds taken in it; the tick of the last fall;
+    /// and whether the next frame starts a new recording.
+    pub place_corners: PlaceCorners
+    pub taken: u32
+    /// The kills and finds of the finished dungeon, as they stood at its end.
+    pub end_kills: u32
+    pub end_finds: u32
+    pub fell_at: u32
+    pub new_head: bool
+    /// A recording played back in the picture, for tools/check-dungeon.mjs.
+    pub script: rules.Recording
+    pub scripted: bool
+    pub script_next: u64
 }
 
 /// A scene: the arena with Bob when `play`, else a crowd of `bodies` walking to
@@ -250,10 +286,11 @@ pub fn open_scene(seed: u64, bodies: u32, freeze: i32, reverse: bool, glow: bool
         mark_age: 1.0, move_orders: 0, dashes: 0, asked: [], kept: move kept,
         new_inputs: [], new_marks: move new_marks, foe_corners: FoeCorners.none(), find_corners: FindCorners.none(),
         line: "", line_age: LINE_SECONDS, tongue_x: 0.0, tongue_z: 0.0, tongue_age: TONGUE_SECONDS,
-        said_line: "", said_list: "", said_labels: "", found: [], waked: 0, feel: Feel.new(),
+        said_line: "", said_list: "", said_labels: "", said_end: "", found: [], waked: 0, feel: Feel.new(),
         voices: Voices.new(), starts: 0, toggled: false,
         ring_x: 0.0, ring_z: 0.0, ring_reach: 0.0, ring_age: 10.0, refused_age: 10.0, kills: 0, sweeps: 0,
-        flares: 0, downs: 0, fell: false, rose: false, show: 0,
+        flares: 0, downs: 0, fell: false, rose: false, show: 0, place_corners: PlaceCorners.none(), taken: 0, end_kills: 0, end_finds: 0,
+        fell_at: 0, new_head: false, script: rules.Recording.empty(), scripted: false, script_next: 0,
     }
 }
 
@@ -277,6 +314,103 @@ pub fn Scene.worn_from_start(mut s: Scene, no: u32) {
     s.new_marks.clear()
 }
 
+// Puts `world` in the place of the run now being shown: the counts, the
+// effects and the recording start again. The meshes and the sound stay.
+priv fn begin_run(mut s: Scene, move world: rules.World, head: str) {
+    s.world = move world
+    s.seed = s.world.seed
+    s.due.clear()
+    s.asked.clear()
+    s.prepared = false
+    s.controls = Controls.new()
+    let calm = s.feel.calm
+    s.feel = Feel.new()
+    s.feel.calm = calm
+    s.kept = Kept.new()
+    s.kept.head = head.clone()
+    s.new_inputs.clear()
+    s.new_marks.clear()
+    let first = mark_line(0, rules.fingerprint(s.world))
+    s.kept.marks.push(first.clone())
+    s.kept.end = first.clone()
+    s.new_marks.push(first)
+    let hero = s.world.players[0]
+    s.camera = Camera.at(metres(hero.x), metres(hero.y))
+    s.pose.x = metres(hero.x)
+    s.pose.z = metres(hero.y)
+    s.mark_age = 1.0
+    s.line = ""
+    s.line_age = LINE_SECONDS
+    s.tongue_age = TONGUE_SECONDS
+    s.ring_age = 10.0
+    s.refused_age = 10.0
+    s.found.clear()
+    s.move_orders = 0
+    s.dashes = 0
+    s.kills = 0
+    s.sweeps = 0
+    s.flares = 0
+    s.downs = 0
+    s.waked = 0
+    s.taken = 0
+    s.end_kills = 0
+    s.end_finds = 0
+    s.fell = false
+    s.rose = false
+    s.scripted = false
+}
+
+/// The dungeon of `number`, before the first picture: with the find `worn` when
+/// that is not 0, or filled for the measurement.
+pub fn Scene.open_dungeon(mut s: Scene, number: u32, worn: u32, measure: bool) {
+    if !s.play || s.frozen || s.made { return }
+    let held = rules.dungeon_number(number.to_u64())
+    let world = if measure {
+        rules.start_dungeon_measure(s.seed, held)
+    } else {
+        rules.start_dungeon_worn(s.seed, held, worn)
+    }
+    // A run with a find worn from the start, or a measurement, is not one the
+    // reader plays.
+    let head = if measure || worn != 0 { head_line(s.seed, "measure", true) } else { dungeon_head(s.seed, held) }
+    begin_run(mut s, move world, head)
+}
+
+// After a finished dungeon: the next number or the same one, from its start and
+// without finds. The run's seed is the app's to choose.
+priv fn go_on(mut s: Scene, started_by: u32) {
+    let number = s.world.dungeon.number
+    if started_by == STARTED_NEXT {
+        number = if number >= rules.MOST_NUMBER { 1 } else { number + 1 }
+    }
+    let seed = s.seed + 1
+    begin_run(mut s, rules.start_dungeon_loot(seed, number), dungeon_head(seed, number))
+    s.new_head = true
+    s.found.push(Told { code: FACT_RUN_STARTED, value: 2 })
+    s.found.push(Told { code: FACT_DUNGEON_NUMBER, value: number })
+    s.found.push(Told { code: FACT_DUNGEON_STARTED, value: started_by })
+}
+
+/// Plays a recording of a dungeon in the picture, from its first tick, in place
+/// of the pointer and keys. Answers whether it could.
+pub fn Scene.play_back(mut s: Scene, bytes: [u8]) -> bool {
+    if !s.play || s.frozen { return false }
+    let file = rules.read(bytes) catch { rules.ReplayError { .. } => return false }
+    if file.dungeon == 0 { return false }
+    let world = rules.begin(file) catch { rules.ReplayError { .. } => return false }
+    let seed = world.seed
+    let number = world.dungeon.number
+    begin_run(mut s, move world, dungeon_head(seed, number))
+    s.new_head = true
+    s.script = move file
+    s.scripted = true
+    s.script_next = 0
+    s.found.push(Told { code: FACT_RUN_STARTED, value: 2 })
+    s.found.push(Told { code: FACT_DUNGEON_NUMBER, value: number })
+    s.found.push(Told { code: FACT_DUNGEON_STARTED, value: STARTED_OPENED })
+    true
+}
+
 /// A pointer or key event (input.blood).
 pub fn Scene.input(mut s: Scene, kind: u32, x: f32, y: f32) {
     if !s.play { return }
@@ -286,6 +420,12 @@ pub fn Scene.input(mut s: Scene, kind: u32, x: f32, y: f32) {
     }
     if kind == INPUT_CALM {
         s.feel.calm = x >= 1.0
+        return
+    }
+    if kind == INPUT_NEXT || kind == INPUT_AGAIN {
+        if s.world.dungeon.number > 0 && s.world.dungeon.finished {
+            go_on(mut s, if kind == INPUT_NEXT { STARTED_NEXT } else { STARTED_AGAIN })
+        }
         return
     }
     // A press or a key is what lets a page make sound.
@@ -320,6 +460,14 @@ priv fn record_input(mut s: Scene, tick: u32, order: rules.Order) {
 // What the tick `tick` will be told. `hero` is Bob before the picture's ticks.
 priv fn ask_tick(mut s: Scene, tick: u32, hero: rules.Player) {
     let orders: Vec<rules.Order> = []
+    if s.scripted {
+        s.script_next = rules.orders_at(s.script, tick, s.script_next, mut orders)
+        for order in orders {
+            record_input(mut s, tick, order)
+            s.due.push(Due { tick: tick, order: order })
+        }
+        return
+    }
     let clicked = s.controls.clicked
     let picked = if clicked { foe_at(s.world.enemies.view_of(), s.screen, s.controls.click) } else { 0 }
     let found = if clicked { find_at(s.world.loot.ground.view_of(), s.screen, s.controls.click) } else { 0 }
@@ -373,6 +521,10 @@ priv fn plan(mut s: Scene, now_ms: f64) {
 pub fn Scene.prepare(mut s: Scene, now_ms: f64) -> Vec<u8> {
     plan(mut s, now_ms)
     let frame = Frame.new()
+    if s.new_head {
+        frame.add_record(RECORD_HEAD, s.kept.head)
+        s.new_head = false
+    }
     for line in s.new_inputs {
         frame.add_record(RECORD_INPUT, line)
     }
@@ -442,6 +594,7 @@ priv fn take_events(mut s: Scene) {
             s.found.push(Told { code: FACT_FIND_DROPPED, value: find_fact(e.a.to_u32(), held) })
         }
         if e.kind == rules.PICKED {
+            s.taken += 1
             s.found.push(Told { code: FACT_FIND_COLLECTED, value: find_fact(e.a.to_u32(), held) })
             s.line = taken_line(e.a.to_u32())
             s.line_age = 0.0
@@ -469,6 +622,19 @@ priv fn take_events(mut s: Scene) {
         if e.kind == rules.FELL {
             s.downs += 1
             s.fell = true
+            s.fell_at = s.world.tick
+            if s.world.dungeon.number > 0 { tell_fall(mut s, e.x, e.y) }
+        }
+        if e.kind == rules.BACK && s.world.dungeon.number > 0 {
+            s.found.push(Told { code: FACT_HERO_RETURNED, value: s.world.tick - s.fell_at })
+        }
+        if e.kind == rules.DONE {
+            s.end_kills = s.kills
+            s.end_finds = s.taken
+            s.found.push(Told { code: FACT_END_FALLS, value: s.world.dungeon.falls })
+            s.found.push(Told { code: FACT_END_KILLS, value: s.kills })
+            s.found.push(Told { code: FACT_END_FINDS, value: s.taken })
+            s.found.push(Told { code: FACT_DUNGEON_FINISHED, value: s.world.dungeon.done_at })
         }
         if e.kind == rules.ROSE {
             s.rose = true
@@ -476,6 +642,30 @@ priv fn take_events(mut s: Scene) {
             s.tongue_age = TONGUE_SECONDS
         }
     }
+}
+
+// Where he fell and how many stood round him.
+priv fn tell_fall(mut s: Scene, x: i32, y: i32) {
+    let near: u32 = 0
+    for e in s.world.enemies {
+        let dx = e.x - x
+        let dy = e.y - y
+        if dx >= -NEAR_A_FALL && dx <= NEAR_A_FALL && dy >= -NEAR_A_FALL && dy <= NEAR_A_FALL
+            && dx * dx + dy * dy <= NEAR_A_FALL * NEAR_A_FALL { near += 1 }
+    }
+    let room: u32 = 0
+    let tx = x / rules.UNIT
+    let ty = y / rules.UNIT
+    for i in 0..s.world.dungeon.rooms.len() {
+        let r = s.world.dungeon.rooms[i]
+        if tx >= r.cx * rules.CELL_TILES && tx < (r.cx + r.wide) * rules.CELL_TILES
+            && ty >= r.cy * rules.CELL_TILES && ty < (r.cy + r.wide) * rules.CELL_TILES {
+            room = rules.clamp_i32(i.to_i64(), 0, 15).to_u32()
+        }
+    }
+    s.found.push(Told { code: FACT_FELL_ROOM, value: room })
+    s.found.push(Told { code: FACT_FELL_NEAR, value: near })
+    s.found.push(Told { code: FACT_HERO_FELL, value: s.world.tick })
 }
 
 // The effects run on by the picture's time, and end.
@@ -827,6 +1017,7 @@ pub fn Scene.picture(mut s: Scene, now_ms: f64, css_w: f32, css_h: f32, dpr: f32
         if s.play {
             s.foe_corners = make_foes(mut first, s.corners.ant)
             s.find_corners = make_finds(mut first)
+            s.place_corners = make_place(mut first)
         }
     }
     frame.add_kit(first)
@@ -871,10 +1062,15 @@ pub fn Scene.picture(mut s: Scene, now_ms: f64, css_w: f32, css_h: f32, dpr: f32
     draw(mut k, GROUND_MESH, GROUND_PLACES, corners.ground, 1)
     draw(mut k, ANT_MESH, ANT_PLACES, corners.ant, count.to_u32())
     if s.play {
-        let at_posts = stone_places(s.world)
-        if first_picture { upload(mut k, STONE_PLACES, at_posts.view_of(), false) }
-        draw(mut k, STONE_MESH, STONE_PLACES, corners.stone, s.world.posts.len().to_u32())
-        draw(mut k, EDGE_MESH, GROUND_PLACES, corners.edge, 1)
+        // A page shows the arena or dungeons, never one and then the other.
+        if s.world.dungeon.number == 0 {
+            let at_posts = stone_places(s.world)
+            if first_picture { upload(mut k, STONE_PLACES, at_posts.view_of(), false) }
+            draw(mut k, STONE_MESH, STONE_PLACES, corners.stone, s.world.posts.len().to_u32())
+            draw(mut k, EDGE_MESH, GROUND_PLACES, corners.edge, 1)
+        } else {
+            draw_place(mut k, s, centre.x, centre.z)
+        }
         if s.show == 0 {
             let under_pointer = if s.controls.seen {
                 foe_at(s.world.enemies.view_of(), s.screen, s.controls.pointer)
@@ -940,8 +1136,13 @@ pub fn Scene.picture(mut s: Scene, now_ms: f64, css_w: f32, css_h: f32, dpr: f32
     if first_picture {
         frame.add_fact(FACT_FIRST_PICTURE, count.to_u32())
         if s.play {
-            frame.add_fact(FACT_RUN_STARTED, 1)
+            let number = s.world.dungeon.number
+            frame.add_fact(FACT_RUN_STARTED, if number == 0 { 1 } else { 2 })
             frame.add_record(RECORD_HEAD, s.kept.head)
+            if number > 0 {
+                frame.add_fact(FACT_DUNGEON_NUMBER, number)
+                frame.add_fact(FACT_DUNGEON_STARTED, STARTED_OPENED)
+            }
         }
     }
     if s.play {
@@ -982,6 +1183,16 @@ priv fn words(mut s: Scene, mut frame: Frame) {
     if list != s.said_list {
         frame.add_text(1, list)
         s.said_list = list.clone()
+    }
+    let ended: str = if s.world.dungeon.finished {
+        let d = s.world.dungeon.number
+        summary(d, s.world.dungeon.done_at, s.world.dungeon.falls, s.end_kills, s.end_finds)
+    } else {
+        ""
+    }
+    if ended != s.said_end {
+        frame.add_text(3, ended)
+        s.said_end = ended.clone()
     }
     let labels = name_labels(s.world.loot.ground.view_of(), s.screen, s.pose.x, s.pose.z)
     if labels != s.said_labels {
@@ -1113,5 +1324,20 @@ pub fn Scene.state(s: Scene) -> Vec<f64> {
     }
     out.push(s.world.loot.wakes.len().to_f64())
     out.push(s.waked.to_f64())
+    // The dungeon, all 0 in the arena: number, finished, lamps lit, falls, the
+    // place's fingerprint as two halves and the tick it was finished.
+    let d = s.world.dungeon.number
+    out.push(d.to_f64())
+    out.push(if s.world.dungeon.finished { 1.0 } else { 0.0 })
+    let lit: u32 = 0
+    for lamp in s.world.dungeon.lamps {
+        if lamp.lit { lit += 1 }
+    }
+    out.push(lit.to_f64())
+    out.push(s.world.dungeon.falls.to_f64())
+    let place: u64 = if d == 0 { 0 } else { rules.place_print(s.world.dungeon) }
+    out.push((place % 4294967296).to_f64())
+    out.push((place / 4294967296).to_f64())
+    out.push(s.world.dungeon.done_at.to_f64())
     out
 }

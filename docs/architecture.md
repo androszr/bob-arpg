@@ -91,11 +91,16 @@ the screen and step 08 builds it. Nothing else on screen is green.
 | Drawing and app | `src/web/`, package `game` | picture, choice of sound, on-picture text, menus, storage, turning a pointer position into a place on the ground | change the rules' state except by handing inputs to a tick |
 | Loader | `web/` | starts the browser file; carries graphics, sound, input, storage and counting calls | make any game decision |
 
+A dungeon is part of the world (`rules.World.dungeon`, `src/rules/dungeon.blood`):
+its tiles, rooms, lamps and where each enemy started. Ways round walls are in
+`src/rules/way.blood`. `src/web/place.blood` draws the walls and lamps and writes
+the words at the end.
+
 The rules package's public surface is five kinds of call:
 
 | Kind | Today |
 |---|---|
-| start | `rules.start_arena` and `rules.start_quiet` (no packs); `rules.start` and `rules.start_heap` for a crowd with no player; `rules.start_run`, `rules.start_swing` and `rules.start_pack` for the trial scenes |
+| start | `rules.start_arena` and `rules.start_quiet` (no packs); `rules.start` and `rules.start_heap` for a crowd with no player; `rules.start_run`, `rules.start_swing` and `rules.start_pack` for the trial scenes; `rules.start_dungeon_loot`, `rules.start_dungeon_worn` and `rules.start_dungeon_measure` for a dungeon |
 | step | `rules.step` with a list of `rules.Order` |
 | view | reading the public fields of `rules.World` without changing them |
 | save and load | not built |
@@ -122,7 +127,9 @@ Where today's code differs:
   (case R10).
 - There is no sound or save code yet.
 - The page with `?bodies=` or `?freeze=` shows the picture checks' crowd of ants,
-  which walks to the middle; without them it shows Bob in the arena.
+  which walks to the middle. `?arena=1` (also `?quiet=1`, `?measure=1` and
+  `?worn=`) shows Bob in the arena; otherwise the page shows a dungeon,
+  `?dungeon=<number>`, or number 1.
 
 The loader passes pointer and keys to `scene_input` and calls `scene_ask`
 before `scene_frame`; `scene_state` is read only

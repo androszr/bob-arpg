@@ -137,11 +137,11 @@ function playNatively(path) {
 async function crowdRecordings() {
   let names;
   try {
-    names = readdirSync(options.crowd).filter((n) => /^(crowd|move|fight|loot)-.*\.json$/.test(n)).sort();
+    names = readdirSync(options.crowd).filter((n) => /^(crowd|move|fight|loot|dungeon)-.*\.json$/.test(n)).sort();
   } catch (error) {
     stop(`cannot read ${options.crowd}: ${error.message}`);
   }
-  if (names.length === 0) stop(`no recordings (crowd-*, move-*, fight-*, loot-*.json) in ${options.crowd}`);
+  if (names.length === 0) stop(`no recordings (crowd-*, move-*, fight-*, loot-*, dungeon-*.json) in ${options.crowd}`);
 
   let different = 0;
   for (const name of names) {

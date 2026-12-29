@@ -1,0 +1,161 @@
+namespace game
+
+// A dungeon as it is shown: the walls near the camera, those that would hide
+// Bob or what is near him sunk low, the three lamps, and the words at its end.
+// Only the picture: the walls are the rules' own tiles.
+
+priv const WALL_MESH: u32 = 56
+priv const WALL_PLACES: u32 = 57
+priv const LIT_MESH: u32 = 58
+priv const LIT_PLACES: u32 = 59
+priv const DARK_MESH: u32 = 60
+priv const DARK_PLACES: u32 = 61
+/// A stone face, hatched by the shader.
+pub const KIND_WALL: f32 = -3.0
+
+/// How high a wall stands, and how high it is left when it would hide a fight.
+pub const WALL_HIGH: f32 = 1.4
+pub const WALL_LOW: f32 = 0.2
+/// Walls farther than this from where the camera looks are not drawn.
+pub const WALLS_WITHIN: f32 = 22.0
+/// Walls on the camera's side of Bob and this near him sink.
+pub const SINK_WITHIN: f32 = 6.5
+
+priv const MOST_WALLS: u64 = 1600
+// The height of a lit lamp's column of light.
+priv const COLUMN_TOP: f32 = 6.0
+priv const LAMP_BEHIND: f32 = 1.2
+
+/// How many corners each mesh here has.
+@derive(Copy)
+pub struct PlaceCorners {
+    pub wall: u32
+    pub lit: u32
+    pub dark: u32
+}
+
+pub fn PlaceCorners.none() -> PlaceCorners {
+    PlaceCorners { wall: 0, lit: 0, dark: 0 }
+}
+
+// One tile of wall, its foot at the middle of the tile.
+priv fn wall_mesh() -> Mesh {
+    let m = Mesh.empty()
+    slab(mut m, -0.5, 0.0, -0.5, 0.5, WALL_HIGH, 0.5, KIND_WALL)
+    m
+}
+
+// A post with a light on it: lit, a white light and a tall column between two
+// ink lines; dark, an ink knob.
+priv fn lamp_mesh(lit: bool) -> Mesh {
+    let m = Mesh.empty()
+    slab(mut m, -0.09, 0.0, -0.09, 0.09, 1.5, 0.09, KIND_INK)
+    slab(mut m, -0.24, 1.5, -0.24, 0.24, 1.9, 0.24, if lit { KIND_GLOW } else { KIND_INK })
+    if lit {
+        slab(mut m, -0.07, 1.9, -0.07, 0.07, COLUMN_TOP, 0.07, KIND_PAPER)
+        slab(mut m, -0.11, 1.9, -0.03, -0.07, COLUMN_TOP, 0.03, KIND_INK)
+        slab(mut m, 0.07, 1.9, -0.03, 0.11, COLUMN_TOP, 0.03, KIND_INK)
+    } else {
+        slab(mut m, -0.3, 1.9, -0.3, 0.3, 1.98, 0.3, KIND_PAPER)
+    }
+    m
+}
+
+priv fn send_place_mesh(mut k: web.GpuBuf, id: u32, m: Mesh) -> u32 {
+    let bytes = bytes_of(m.data.view_of())
+    k.create_buffer(id, bytes.view_of(), false)
+    vertices(m)
+}
+
+priv fn room_of_places(mut k: web.GpuBuf, id: u32, places: u64) {
+    let room: Vec<f32> = Vec.filled(places * 6, 0.0f32)
+    let bytes = bytes_of(room.view_of())
+    k.create_buffer(id, bytes.view_of(), true)
+}
+
+/// The meshes and buffers, sent once.
+pub fn make_place(mut k: web.GpuBuf) -> PlaceCorners {
+    let corners = PlaceCorners {
+        wall: send_place_mesh(mut k, WALL_MESH, wall_mesh()),
+        lit: send_place_mesh(mut k, LIT_MESH, lamp_mesh(true)),
+        dark: send_place_mesh(mut k, DARK_MESH, lamp_mesh(false)),
+    }
+    room_of_places(mut k, WALL_PLACES, MOST_WALLS)
+    room_of_places(mut k, LIT_PLACES, 3)
+    room_of_places(mut k, DARK_PLACES, 3)
+    corners
+}
+
+/// How far the wall at (x, z) is sunk with Bob at (bob_x, bob_z): 0 for a wall
+/// left standing, up to WALL_HIGH - WALL_LOW for one between the camera and
+/// him or what is near him.
+pub fn wall_sink(x: f32, z: f32, bob_x: f32, bob_z: f32) -> f32 {
+    let dx = x - bob_x
+    let dz = z - bob_z
+    // Toward the camera along the ground.
+    let along = dx * std.f32.sin(YAW) + dz * std.f32.cos(YAW)
+    let far = std.f32.sqrt(dx * dx + dz * dz)
+    let front = std.f32.clamp(along + 1.0, 0.0, 1.0)
+    let near = std.f32.clamp(SINK_WITHIN - far, 0.0, 1.0)
+    (WALL_HIGH - WALL_LOW) * front * near
+}
+
+/// The walls to draw: those near where the camera looks, each with how far it
+/// is sunk.
+pub fn wall_places(tiles: [u8], centre_x: f32, centre_z: f32, bob_x: f32, bob_z: f32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    if tiles.len() < MOST_WALLS { return out }
+    for ty in 0..rules.TILES {
+        for tx in 0..rules.TILES {
+            if !rules.solid(tiles, tx, ty) { continue }
+            let x = metres(tx * rules.UNIT + rules.UNIT / 2)
+            let z = metres(ty * rules.UNIT + rules.UNIT / 2)
+            if std.f32.abs(x - centre_x) > WALLS_WITHIN || std.f32.abs(z - centre_z) > WALLS_WITHIN { continue }
+            put_place(mut out, x, z, 1.0, 0.0, 1.0, -wall_sink(x, z, bob_x, bob_z))
+        }
+    }
+    out
+}
+
+priv fn lamp_places(lamps: [rules.Lamp], lit: bool) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for lamp in lamps {
+        if lamp.lit != lit { continue }
+        // The post stands a step behind the lamp's own spot, so it does not hide
+        // Bob when he stands there.
+        let x = metres(lamp.x) - LAMP_BEHIND * std.f32.sin(YAW)
+        let z = metres(lamp.y) - LAMP_BEHIND * std.f32.cos(YAW)
+        put_place(mut out, x, z, std.f32.cos(YAW), -std.f32.sin(YAW), 1.0, 0.0)
+    }
+    out
+}
+
+priv fn show_places(mut k: web.GpuBuf, mesh: u32, buffer: u32, corners: u32, mut spots: Vec<f32>) {
+    let count = spots.len() / 6
+    if count == 0 { return }
+    let bytes = bytes_of(spots.view_of())
+    k.update_buffer(buffer, 0, bytes.view_of())
+    draw(mut k, mesh, buffer, corners, count.to_u32())
+}
+
+/// The walls and lamps; nothing without a dungeon.
+pub fn draw_place(mut k: web.GpuBuf, s: Scene, centre_x: f32, centre_z: f32) {
+    if s.world.dungeon.number == 0 { return }
+    let corners = s.place_corners
+    let walls = wall_places(s.world.dungeon.tiles.view_of(), centre_x, centre_z, s.pose.x, s.pose.z)
+    show_places(mut k, WALL_MESH, WALL_PLACES, corners.wall, mut walls)
+    let lit = lamp_places(s.world.dungeon.lamps.view_of(), true)
+    show_places(mut k, LIT_MESH, LIT_PLACES, corners.lit, mut lit)
+    let dark = lamp_places(s.world.dungeon.lamps.view_of(), false)
+    show_places(mut k, DARK_MESH, DARK_PLACES, corners.dark, mut dark)
+}
+
+/// The words at the end of a dungeon: its number, the time, falls, kills, finds
+/// and the two keys.
+pub fn summary(number: u32, ticks: u32, falls: u32, kills: u32, finds: u32) -> str {
+    let seconds = ticks / rules.TICKS_PER_SECOND
+    let minutes = seconds / 60
+    let rest = seconds % 60
+    let zero: str = if rest < 10 { "0" } else { "" }
+    "Dungeon $number finished\nTime $minutes:$zero$rest\nFalls $falls\nKills $kills\nFinds $finds\nN: next dungeon\nR: this one again\n"
+}

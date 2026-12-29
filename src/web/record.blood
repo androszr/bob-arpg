@@ -20,6 +20,14 @@ pub fn head_line(seed: u64, scene: str, loot: bool) -> str {
     out
 }
 
+/// The head of a run in the dungeon of `number`.
+pub fn dungeon_head(seed: u64, number: u32) -> str {
+    let out = head_line(seed, "arena", true)
+    out.push(",\"dungeon\":")
+    std.text.push_u64(mut out, number.to_u64())
+    out
+}
+
 pub fn input_line(tick: u32, o: rules.Order) -> str {
     let out = "{\"tick\":$tick,\"x\":${o.x},\"y\":${o.y}"
     if o.held { out.push(",\"held\":true") }

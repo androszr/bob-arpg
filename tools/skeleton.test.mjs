@@ -420,7 +420,12 @@ const RULES_NAMES = new Set(['start', 'start_heap', 'step', 'Order', 'World', 'f
   // Finds: what the picture, the sound and the words read of them.
   'start_loot', 'start_worn', 'DROPPED', 'PICKED', 'ECHOED', 'WAKED', 'Lying', 'Worn', 'Wake', 'MOST_LYING',
   'PEBBLE', 'SHELL', 'PEARL', 'find_rank', 'find_name', 'find_line', 'place_name', 'changes_move', 'most_life',
-  'sweep_shape']);
+  'sweep_shape',
+  // The dungeon: its start, what the view reads of it and its events.
+  'start_dungeon_loot', 'start_dungeon_worn', 'start_dungeon_measure', 'dungeon_number', 'place_print', 'solid',
+  'TILES', 'CELL_TILES', 'MOST_NUMBER', 'Lamp', 'BACK', 'DONE',
+  // A recording played back in the picture, for tools/check-dungeon.mjs.
+  'Recording', 'read', 'begin', 'orders_at']);
 
 const reaches = (project) => lines(project, DRAWING, (line) => {
   for (const [, name] of line.matchAll(/\brules\.(\w+)/g)) {
@@ -534,7 +539,9 @@ test('R7 planted: a nested mut argument; a plain one is fine', () => {
 
 // The loader may call only these, so it cannot drive the rules.
 const LOADER_EXPORTS = new Set(['__wasm_call_ctors', 'blood_alloc', 'memory', 'scene_open', 'scene_frame',
-  'scene_ask', 'scene_input', 'scene_state', 'sound_bank']);
+  'scene_ask', 'scene_input', 'scene_state', 'sound_bank',
+  // Plays a recording in the picture, for tools/check-dungeon.mjs.
+  'scene_play']);
 const LOADER = /^web\/.*\.(js|html)$/;
 
 function loaderFaults(project) {

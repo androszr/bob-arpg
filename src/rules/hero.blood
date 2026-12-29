@@ -132,6 +132,18 @@ pub fn free_spot(x: i32, y: i32, posts: [Post]) -> Vec2 {
     at
 }
 
+/// The nearest spot Bob can stand on, in the arena or between a dungeon's walls.
+pub fn free_spot_in(ground: Dungeon, x: i32, y: i32, posts: [Post]) -> Vec2 {
+    if ground.number == 0 { return free_spot(x, y, posts) }
+    let at = Vec2 { x: keep_in(x), y: keep_in(y) }
+    push_out(ground.tiles.view_of(), at, HERO_RADIUS)
+}
+
+// One part of a movement, no longer than PART.
+priv fn step_to(ground: Dungeon, x: i32, y: i32, posts: [Post]) -> Vec2 {
+    free_spot_in(ground, x, y, posts)
+}
+
 pub fn face(mut p: Player, dx: i32, dy: i32) {
     let far = length(dx, dy)
     if far == 0 { return }
@@ -146,7 +158,7 @@ priv fn pointer(v: i32) -> i32 {
 }
 
 /// Takes what was asked of Bob for the tick `tick`.
-pub fn take(mut p: Player, order: Order, tick: u32, posts: [Post]) {
+pub fn take(mut p: Player, order: Order, tick: u32, posts: [Post], ground: Dungeon) {
     let new_press = order.held && !p.held
     p.held = order.held
     p.stand = order.stand
@@ -181,7 +193,7 @@ pub fn take(mut p: Player, order: Order, tick: u32, posts: [Post]) {
         // A press is remembered even when it is let go before the sweep is ready.
         if !order.stay && (new_press || !order.held) { p.sweep_buf = SKILL_EARLY }
     } else if !order.stay {
-        let spot = free_spot(order.x, order.y, posts)
+        let spot = free_spot_in(ground, order.x, order.y, posts)
         p.goal_x = spot.x
         p.goal_y = spot.y
         p.running = spot.x != p.x || spot.y != p.y
@@ -214,14 +226,14 @@ priv fn start_dash(mut p: Player, tick: u32, tune: Tune) {
     p.pressed = false
 }
 
-priv fn dash_on(mut p: Player, tune: Tune, posts: [Post]) {
+priv fn dash_on(mut p: Player, tune: Tune, posts: [Post], ground: Dungeon) {
     let vx = (p.dash_x.to_i64() * tune.dash_step.to_i64() / UNIT.to_i64()).to_i32()
     let vy = (p.dash_y.to_i64() * tune.dash_step.to_i64() / UNIT.to_i64()).to_i32()
     let parts = (tune.dash_step + PART - 1) / PART
     for k in 0..parts {
         let step_x = vx * (k + 1) / parts - vx * k / parts
         let step_y = vy * (k + 1) / parts - vy * k / parts
-        let spot = free_spot(p.x + step_x, p.y + step_y, posts)
+        let spot = step_to(ground, p.x + step_x, p.y + step_y, posts)
         p.x = spot.x
         p.y = spot.y
     }
@@ -229,19 +241,35 @@ priv fn dash_on(mut p: Player, tune: Tune, posts: [Post]) {
     p.dashing = true
 }
 
-priv fn run_on(mut p: Player, speed: i32, posts: [Post]) {
-    let dx = p.goal_x - p.x
-    let dy = p.goal_y - p.y
+// Where he runs toward now: straight to the target, or with a wall between, the
+// next spot on the way through the passages.
+priv fn heading(p: Player, mut ground: Dungeon) -> Vec2 {
+    let goal = Vec2 { x: p.goal_x, y: p.goal_y }
+    if ground.number == 0 { return goal }
+    let from = Vec2 { x: p.x, y: p.y }
+    if clear_line(ground.tiles.view_of(), from, goal, HERO_RADIUS) { return goal }
+    flood(ground.tiles.view_of(), mut ground.to_goal, tile_of(goal.x, goal.y))
+    if !reached(ground.to_goal, tile_of(from.x, from.y)) { return goal }
+    let next = waypoint(ground.tiles.view_of(), ground.to_goal, from, HERO_RADIUS)
+    if next.x == from.x && next.y == from.y { return goal }
+    next
+}
+
+priv fn run_on(mut p: Player, speed: i32, posts: [Post], mut ground: Dungeon) {
+    let aim = heading(p, mut ground)
+    let last = aim.x == p.goal_x && aim.y == p.goal_y
+    let dx = aim.x - p.x
+    let dy = aim.y - p.y
     face(mut p, dx, dy)
     // What is left is at most a tick's movement: land on it and stop.
     if length(dx, dy) <= speed {
-        p.x = p.goal_x
-        p.y = p.goal_y
-        p.running = false
+        p.x = aim.x
+        p.y = aim.y
+        if last { p.running = false }
         return
     }
     let by = toward(dx, dy, speed)
-    let spot = free_spot(p.x + by.x, p.y + by.y, posts)
+    let spot = step_to(ground, p.x + by.x, p.y + by.y, posts)
     let moved = length(spot.x - p.x, spot.y - p.y)
     p.x = spot.x
     p.y = spot.y
@@ -253,15 +281,15 @@ priv fn run_on(mut p: Player, speed: i32, posts: [Post]) {
 }
 
 /// One tick of Bob's movement, running at `speed` when he runs.
-pub fn move_player(mut p: Player, tick: u32, tune: Tune, speed: i32, posts: [Post]) {
+pub fn move_player(mut p: Player, tick: u32, tune: Tune, speed: i32, posts: [Post], mut ground: Dungeon) {
     p.prev_x = p.x
     p.prev_y = p.y
     p.dashing = false
     if p.pressed && tick - p.pressed_at > DASH_EARLY { p.pressed = false }
     if p.pressed && p.dash_left == 0 && tick >= p.ready_at { start_dash(mut p, tick, tune) }
     if p.dash_left > 0 {
-        dash_on(mut p, tune, posts)
+        dash_on(mut p, tune, posts, ground)
     } else if p.running {
-        run_on(mut p, speed, posts)
+        run_on(mut p, speed, posts, mut ground)
     }
 }

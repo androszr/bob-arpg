@@ -11,7 +11,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 files=()
 for file in "$@"; do files+=("$(cd "$(dirname "$file")" && pwd -P)/$(basename "$file")"); done
 cd "$ROOT"
-if [ "${#files[@]}" -eq 0 ]; then files=(replays/crowd-*.json replays/move-*.json replays/fight-*.json replays/loot-*.json); fi
+if [ "${#files[@]}" -eq 0 ]; then files=(replays/crowd-*.json replays/move-*.json replays/fight-*.json replays/loot-*.json replays/dungeon-*.json); fi
 
 mkdir -p build/native
 "$BLOOD" build replay.main -o build/native/replay
