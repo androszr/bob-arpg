@@ -1,11 +1,19 @@
 namespace game
 
-// Every colour of the picture. The look is Black ink: greys only, so each is one
-// number for red, green and blue alike.
+// Every colour of the picture. The look is Black ink: greys, so each is one
+// number for red, green and blue alike, but for the three ranks of finds: never
+// green, which is Bob's, and never the only sign of a rank (docs/look.md).
 
 /// Black ink, where no light reaches.
 pub const INK: f32 = 0.035
 /// Pale paper, where the lamp is.
 pub const PAPER: f32 = 0.88
+/// The two greys of what Bob wears.
+pub const GREY_DARK: f32 = 0.30
+pub const GREY_LIGHT: f32 = 0.62
 /// What glows.
 pub const GLOW_WHITE: f32 = 1.0
+/// The three ranks of finds, as red, green and blue: slate blue, amber, violet.
+pub const PEBBLE_COLOUR: [f32; 3] = [0.357, 0.471, 0.588]
+pub const SHELL_COLOUR: [f32; 3] = [0.722, 0.376, 0.039]
+pub const PEARL_COLOUR: [f32; 3] = [0.541, 0.31, 0.847]

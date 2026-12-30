@@ -33,6 +33,19 @@ pub fn Clock.hold(mut c: Clock, ms: f64) {
     if std.f64.is_finite(ms) && ms > c.pause_ms { c.pause_ms = ms }
 }
 
+/// The time up to `now_ms` goes by without a tick and is not made up later.
+/// The part of a tick held stays, so that the picture does not jump.
+pub fn Clock.still(mut c: Clock, now_ms: f64) -> Elapsed {
+    if std.f64.is_finite(now_ms) {
+        if !c.started {
+            c.started = true
+            c.last_ms = now_ms
+        }
+        if now_ms > c.last_ms { c.last_ms = now_ms }
+    }
+    Elapsed { ticks: 0, blend: (c.held_ms / TICK_MS).to_f32() }
+}
+
 pub fn Clock.advance(mut c: Clock, now_ms: f64) -> Elapsed {
     let ticks: u32 = 0
     if std.f64.is_finite(now_ms) {

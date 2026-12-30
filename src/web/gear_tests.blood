@@ -1,0 +1,361 @@
+namespace game
+
+// What he wears, as drawn (docs/look.md, "What he wears"): the rules every piece
+// keeps, the swords, and that his meshes are made again only on a change.
+
+// The finds that fill each place, 0 first for nothing.
+priv fn choices(place: u64) -> Vec<u32> {
+    let out: Vec<u32> = [0]
+    for no in 1..rules.finds_of(rules.GEAR_WORN) + 1 {
+        if rules.gear_place(no) == place { out.push(no) }
+    }
+    out
+}
+
+priv fn only(place: u64, no: u32) -> Outfit {
+    let worn: Vec<rules.Worn> = []
+    for i in 0..5u64 {
+        worn.push(rules.Worn { no: if i == place { no } else { 0 }, roll: 0 })
+    }
+    Outfit.of(worn.view_of())
+}
+
+priv fn dressed_in(sword: u32, armor: u32, gloves: u32, shoes: u32, charm: u32) -> Outfit {
+    Outfit { sword: sword, armor: armor, gloves: gloves, shoes: shoes, charm: charm }
+}
+
+// Every outfit of a body: armor, gloves, shoes and charm.
+priv fn bodies() -> Vec<Outfit> {
+    let out: Vec<Outfit> = []
+    for armor in choices(rules.ARMOR) {
+        for gloves in choices(rules.GLOVES) {
+            for shoes in choices(rules.SHOES) {
+                for charm in [0u32, 4] {
+                    out.push(dressed_in(0, armor, gloves, shoes, charm))
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn is_green(colour: u32) -> bool {
+    colour <= 2 || colour == TONGUE
+}
+
+test "gear: an outfit is read from three places as from five" {
+    let old: [rules.Worn; 3] = [rules.Worn { no: 7, roll: 3 }, rules.Worn { no: 10, roll: 20 }, rules.Worn { no: 4, roll: 0 }]
+    let outfit = Outfit.of(old)
+    assert outfit.sword == 7 && outfit.armor == 10 && outfit.charm == 4 && outfit.shoes == 0 && outfit.gloves == 0
+}
+
+test "gear: his body stays bare Bob's, all of his head and eyes, in every outfit" {
+    for outfit in bodies() {
+        let bare = bob_body(false, Outfit.bare())
+        let worn = bob_body(false, outfit)
+        // His own pixels come first, then what he wears, laid over them.
+        assert vertices(worn) >= vertices(bare)
+        for i in 0..bare.data.len() {
+            assert worn.data[i] == bare.data[i]
+        }
+    }
+}
+
+test "gear: no sword uses his greens" {
+    for sword in choices(rules.SWORD) {
+        for back in [false, true] {
+            for cell in sword_cells(sword, back) {
+                assert !is_green(cell.colour)
+            }
+        }
+    }
+}
+
+test "gear: each piece changes his body and his edge, from both sides" {
+    for place in [rules.ARMOR, rules.GLOVES, rules.SHOES] {
+        for no in choices(place) {
+            if no == 0 { continue }
+            let outfit = only(place, no)
+            for back in [false, true] {
+                assert vertices(bob_body(back, outfit)) > vertices(bob_body(back, Outfit.bare()))
+                assert vertices(bob_outline(back, outfit)) != vertices(bob_outline(back, Outfit.bare()))
+            }
+        }
+    }
+}
+
+// The nearest and the farthest of a mesh's corners, from z.
+priv fn depths(m: Mesh) -> (f32, f32) {
+    let low: f32 = 100.0
+    let high: f32 = -100.0
+    for i in 0..vertices(m) {
+        let z = m.data[i.to_u64() * STRIDE + 2]
+        low = std.f32.min(low, z)
+        high = std.f32.max(high, z)
+    }
+    (low, high)
+}
+
+// Every body with something that may lie under the sword.
+priv fn under_outfits() -> Vec<Outfit> {
+    let out: Vec<Outfit> = []
+    for armor in choices(rules.ARMOR) {
+        for gloves in choices(rules.GLOVES) {
+            for sword in [0u32, rules.LONG_REED] {
+                out.push(dressed_in(sword, armor, gloves, 0, 0))
+            }
+        }
+    }
+    out
+}
+
+test "gear: the sword over his shoulder lies over what he wears under it, and in place without" {
+    let (at, _) = depths(bob_sword(true, Outfit.bare()))
+    for outfit in under_outfits() {
+        if outfit.armor == 0 && outfit.gloves == 0 { continue }
+        let (low, _) = depths(bob_sword(true, outfit))
+        if outfit.armor != 0 { assert low > at }
+        // No piece that shows under a pixel of the sword stands before its back.
+        let cells = sword_cells(outfit.sword, true)
+        for p in pieces(outfit, true) {
+            let cover = seen_cover(p, true, 0.15)
+            for cell in cells {
+                if cell.col.to_f32() < cover.right && cell.col.to_f32() + 1.0 > cover.left
+                    && cell.row.to_f32() < cover.bottom && cell.row.to_f32() + 1.0 > cover.top {
+                    assert low >= p.z1 - 0.001
+                }
+            }
+        }
+    }
+    let (other, _) = depths(bob_sword(true, only(rules.SHOES, 1)))
+    assert other == at
+    // A glove alone moves it too.
+    let (gloved, _) = depths(bob_sword(true, only(rules.GLOVES, rules.WASP_HANDS)))
+    assert gloved > at
+}
+
+priv fn lowest(m: Mesh, axis: u64) -> f32 {
+    let low: f32 = 100.0
+    for i in 0..vertices(m) {
+        low = std.f32.min(low, m.data[i.to_u64() * STRIDE + axis])
+    }
+    low
+}
+
+test "gear: the sword and its edge come forward and up by the same, so they stay together" {
+    for outfit in under_outfits() {
+        let plain = Outfit.bare()
+        plain.sword = outfit.sword
+        for axis in [1u64, 2] {
+            let sword = lowest(bob_sword(true, outfit), axis) - lowest(bob_sword(true, plain), axis)
+            let edge = lowest(sword_outline(true, outfit), axis) - lowest(sword_outline(true, plain), axis)
+            assert std.f32.abs(sword - edge) < 0.0005
+        }
+    }
+}
+
+priv fn same_cells(a: [Cell], b: [Cell]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].row != b[i].row || a[i].col != b[i].col || a[i].colour != b[i].colour { return false }
+    }
+    true
+}
+
+test "gear: any two swords differ, at rest from both sides" {
+    let swords = choices(rules.SWORD)
+    for back in [false, true] {
+        for i in 0..swords.len() {
+            for j in i + 1..swords.len() {
+                let a = sword_cells(swords[i], back)
+                let b = sword_cells(swords[j], back)
+                assert !same_cells(a.view_of(), b.view_of())
+            }
+        }
+    }
+}
+
+test "gear: each sword's tip stays within the reach of its own sweep" {
+    for sword in choices(rules.SWORD) {
+        let long = blade_long(sword)
+        let reach: f32 = if sword == rules.LONG_REED { rules.REED_REACH.to_f32() } else { rules.SWEEP_REACH.to_f32() }
+        for kind in 1..8u32 {
+            for t in 0..80u32 {
+                let k = posed(kind, t.to_f32() * 0.25)
+                let flat = std.f32.abs(std.f32.cos(k.pitch * std.f32.PI / 180.0))
+                assert k.out + long * flat <= reach / rules.UNIT.to_f32() + 0.01
+            }
+        }
+        assert highest_x(bob_blade(sword)) <= long + 0.001 && highest_x(blade_edge(sword)) <= long + 0.05
+    }
+    assert blade_long(rules.LONG_REED) > blade_long(0)
+}
+
+priv fn highest_x(m: Mesh) -> f32 {
+    let most: f32 = -100.0
+    for i in 0..vertices(m) {
+        most = std.f32.max(most, m.data[i.to_u64() * STRIDE])
+    }
+    most
+}
+
+priv fn front_corners(o: Outfit) -> u32 {
+    vertices(bob_body(false, o)) + vertices(bob_body(true, o)) + vertices(bob_outline(false, o))
+        + vertices(bob_outline(true, o))
+}
+
+priv fn sword_corners(sword: u32) -> u32 {
+    let o = only(rules.SWORD, sword)
+    vertices(bob_sword(false, o)) + vertices(bob_sword(true, o)) + vertices(sword_outline(false, o))
+        + vertices(sword_outline(true, o))
+}
+
+// The corners of the find in a place, and the most any find of it has.
+priv fn corners_of(place: u64, no: u32) -> u32 {
+    if place == rules.SWORD { return sword_corners(no) }
+    front_corners(only(place, no))
+}
+
+priv fn most_of(place: u64) -> u32 {
+    let corners: u32 = 0
+    for no in choices(place) {
+        if no == 0 { continue }
+        let n = corners_of(place, no)
+        if n > corners { corners = n }
+    }
+    corners
+}
+
+test "gear: the measured Bob wears the outfit with the most corners" {
+    let measured = Outfit.of(rules.start_measure(1).loot.worn.view_of())
+    assert corners_of(rules.SWORD, measured.sword) == most_of(rules.SWORD)
+    assert corners_of(rules.ARMOR, measured.armor) == most_of(rules.ARMOR)
+    assert corners_of(rules.GLOVES, measured.gloves) == most_of(rules.GLOVES)
+    assert corners_of(rules.SHOES, measured.shoes) == most_of(rules.SHOES)
+    assert measured.charm != 0
+}
+
+priv fn gear_scene() -> Scene {
+    open_scene(1, 0, -1, false, true, true, false)
+}
+
+priv fn gear_paint(mut s: Scene, n: u32) {
+    let _ = s.picture(n.to_f64() * 1000.0 / 60.0, 1280.0, 800.0, 1.0)
+}
+
+test "gear: one swap makes one set of sends over sixty pictures" {
+    let s = gear_scene()
+    for i in 0..10u32 {
+        gear_paint(mut s, i)
+    }
+    let before = s.sends
+    rules.wear(mut s.world, rules.OLD_HIDE, 20)
+    for i in 10..70u32 {
+        gear_paint(mut s, i)
+    }
+    // His body from both sides, both edges, and the sword over the armor with
+    // its edge.
+    assert s.sends == before + 6 && s.dressed.armor == rules.OLD_HIDE
+    rules.wear(mut s.world, rules.TWIN_CUT, 0)
+    for i in 70..130u32 {
+        gear_paint(mut s, i)
+    }
+    // Both swords, both their edges, the blade, its edge and the streak.
+    assert s.sends == before + 13 && s.dressed.sword == rules.TWIN_CUT
+}
+
+test "gear: gloves move the sword and its edge too; shoes and a charm only his four meshes" {
+    let s = gear_scene()
+    for i in 0..10u32 {
+        gear_paint(mut s, i)
+    }
+    let tick: u32 = 10
+    for (no, sent) in [(rules.STONE_FISTS, 6u32), (rules.INK_WAKE, 4), (rules.ECHO_THROAT, 4)] {
+        let before = s.sends
+        rules.wear(mut s.world, no, 0)
+        for i in tick..tick + 30 {
+            gear_paint(mut s, i)
+        }
+        tick += 30
+        assert s.sends == before + sent
+    }
+}
+
+test "gear: nothing is sent while what he wears is the same" {
+    let s = gear_scene()
+    for i in 0..60u32 {
+        gear_paint(mut s, i)
+    }
+    assert s.sends == 0
+}
+
+test "gear: with the backpack open he wears the forecast, stands and is larger" {
+    let s = gear_scene()
+    for i in 0..10u32 {
+        gear_paint(mut s, i)
+    }
+    s.world.loot.bag.push(rules.Worn { no: rules.WASP_HANDS, roll: 0 })
+    let tick = s.world.tick
+    let print = rules.fingerprint(s.world)
+    s.input(INPUT_BAG, 0.0, 0.0)
+    s.input(INPUT_TAKE, 0.0, 0.0)
+    for i in 10..20u32 {
+        gear_paint(mut s, i)
+    }
+    assert s.dressed.gloves == rules.WASP_HANDS
+    let shown = s.bob(s.blend)
+    assert shown.size > 1.5 && !shown.pose.back && !shown.blade.held && shown.pose.turn == 0.0
+    assert s.world.tick == tick && rules.fingerprint(s.world) == print
+}
+
+test "gear: a check's outfit starts a run no reader plays" {
+    let s = gear_scene()
+    for no in [7u32, 13, 16, 5, 11] {
+        s.input(INPUT_DRESS, no.to_f32(), 0.0)
+    }
+    assert s.world.loot.worn[1].no == rules.BEETLE_BACK && s.world.loot.worn[2].no == rules.STONE_FISTS
+    assert s.kept.head.contains("\"scene\":\"dressed\"")
+}
+
+// The room web/main.js gives a picture.
+priv const PAGE_ROOM: u64 = 2097152
+
+test "gear: every picture of a dressed Bob fits the page's room" {
+    let s = gear_scene()
+    s.world = rules.start_measure(1)
+    for i in 0..4u32 {
+        let bytes = s.picture(i.to_f64() * 1000.0 / 60.0, 1280.0, 800.0, 2.0)
+        assert bytes.len() < PAGE_ROOM
+    }
+    assert s.dressed.armor != 0
+}
+
+test "gear: shoes and armor multiply into one gait, and none ever dashes higher" {
+    let o = Outfit.bare()
+    o.shoes = rules.REED_CORD
+    o.armor = rules.BEETLE_BACK
+    let got = gait_of(o)
+    assert std.f32.abs(got.hop - 0.49) < 0.001 && got.long == 1.2 && got.brake == 1.35
+    assert std.f32.abs(got.lean - 1.68) < 0.001 && std.f32.abs(got.dash - 0.68) < 0.001 && !got.ball
+    o.shoes = rules.SPRING_LEG
+    o.armor = rules.EBB_MAIL
+    let spring = gait_of(o)
+    assert spring.ball && spring.dash == 1.0 && std.f32.abs(spring.hop - 1.84) < 0.001
+    o.shoes = rules.INK_WAKE
+    o.armor = rules.OLD_HIDE
+    let ink = gait_of(o)
+    assert std.f32.abs(ink.hop - 0.405) < 0.001 && std.f32.abs(ink.dash - 0.45) < 0.001 && !ink.ball
+}
+
+test "gear: gloves and sword make the grip after a blow" {
+    let o = Outfit.bare()
+    assert grip_of(o).follow == 1.0 && !grip_of(o).lead
+    o.sword = rules.WHETSTONE
+    assert grip_of(o).follow == 1.4
+    o.gloves = rules.STONE_FISTS
+    assert grip_of(o).follow == 1.6
+    o.sword = rules.TWIN_CUT
+    assert std.f32.abs(grip_of(o).follow - 1.12) < 0.001
+    o.gloves = rules.WASP_HANDS
+    assert grip_of(o).follow == 0.8 && grip_of(o).lead
+}

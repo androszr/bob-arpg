@@ -461,6 +461,8 @@ pub fn start_dungeon(seed: u64, number: u32) -> World {
 pub fn start_dungeon_loot(seed: u64, number: u32) -> World {
     let world = start_dungeon(seed, number)
     loot_on(mut world)
+    gear_on(mut world, GEAR_WORN)
+    bag_on(mut world)
     world
 }
 
@@ -480,6 +482,7 @@ priv const MEASURE_HALL: u32 = 200
 pub fn start_dungeon_measure(seed: u64, number: u32) -> World {
     let world = start_dungeon_loot(seed, number)
     loot_every(mut world)
+    wear_most(mut world)
     let lamp = world.dungeon.lamps[2]
     world.players[0] = Player.at(lamp.x, lamp.y)
     world.players[0].hurt_wait = 1000000000

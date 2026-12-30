@@ -89,7 +89,10 @@ pub fn root(flag: u32) -> u64 {
 /// `flags` draws the bodies in the opposite order, bit 2 leaves out the glow,
 /// bit 3 is the game: Bob in the arena, with no crowd; bit 4 leaves the arena
 /// without enemies, bit 5 fills it for the measurement, and 256 times a find's
-/// number starts it with that find worn. A `dungeon` above 0 opens that dungeon
+/// number starts it with that find worn; bit 6 (32) says the first-run words
+/// were not seen yet; bit 7 (64) or 8 (128) starts a scene of the finds' check,
+/// the second behind a wall, and 4,096 times a count starts it with that many
+/// finds carried. A `dungeon` above 0 opens that dungeon
 /// in place of the arena. Answers a handle, or 0.
 @export("scene_open")
 pub fn scene_open(seed: u64, bodies: u32, freeze: i32, flags: u32, dungeon: u32) -> u64 {
@@ -97,11 +100,18 @@ pub fn scene_open(seed: u64, bodies: u32, freeze: i32, flags: u32, dungeon: u32)
     let measure = flags & 16 != 0
     // The number of a find worn from the start, 256 times over.
     let worn = flags / 256 % 16
-    if dungeon != 0 {
+    // The finds carried from the start, 4,096 times over.
+    let carried = flags / 4096 % 16
+    scene.unseen = flags & 32 != 0
+    if carried != 0 {
+        let take = if flags & 192 == 0 { 0 } else if flags & 128 != 0 { 2 } else { 1 }
+        scene.carried_from_start(carried, dungeon, take)
+    } else if dungeon != 0 {
         scene.open_dungeon(dungeon, worn, measure)
     } else {
         if measure { scene.measure() }
         if worn != 0 { scene.worn_from_start(worn) }
+        if flags & 192 != 0 { scene.take_from_start(flags & 128 != 0) }
     }
     if std.hot.try_box_new(move scene) is .Ok(handle) { return handle }
     0

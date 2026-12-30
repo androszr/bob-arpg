@@ -553,3 +553,233 @@ test "the golden recordings with loot take a find of each rank" {
         assert taken[0] > 0 && taken[1] > 0 && taken[2] > 0
     }
 }
+
+// A find of `no` lying at (dx, dy) from Bob, exactly there; its serial.
+priv fn put(mut w: World, no: u32, dx: i32, dy: i32) -> u32 {
+    let p = w.players[0]
+    let serial = w.loot.next_serial
+    w.loot.next_serial += 1
+    w.loot.ground.push(Lying {
+        serial: serial, no: no, roll: roll_low(no), x: p.x + dx, y: p.y + dy, passed_over: false, dropped: false,
+    })
+    serial
+}
+
+// What Controls sends for E: the order as it stands, and the find asked for.
+priv fn asking(base: Order, serial: u32) -> Order {
+    let o = base
+    o.take = serial
+    o
+}
+
+priv fn standing(w: World) -> Order {
+    let p = w.players[0]
+    let o = Order.to(p.x, p.y)
+    o.stay = true
+    o
+}
+
+priv fn lies(w: World, serial: u32) -> bool {
+    lying_at(w.loot, serial).is_some()
+}
+
+test "pickup: E takes a find at 6 m and none beyond" {
+    let w = bench(1)
+    let s = put(mut w, 7, TAKE_FAR, 0)
+    assert in_reach(w, s) && nearest_find(w) == s
+    once(mut w, asking(standing(w), s))
+    assert worn_no(w, find_place(7)) == 7 && !lies(w, s) && w.loot.taking == 0
+    let far = put(mut w, 10, TAKE_FAR + 1, 0)
+    assert !in_reach(w, far) && nearest_find(w) == 0
+    once(mut w, asking(standing(w), far))
+    assert lies(w, far) && w.loot.taking == 0
+}
+
+// Whether some spot of dungeon 1 lies within reach of another that a wall hides.
+priv fn hidden_by_a_wall() -> bool {
+    let w = start_dungeon_loot(1, 1)
+    let side = TILES
+    for row in 0..side {
+        for col in 0..(side - 4) {
+            if solid(w.dungeon.tiles.view_of(), col, row) || solid(w.dungeon.tiles.view_of(), col + 4, row) { continue }
+            let x = col * 1024 + 512
+            let y = row * 1024 + 512
+            if sees(w.dungeon, x, y, x + 4096, y) { continue }
+            w.players[0].x = x
+            w.players[0].y = y
+            w.loot.ground.clear()
+            let s = put(mut w, 7, 4096, 0)
+            if in_reach(w, s) || nearest_find(w) != 0 { return false }
+            once(mut w, asking(standing(w), s))
+            return lies(w, s)
+        }
+    }
+    false
+}
+
+test "pickup: a wall hides a find from E" {
+    assert hidden_by_a_wall()
+}
+
+test "pickup: of two as near E takes the older, and none while he is down" {
+    let w = bench(1)
+    let first = put(mut w, 7, 4000, 0)
+    let _ = put(mut w, 10, -4000, 0)
+    assert nearest_find(w) == first
+    w.players[0].down = true
+    assert nearest_find(w) == 0 && !in_reach(w, first)
+}
+
+priv fn same_bob(a: World, b: World) -> bool {
+    let p = a.players[0]
+    let q = b.players[0]
+    p.x == q.x && p.y == q.y && p.goal_x == q.goal_x && p.goal_y == q.goal_y && p.foe == q.foe
+        && p.hunting == q.hunting && p.running == q.running && p.swing_t == q.swing_t && p.flare_t == q.flare_t
+        && p.dash_left == q.dash_left && p.go_x == q.go_x
+}
+
+// Two worlds given `first`; one is then also asked to take a find. True when Bob
+// stays the same in both and only that one wears it.
+priv fn unbroken(first: Order, then: Order) -> bool {
+    let a = bench(4)
+    let b = bench(4)
+    let p = a.players[0]
+    let _ = dummy(mut a, 5000, 0)
+    let _ = dummy(mut b, 5000, 0)
+    let s = put(mut a, 7, 0, 4000)
+    let _ = put(mut b, 7, 0, 4000)
+    let begun = first
+    once(mut a, begun)
+    once(mut b, begun)
+    idle(mut a, 2)
+    idle(mut b, 2)
+    once(mut a, asking(then, s))
+    once(mut b, then)
+    if !same_bob(a, b) || worn_no(a, find_place(7)) != 7 || worn_no(b, find_place(7)) != 0 { return false }
+    for _ in 0..30u32 {
+        idle(mut a, 1)
+        idle(mut b, 1)
+        if !same_bob(a, b) { return false }
+    }
+    p.x != 0
+}
+
+test "pickup: taking does not stop a push, a sweep, a flare, a dash or a chase" {
+    let w = bench(4)
+    let push = standing(w)
+    push.go_x = 1024
+    assert unbroken(push, push)
+    let strike = swing_at(w, 2000, 0)
+    assert unbroken(strike, strike)
+    assert unbroken(flare_now(w), standing(w))
+    assert unbroken(dash_east(w), standing(w))
+    let p = w.players[0]
+    let chase = Order.to(p.x + 5000, p.y)
+    chase.foe = 1
+    assert unbroken(chase, standing(w))
+}
+
+test "pickup: the worn find lies where the new one lay, and the tongue leaves it" {
+    let w = bench(1)
+    wear(mut w, 10, 20)
+    let s = put(mut w, 7, 1000, 0)
+    wear(mut w, 8, 0)
+    let before = worn_no(w, find_place(7))
+    let spot = w.loot.ground[0]
+    once(mut w, asking(standing(w), s))
+    assert worn_no(w, find_place(7)) == 7 && w.loot.ground.len() == 1
+    let old = w.loot.ground[0]
+    assert old.no == before && old.x == spot.x && old.y == spot.y && old.passed_over && old.serial != s
+    idle(mut w, 10)
+    assert worn_no(w, find_place(7)) == 7 && lies(w, old.serial)
+    once(mut w, asking(standing(w), old.serial))
+    assert worn_no(w, find_place(7)) == before && w.loot.ground[0].no == 7
+}
+
+test "pickup: a swap with six lying keeps six, and a find that is gone does nothing" {
+    let w = bench(1)
+    wear(mut w, 8, 0)
+    let first = put(mut w, 7, 4000, 0)
+    for i in 1..6i32 {
+        let _ = put(mut w, 10, 4000 + i * 100, 0)
+    }
+    once(mut w, asking(standing(w), first))
+    assert w.loot.ground.len() == MOST_LYING && worn_no(w, find_place(7)) == 7
+    once(mut w, asking(standing(w), first))
+    assert w.loot.ground.len() == MOST_LYING && worn_no(w, find_place(7)) == 7 && w.loot.taking == 0
+}
+
+test "pickup: a far press runs him there and lays the old one down" {
+    let w = bench(1)
+    wear(mut w, 8, 0)
+    let s = put(mut w, 7, 8000, 0)
+    let at = w.loot.ground[0]
+    let o = Order.to(at.x, at.y)
+    o.find = s
+    o.take = s
+    once(mut w, o)
+    assert w.loot.wanted == s && w.loot.lays && w.loot.taking == 0 && w.players[0].running
+    idle(mut w, 240)
+    assert worn_no(w, find_place(7)) == 7 && !w.loot.lays
+    assert w.loot.ground.len() == 1 && w.loot.ground[0].no == 8 && w.loot.ground[0].x == at.x
+}
+
+test "pickup: a press with no take lays nothing down, and giving it up forgets the laying" {
+    let w = bench(1)
+    wear(mut w, 8, 0)
+    let s = put(mut w, 7, 8000, 0)
+    let at = w.loot.ground[0]
+    let o = Order.to(at.x, at.y)
+    o.find = s
+    o.take = s
+    once(mut w, o)
+    once(mut w, Order.to(w.players[0].x, w.players[0].y + 2000))
+    assert w.loot.wanted == 0 && !w.loot.lays
+    o.take = 0
+    once(mut w, o)
+    idle(mut w, 240)
+    assert worn_no(w, find_place(7)) == 7 && w.loot.ground.is_empty()
+}
+
+// Finds of each rank over 1,000 runs of 180 falls.
+priv fn ranks_fallen() -> [u64; 3] {
+    let counts: [u64; 3] = [0; 3]
+    for seed in 0..1000u64 {
+        let loot = Loot.new(seed)
+        loot.on = true
+        for _ in 0..180u32 {
+            let got = drop_roll(mut loot, Fallen { kind: ANT, champion: false, last_side: false, last_hall: false })
+            if got.no != 0 { counts[find_rank(got.no).to_u64()] += 1 }
+        }
+    }
+    counts
+}
+
+test "pickup: a rarer rank falls less often" {
+    let counts = ranks_fallen()
+    assert counts[0] > counts[1] && counts[1] > counts[2] && counts[2] > 0
+}
+
+test "pickup: the golden recording with E and presses reaches its answers" {
+    provide { std.sys.Host } {
+        let taken: [u32; 3] = [0; 3]
+        assert takes("replays/loot-3.json", mut taken)
+        assert taken[0] + taken[1] + taken[2] > 0
+    }
+}
+
+test "pickup: E in the tick of a farther click still lays the worn one down there" {
+    let w = bench(1)
+    wear(mut w, 8, 0)
+    let near = put(mut w, 10, 0, 4000)
+    let far = put(mut w, 7, 8000, 0)
+    let at = w.loot.ground[1]
+    let o = Order.to(at.x, at.y)
+    o.find = far
+    o.take = near
+    once(mut w, o)
+    assert worn_no(w, find_place(10)) == 10 && w.loot.wanted == far && w.loot.lays
+    idle(mut w, 240)
+    assert worn_no(w, find_place(7)) == 7
+    assert w.loot.ground.len() == 1 && w.loot.ground[0].no == 8 && w.loot.ground[0].x == at.x
+}

@@ -327,6 +327,32 @@ test('6 planted: a package file and a package import are found', () => {
   assert.equal(faults.length, 3, faults.join('\n'));
 });
 
+function scriptFaults(project) {
+  const listed = table(project.read('docs/dependencies.md'), '## Our own JavaScript')
+    .map((cells) => cells[0].replace(/`/g, ''));
+  const scripts = under(project, /^web\/.*\.js$/);
+  return [
+    ...scripts.filter((f) => !listed.includes(f))
+      .map((f) => `${f} has no row under "Our own JavaScript" in docs/dependencies.md`),
+    ...listed.filter((f) => !project.files.includes(f))
+      .map((f) => `${f} has a row under "Our own JavaScript" and does not exist`),
+  ];
+}
+
+test('6 every script of ours has a row, and every row has its script', () => {
+  assert.deepEqual(scriptFaults(real), []);
+});
+
+test('6 planted: a script with no row, and a row left over', () => {
+  const doc = '## Our own JavaScript\n\n| File | Why |\n|---|---|\n| `web/a.js` | why |\n| `web/gone.js` | why |\n';
+  const faults = scriptFaults(planted({
+    'docs/dependencies.md': doc, 'web/a.js': '', 'web/b.js': '', 'web/a.test.mjs': '',
+  }));
+  assert.equal(faults.length, 2, faults.join('\n'));
+  assert.match(faults.join('\n'), /^web\/b\.js has no row/m);
+  assert.match(faults.join('\n'), /^web\/gone\.js has a row/m);
+});
+
 // --- 7. the Blood rules for agents ------------------------------------------
 
 function agentFaults(project) {
@@ -420,12 +446,24 @@ const RULES_NAMES = new Set(['start', 'start_heap', 'step', 'Order', 'World', 'f
   // Finds: what the picture, the sound and the words read of them.
   'start_loot', 'start_worn', 'DROPPED', 'PICKED', 'ECHOED', 'WAKED', 'Lying', 'Worn', 'Wake', 'MOST_LYING',
   'PEBBLE', 'SHELL', 'PEARL', 'find_rank', 'find_name', 'find_line', 'place_name', 'changes_move', 'most_life',
-  'sweep_shape',
+  'sweep_shape', 'in_reach', 'nearest_find', 'start_take',
   // The dungeon: its start, what the view reads of it and its events.
   'start_dungeon_loot', 'start_dungeon_worn', 'start_dungeon_measure', 'dungeon_number', 'place_print', 'solid',
   'TILES', 'CELL_TILES', 'MOST_NUMBER', 'Lamp', 'BACK', 'DONE',
+  // The backpack: what the panel and the lines read, the one change the tick and
+  // the panel share, and the scene of tools/check-bag.mjs.
+  'rearrange', 'place_in', 'no_room', 'MOST_CARRIED', 'BAG_WEAR', 'BAG_DROP', 'BAG_DROP_WORN', 'FULL', 'GONE',
+  'WHETSTONE', 'NICKED_EDGE', 'REED_CORD', 'OLD_HIDE', 'DEEP_BREATH', 'HIGH_WATER', 'start_carried',
   // A recording played back in the picture, for tools/check-dungeon.mjs.
-  'Recording', 'read', 'begin', 'orders_at']);
+  'Recording', 'read', 'begin', 'orders_at',
+  // What he wears: the set of places, the finds the picture draws, and the start
+  // of tools/check-gear.mjs.
+  'GEAR_WORN', 'gear_place', 'finds_of', 'place_name_in', 'start_dressed', 'SWORD', 'ARMOR', 'GLOVES', 'SHOES',
+  'TWIN_CUT', 'LONG_REED', 'BEETLE_BACK', 'EBB_MAIL', 'REED_WRAPS', 'STONE_FISTS', 'WASP_HANDS', 'SPRING_LEG',
+  'INK_WAKE',
+  // What he wears is felt: the set it begins with, a find's line in a set and the
+  // width of Twin Cut's arc.
+  'GEAR_FELT', 'find_line_in', 'TWIN_COS']);
 
 const reaches = (project) => lines(project, DRAWING, (line) => {
   for (const [, name] of line.matchAll(/\brules\.(\w+)/g)) {
@@ -632,14 +670,17 @@ function policyFaults(path, text) {
 }
 
 // Nothing is sent: the page and what it loads ask only for their own files, and
-// no address outside this Mac is written in the game or the tools.
+// no address outside this Mac is written in the game or the tools. The one
+// exception is nobody's address (set aside for documents, RFC 5737), which
+// tools/check-network.mjs asks a check's Chrome for to see it refused.
+const REFUSED = { 'tools/check-network.mjs': '192.0.2.1' };
 function sendFaults(project) {
   const faults = [];
   for (const path of under(project, /^(web|src|tools)\/.*\.(js|mjs|html|css|blood|sh)$/)) {
     const text = project.read(path);
     if (path !== 'tools/install-blood.sh') {
       for (const [, host] of text.matchAll(/(?:https?|wss?):\/\/([\w.$\-{}]*)/g)) {
-        if (host !== '127.0.0.1') faults.push(`${path} names an address: ${host}`);
+        if (host !== '127.0.0.1' && host !== REFUSED[path]) faults.push(`${path} names an address: ${host}`);
       }
     }
     if (path.startsWith('web/')) {
@@ -656,6 +697,16 @@ function sendFaults(project) {
 
 test('R13 nothing in the game or the tools sends anything out', () => {
   assert.deepEqual(sendFaults(real), []);
+});
+
+test("R13 planted: nobody's address is excused in the network check alone, and no other one there", () => {
+  assert.deepEqual(sendFaults(planted({
+    'tools/check-network.mjs': "goto('http://192.0.2.1/'); goto('http://192.0.2.2/');",
+    'tools/a.mjs': "goto('http://192.0.2.1/');",
+  })).sort(), [
+    'tools/a.mjs names an address: 192.0.2.1',
+    'tools/check-network.mjs names an address: 192.0.2.2',
+  ]);
 });
 
 test('R13 planted: an address, a socket, a built-up fetch and a page with no policy', () => {
@@ -698,6 +749,38 @@ test('R13 planted: each directive left out, and a policy that is only a comment'
   }
 });
 
+// Every mesh and place buffer has its own number: two that share one draw each
+// other's data. ANT_MESH_FOE is the one second name, for the ant's mesh.
+const SECOND_NAMES = new Map([['ANT_MESH_FOE', 'ANT_MESH']]);
+
+function sharedNumbers(project) {
+  const holders = new Map();
+  const faults = [];
+  for (const path of under(project, DRAWING)) {
+    for (const [, name, number] of project.read(path)
+      .matchAll(/\bconst (\w+_(?:MESH|PLACES|FOES|MESH_FOE))\s*:\s*u32\s*=\s*(\d+)/g)) {
+      const other = holders.get(number);
+      if (other === undefined) holders.set(number, name);
+      else if (SECOND_NAMES.get(name) !== other && SECOND_NAMES.get(other) !== name) {
+        faults.push(`${other} and ${name} are both buffer ${number}`);
+      }
+    }
+  }
+  return faults;
+}
+
+test('look: no buffer number is used twice', () => {
+  assert.deepEqual(sharedNumbers(real), []);
+});
+
+test('look planted: a clash between two files is found, and the ant\'s second name is not one', () => {
+  const faults = sharedNumbers(planted({
+    'src/web/a.blood': 'priv const ANT_MESH: u32 = 1\nconst REED_ARC_MESH: u32 = 56',
+    'src/web/b.blood': 'priv const ANT_MESH_FOE: u32 = 1\nconst WALL_MESH: u32 = 56',
+  }));
+  assert.deepEqual(faults, ['REED_ARC_MESH and WALL_MESH are both buffer 56']);
+});
+
 // Colours live in src/web/palette.blood; shaders write amounts of light, the
 // same for red, green and blue. Bob's own files carry their colours.
 const colours = (project) => under(project, DRAWING)
@@ -727,13 +810,30 @@ test('R14 planted: a shader that writes red and a second ink', () => {
 
 // docs/look.md, "How the look is checked": the order of brightness and the
 // contrast relations, worked out from the palette, and every palette value a
-// grey (one number for red, green and blue). Bob's own colours join in step 08.
+// grey (one number for red, green and blue), but for the three ranks of finds:
+// never green, which is Bob's, clear against paper and ink, and apart from each
+// other. Bob's own colours are in bob.blood.
+const RANKS = ['PEBBLE_COLOUR', 'SHELL_COLOUR', 'PEARL_COLOUR'];
+
+// The hue of a colour in degrees; a grey has none.
+function hueOf([r, g, b]) {
+  const top = Math.max(r, g, b);
+  const span = top - Math.min(r, g, b);
+  if (span === 0) return null;
+  const part = top === r ? ((g - b) / span) % 6 : top === g ? (b - r) / span + 2 : (r - g) / span + 4;
+  return (part * 60 + 360) % 360;
+}
+
 function paletteFaults(project) {
   const text = project.read('src/web/palette.blood');
   const faults = [];
   const values = {};
+  const ranks = {};
   for (const [, name, type, value] of text.matchAll(/^pub const (\w+): ([^=]+?)\s*=\s*(.+)$/gm)) {
-    if (type === 'f32' && Number.isFinite(Number(value))) values[name] = Number(value);
+    const three = value.startsWith('[') ? value.slice(1, -1).split(',').map(Number) : [];
+    if (RANKS.includes(name) && type === '[f32; 3]' && three.length === 3 && three.every(Number.isFinite)) {
+      ranks[name] = three;
+    } else if (type === 'f32' && Number.isFinite(Number(value))) values[name] = Number(value);
     else faults.push(`${name} is not one number, so it may not be a grey`);
   }
   const { INK, PAPER, GLOW_WHITE } = values;
@@ -742,17 +842,68 @@ function paletteFaults(project) {
   const light = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
   if ((light(PAPER) + 0.05) / (light(INK) + 0.05) < 8) faults.push('paper against ink is under 8 to 1');
   if (!(INK < PAPER && PAPER < GLOW_WHITE)) faults.push('the order of brightness is not ink, paper, white');
+  const luminance = ([r, g, b]) => 0.2126 * light(r) + 0.7152 * light(g) + 0.0722 * light(b);
+  const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  const hues = [];
+  for (const name of RANKS) {
+    if (!ranks[name]) {
+      faults.push(`${name} is missing`);
+      continue;
+    }
+    const hue = hueOf(ranks[name]);
+    if (hue === null) faults.push(`${name} has no hue`);
+    else {
+      if (hue > 60 && hue < 190) faults.push(`${name} is green`);
+      if (hues.some((other) => Math.min(Math.abs(hue - other), 360 - Math.abs(hue - other)) < 45)) {
+        faults.push(`${name} is too near another rank`);
+      }
+      hues.push(hue);
+    }
+    const at = luminance(ranks[name]);
+    if (contrast(at, light(PAPER)) < 3) faults.push(`${name} against paper is under 3 to 1`);
+    if (contrast(at, light(INK)) < 3) faults.push(`${name} against ink is under 3 to 1`);
+  }
   return faults;
 }
 
-test('look: the palette is grey, in order, and paper stands out from ink', () => {
+test('look: the palette is grey but for three ranks, in order, and paper stands out from ink', () => {
   assert.deepEqual(paletteFaults(real), []);
 });
 
 test('look planted: a colour, a pale ink and white below paper', () => {
-  const faults = paletteFaults(planted({
-    'src/web/palette.blood': 'pub const INK: f32 = 0.6\npub const PAPER: f32 = 0.88\n'
-      + 'pub const GLOW_WHITE: f32 = 0.7\npub const GREEN: [f32; 3] = [0.0, 1.0, 0.0]\n',
+  const ranks = 'pub const PEBBLE_COLOUR: [f32; 3] = [0.357, 0.471, 0.588]\n'
+    + 'pub const SHELL_COLOUR: [f32; 3] = [0.722, 0.376, 0.039]\n'
+    + 'pub const PEARL_COLOUR: [f32; 3] = [0.541, 0.31, 0.847]\n';
+  const greys = 'pub const INK: f32 = 0.6\npub const PAPER: f32 = 0.88\npub const GLOW_WHITE: f32 = 0.7\n';
+  const faults = paletteFaults(planted({ 'src/web/palette.blood': greys + ranks
+    + 'pub const GREEN: [f32; 3] = [0.0, 1.0, 0.0]\n' }));
+  assert.ok(faults.includes('GREEN is not one number, so it may not be a grey'), faults.join('\n'));
+  const green = paletteFaults(planted({
+    'src/web/palette.blood': 'pub const INK: f32 = 0.035\npub const PAPER: f32 = 0.88\npub const GLOW_WHITE: f32 = 1.0\n'
+      + ranks.replace('[0.357, 0.471, 0.588]', '[0.1, 0.5, 0.1]'),
   }));
-  assert.equal(faults.length, 3, faults.join('\n'));
+  assert.deepEqual(green, ['PEBBLE_COLOUR is green']);
+});
+
+// --- the read-out's places ---------------------------------------------------
+
+// A tool that reads past the enemies meets the worn finds: how many places there
+// are comes first, so none may take them for three.
+const READS_PAST = /43 \+ 5 \* (?:count|a\[42\]) \+ 12|43 \+ 5 \* a\[42\];/;
+const READS_PLACES = /a\[(?:at|places)\]\)|a\[tail \+ 12\]/;
+
+function readOutFaults(project) {
+  return under(project, /^tools\/.*\.mjs$/)
+    .filter((path) => READS_PAST.test(project.read(path)) && !READS_PLACES.test(project.read(path)))
+    .map((path) => `${path} reads the worn finds without reading how many places there are`);
+}
+
+test('every tool that reads past the enemies reads how many places there are', () => {
+  assert.ok(under(real, /^tools\/.*\.mjs$/).filter((path) => READS_PAST.test(real.read(path))).length >= 5);
+  assert.deepEqual(readOutFaults(real), []);
+});
+
+test('a tool that takes the worn finds for three is found', () => {
+  const old = 'let at = 43 + 5 * count + 12;\nconst worn = a.slice(at, at + 3);\n';
+  assert.match(readOutFaults(planted({ 'tools/x.mjs': old })).join(), /tools\/x\.mjs reads the worn finds/);
 });

@@ -1,0 +1,625 @@
+namespace game
+
+// How Bob moves and stands (docs/look.md, "Movement of Bob"): a small memory fed
+// once a tick, and the `Shown` it gives for a picture. All of it is picture
+// only: the rules' Bob is read, nothing is written, and no chance of the rules
+// is drawn from.
+
+/// What he does.
+pub const ACT_STANDING: u32 = 0
+pub const ACT_TOUCH: u32 = 1
+pub const ACT_STARTING: u32 = 2
+pub const ACT_RUNNING: u32 = 3
+pub const ACT_STOPPING: u32 = 4
+pub const ACT_TURNING: u32 = 5
+pub const ACT_DASHING: u32 = 6
+pub const ACT_LANDING: u32 = 7
+
+// The living touches while he stands.
+priv const TOUCH_LEFT: u32 = 0
+priv const TOUCH_RIGHT: u32 = 1
+priv const TOUCH_SWORD: u32 = 2
+// What a touch and the pause before it are mixed with in `next_of`; the attacks
+// take 0 and 1.
+priv const TOUCH_KIND: u64 = 2
+priv const TOUCH_PAUSE: u64 = 3
+
+priv const START_TICKS: u32 = 10
+priv const TURN_TICKS: u32 = 10
+priv const STOP_TICKS: u32 = 14
+priv const LAND_TICKS: u32 = 10
+priv const GLANCE_TICKS: u32 = 60
+priv const SWORD_TICKS: u32 = 36
+// The sword stays shifted this long, then comes back.
+priv const SHIFT_TICKS: u32 = 24
+priv const BREATH_TICKS: f32 = 192.0
+// 4 to 10 seconds from one touch to the next.
+priv const PAUSE_LEAST: u32 = 240
+priv const PAUSE_MORE: u32 = 361
+
+// The rules' own limit for being stuck, in their units: less is standing.
+priv const MOVED: i32 = 8
+// Farther than this in one tick is not a step: he stands elsewhere now.
+priv const JUMPED: f32 = 1.0
+// The share of a hop his feet are down.
+priv const CONTACT: f32 = 0.2
+priv const HOP_HIGH: f32 = 0.3
+priv const DASH_HIGH: f32 = 1.3
+// Metres a tick from which a hop has its full height: half his run.
+priv const HALF_RUN: f32 = 77.0 / 1024.0
+// The share of what is left that his turn and his sword cover in a tick.
+priv const COVERS: f32 = 0.42
+// A turn begins when the way changes by more than 60 degrees.
+priv const TURN_COS: f32 = 0.5
+// The farthest he turns in a tick, a little under 60 degrees, so that no
+// picture jumps.
+priv const MOST_STEP: f32 = 1.0
+// The limits no outfit passes: how far he leans, and how small and folded he
+// gets.
+priv const MOST_LEAN: f32 = 0.45
+priv const LEAST_TALL: f32 = 0.6
+priv const MOST_FOLD: f32 = 1.0
+// The ball of Spring Leg, in the middle of a dash.
+priv const BALL_TALL: f32 = 0.82
+priv const GLANCE_ASIDE: f32 = 0.36
+priv const REST_NEAR: f32 = 0.06
+
+/// Where the sword in his hand stands, apart from his place: its way on the
+/// ground, its slope, how far out and how high the grip is.
+@derive(Copy)
+pub struct Hand {
+    pub yaw: f32
+    pub pitch: f32
+    pub out: f32
+    pub high: f32
+}
+
+// The way to the right of the picture, on the ground.
+priv fn right_x() -> f32 {
+    std.f32.cos(YAW)
+}
+
+priv fn right_z() -> f32 {
+    0.0 - std.f32.sin(YAW)
+}
+
+// Upright beside him, where the resting sword's mesh stands.
+priv fn resting() -> Hand {
+    Hand { yaw: std.f32.atan2(right_z(), right_x()), pitch: std.f32.PI / 2.0, out: 1.05, high: 0.95 }
+}
+
+/// What he remembers from tick to tick.
+@derive(Copy)
+pub struct Steps {
+    pub seed: u64
+    pub act: u32
+    /// Ticks since it began, 0 in the tick that began it.
+    pub for_t: u32
+    /// Ticks he has stood, for his breath, and ticks since the last touch with
+    /// how many make the next.
+    still: u32
+    wait: u32
+    need: u32
+    touches: u32
+    /// The touch under way or done last (3 for none yet).
+    pub touch: u32
+    // The hop: how far it is at the start of this tick (0 to 1), what this tick
+    // adds and how much ground the whole of it covers.
+    phase: f32
+    adv: f32
+    long: f32
+    // Where his feet stand, where they will stand, and how far from him they
+    // were as they left the ground.
+    spot_x: f32
+    spot_z: f32
+    next_x: f32
+    next_z: f32
+    off_x: f32
+    off_z: f32
+    /// The way he went last, one long.
+    way_x: f32
+    way_z: f32
+    // His feet and their height at the end of this tick.
+    feet_x: f32
+    feet_z: f32
+    lifted: f32
+    // Where his feet were, from him, and how high, as he stopped.
+    rel_x: f32
+    rel_z: f32
+    rose: f32
+    // His turn: 0 facing the player, half a turn from behind.
+    angle: f32
+    was_angle: f32
+    goal: f32
+    fresh: bool
+    behind: bool
+    sword: Hand
+    was_sword: Hand
+    dash_ticks: u32
+    // What he wears now, and what the running hop or dash moves by: a swap
+    // shows from the next contact, and his feet keep their spot.
+    worn: Gait
+    gait: Gait
+}
+
+priv fn pause_of(seed: u64, touches: u32) -> u32 {
+    PAUSE_LEAST + next_of(seed, TOUCH_PAUSE, touches, PAUSE_MORE, PAUSE_MORE)
+}
+
+pub fn Steps.new(seed: u64) -> Steps {
+    Steps {
+        seed: seed, act: ACT_STANDING, for_t: 0, still: 0, wait: 0, need: pause_of(seed, 0), touches: 0, touch: 3,
+        phase: 0.0, adv: 0.0, long: 1.0, spot_x: 0.0, spot_z: 0.0, next_x: 0.0, next_z: 0.0, off_x: 0.0, off_z: 0.0,
+        way_x: 0.0, way_z: 1.0, feet_x: 0.0, feet_z: 0.0, lifted: 0.0, rel_x: 0.0, rel_z: 0.0, rose: 0.0,
+        angle: 0.0, was_angle: 0.0, goal: 0.0, fresh: false, behind: false, sword: resting(), was_sword: resting(),
+        dash_ticks: 10, worn: Gait.bare(), gait: Gait.bare(),
+    }
+}
+
+/// What he wears from the next tick on (gear.blood).
+pub fn Steps.dress(mut s: Steps, gait: Gait) {
+    s.worn = gait
+}
+
+/// How much ground a hop covers at `step` metres a tick: 2.25 m at full speed,
+/// never more than 20 ticks of it.
+pub fn hop_length(step: f32) -> f32 {
+    std.f32.min(20.0 * step, 0.75 + 10.0 * step)
+}
+
+/// Which side a turn shows and how far his picture is turned.
+@derive(Copy)
+pub struct Side {
+    pub back: bool
+    pub turn: f32
+}
+
+priv fn wrapped(angle: f32) -> f32 {
+    let a = angle
+    loop {
+        if a <= std.f32.PI { break }
+        a -= std.f32.TAU
+    }
+    loop {
+        if a >= -std.f32.PI { break }
+        a += std.f32.TAU
+    }
+    a
+}
+
+/// The side and turn of the angle `angle`, 0 facing the player: past a quarter
+/// turn his other picture shows, turned the rest of the way.
+pub fn sided_of(angle: f32) -> Side {
+    let turn = wrapped(angle)
+    let back = std.f32.abs(turn) > std.f32.PI / 2.0
+    if back {
+        turn = if turn > 0.0 { turn - std.f32.PI } else { turn + std.f32.PI }
+    }
+    Side { back: back, turn: std.f32.clamp(turn, -MOST_TURN, MOST_TURN) }
+}
+
+priv fn blended(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+priv fn smooth(t: f32) -> f32 {
+    let p = std.f32.clamp(t, 0.0, 1.0)
+    p * p * (3.0 - 2.0 * p)
+}
+
+// Straight lines between four places, `at` ticks in.
+priv fn keyed(t: f32, at: [f32; 4], value: [f32; 4]) -> f32 {
+    if t <= at[0] { return value[0] }
+    for i in 1..4u64 {
+        if t <= at[i] { return blended(value[i - 1], value[i], (t - at[i - 1]) / (at[i] - at[i - 1])) }
+    }
+    value[3]
+}
+
+priv fn hopping(act: u32) -> bool {
+    act == ACT_STARTING || act == ACT_RUNNING || act == ACT_TURNING || act == ACT_LANDING
+}
+
+priv fn length_of(x: f32, z: f32) -> f32 {
+    std.f32.sqrt(x * x + z * z)
+}
+
+// Whether the rules moved him this tick, in their own whole numbers.
+priv fn moved(hero: rules.Player) -> bool {
+    let dx = (hero.x - hero.prev_x).to_i64()
+    let dy = (hero.y - hero.prev_y).to_i64()
+    dx * dx + dy * dy >= (MOVED * MOVED).to_i64()
+}
+
+// The way he goes by his feet and his sword this tick.
+priv fn take_way(mut s: Steps, hero: rules.Player) {
+    let dx = metres(hero.x) - metres(hero.prev_x)
+    let dz = metres(hero.y) - metres(hero.prev_y)
+    let long = length_of(dx, dz)
+    if moved(hero) && long > 0.0 {
+        s.way_x = dx / long
+        s.way_z = dz / long
+    } else if hero.dashing {
+        s.way_x = hero.face_x.to_f32() / rules.UNIT.to_f32()
+        s.way_z = hero.face_y.to_f32() / rules.UNIT.to_f32()
+    }
+}
+
+// A tick of running: the hop goes on by the ground covered.
+priv fn run_step(mut s: Steps, hero: rules.Player) {
+    let px = metres(hero.prev_x)
+    let pz = metres(hero.prev_y)
+    let dx = metres(hero.x) - px
+    let dz = metres(hero.y) - pz
+    let step = length_of(dx, dz)
+    let wx = dx / step
+    let wz = dz / step
+    // A hop begins where he sets off, lands or touches down: only there does
+    // what he wears change it.
+    let setting_off = s.act == ACT_STANDING || s.act == ACT_TOUCH || s.act == ACT_STOPPING || s.act == ACT_DASHING
+    if setting_off || s.phase + s.adv >= 1.0 { s.gait = s.worn }
+    // Longer in some shoes, and never more than 20 ticks.
+    let long = std.f32.min(20.0 * step, hop_length(step) * s.gait.long)
+    let adv = step / long
+    let ahead = CONTACT / 2.0 * long
+    if s.act == ACT_STANDING || s.act == ACT_TOUCH || s.act == ACT_STOPPING {
+        // His feet stay where he stood and leave the ground within two ticks.
+        s.act = ACT_STARTING
+        s.for_t = 0
+        s.phase = CONTACT - 1.5 * adv
+        s.spot_x = px
+        s.spot_z = pz
+    } else if s.act == ACT_DASHING {
+        s.act = ACT_LANDING
+        s.for_t = 0
+        s.phase = 0.0
+        s.spot_x = px + wx * ahead
+        s.spot_z = pz + wz * ahead
+    } else {
+        s.for_t += 1
+        s.phase += s.adv
+        if s.phase >= 1.0 {
+            s.phase -= 1.0
+            s.spot_x = s.next_x
+            s.spot_z = s.next_z
+        }
+        if wx * s.way_x + wz * s.way_z < TURN_COS {
+            s.act = ACT_TURNING
+            s.for_t = 0
+        } else if (s.act == ACT_STARTING && s.for_t >= START_TICKS)
+            || (s.act == ACT_TURNING && s.for_t >= TURN_TICKS)
+            || (s.act == ACT_LANDING && s.for_t >= LAND_TICKS) {
+            s.act = ACT_RUNNING
+            s.for_t = 0
+        }
+    }
+    s.adv = adv
+    s.long = long
+    s.way_x = wx
+    s.way_z = wz
+    // Where his feet leave the ground, and where they will come down, when
+    // either happens inside this tick.
+    if s.phase < CONTACT && s.phase + adv >= CONTACT {
+        let at = (CONTACT - s.phase) / adv
+        s.off_x = s.spot_x - (px + dx * at)
+        s.off_z = s.spot_z - (pz + dz * at)
+    }
+    if s.phase + adv >= 1.0 {
+        let at = (1.0 - s.phase) / adv
+        s.next_x = px + dx * at + wx * ahead
+        s.next_z = pz + dz * at + wz * ahead
+    }
+}
+
+priv fn stop_from(mut s: Steps, hero: rules.Player) {
+    s.act = ACT_STOPPING
+    s.gait = s.worn
+    s.for_t = 0
+    s.rel_x = s.feet_x - metres(hero.x)
+    s.rel_z = s.feet_z - metres(hero.y)
+    s.rose = s.lifted
+}
+
+// A tick without a step.
+priv fn rest_step(mut s: Steps, hero: rules.Player) {
+    if s.act == ACT_DASHING || hopping(s.act) {
+        stop_from(mut s, hero)
+        return
+    }
+    s.for_t += 1
+    let done = if s.act == ACT_STOPPING {
+        s.for_t >= STOP_TICKS
+    } else if s.act == ACT_TOUCH {
+        s.for_t >= if s.touch == TOUCH_SWORD { SWORD_TICKS } else { GLANCE_TICKS }
+    } else {
+        false
+    }
+    if done {
+        if s.act == ACT_STOPPING { s.still = 0 }
+        s.act = ACT_STANDING
+        s.for_t = 0
+    }
+}
+
+// Breath and touches, while he only stands.
+priv fn stand_on(mut s: Steps, attacking: bool) {
+    let standing = s.act == ACT_STANDING || s.act == ACT_TOUCH
+    if !standing || attacking {
+        if s.act == ACT_TOUCH {
+            s.act = ACT_STANDING
+            s.for_t = 0
+        }
+        s.still = 0
+        s.wait = 0
+        return
+    }
+    s.still += 1
+    s.wait += 1
+    if s.act == ACT_STANDING && s.wait >= s.need {
+        s.touch = next_of(s.seed, TOUCH_KIND, s.touches, 3, s.touch)
+        s.act = ACT_TOUCH
+        s.for_t = 0
+        s.touches += 1
+        s.wait = 0
+        s.need = pause_of(s.seed, s.touches)
+    }
+}
+
+// His turn covers part of what is left toward the way he faces after the tick.
+priv fn turn_on(mut s: Steps, hero: rules.Player, going: bool) {
+    let goal: f32 = 0.0
+    if going {
+        let fx = hero.face_x.to_f32()
+        let fz = hero.face_y.to_f32()
+        let long = std.f32.max(length_of(fx, fz), 1.0)
+        let toward = (fx * std.f32.sin(YAW) + fz * std.f32.cos(YAW)) / long
+        let right = (fx * right_x() + fz * right_z()) / long
+        s.behind = shows_back(toward, true, s.behind)
+        let turn = turn_offset(right, true, s.behind)
+        goal = if s.behind { wrapped(std.f32.PI + turn) } else { turn }
+    } else {
+        s.behind = false
+    }
+    s.fresh = std.f32.abs(wrapped(goal - s.goal)) > 0.2
+    s.goal = goal
+    s.was_angle = s.angle
+    s.angle = wrapped(s.angle + std.f32.clamp(wrapped(goal - s.angle) * COVERS, -MOST_STEP, MOST_STEP))
+}
+
+// Where the sword wants to be: trailing past his side while he moves, shifted up
+// and back in a touch, else upright beside him.
+priv fn sword_goal(s: Steps) -> Hand {
+    if s.act == ACT_DASHING || hopping(s.act) {
+        let side: f32 = if 0.0 - (s.way_x * right_x() + s.way_z * right_z()) >= -0.1 { 1.5 } else { -1.5 }
+        let x = side * right_x() - s.way_x
+        let z = side * right_z() - s.way_z
+        return Hand { yaw: std.f32.atan2(z, x), pitch: 0.12, out: 0.75, high: 0.85 }
+    }
+    if s.act == ACT_TOUCH && s.touch == TOUCH_SWORD && s.for_t < SHIFT_TICKS {
+        let x = right_x() - 0.6 * std.f32.sin(YAW)
+        let z = right_z() - 0.6 * std.f32.cos(YAW)
+        return Hand { yaw: std.f32.atan2(z, x), pitch: 1.1, out: 1.0, high: 1.35 }
+    }
+    resting()
+}
+
+priv fn hand_toward(a: Hand, b: Hand, t: f32) -> Hand {
+    Hand {
+        yaw: wrapped(a.yaw + wrapped(b.yaw - a.yaw) * t),
+        pitch: blended(a.pitch, b.pitch, t),
+        out: blended(a.out, b.out, t),
+        high: blended(a.high, b.high, t),
+    }
+}
+
+/// Once after each tick, never once a picture: `dash_ticks` is how long a dash
+/// lasts, `attacking` whether an attack's movement shows and `hand` where that
+/// movement holds the sword.
+pub fn Steps.hear(mut s: Steps, hero: rules.Player, dash_ticks: u32, attacking: bool, hand: Option<Hand>) {
+    let dx = metres(hero.x) - metres(hero.prev_x)
+    let dz = metres(hero.y) - metres(hero.prev_y)
+    // A fall, or standing somewhere else, leaves nothing to carry over.
+    if hero.down || (!hero.dashing && length_of(dx, dz) > JUMPED) {
+        let touches = s.touches
+        let touch = s.touch
+        let worn = s.worn
+        s = Steps.new(s.seed)
+        s.worn = worn
+        s.gait = worn
+        s.touches = touches
+        s.touch = touch
+        s.need = pause_of(s.seed, touches)
+        s.feet_x = metres(hero.x)
+        s.feet_z = metres(hero.y)
+        return
+    }
+    s.dash_ticks = dash_ticks
+    let going = hero.dashing || moved(hero)
+    if hero.dashing {
+        take_way(mut s, hero)
+        // A dash right after a dash shows in the ticks left, not in `dashing`.
+        let anew = s.act != ACT_DASHING || hero.dash_left + 1 >= dash_ticks
+        s.for_t = if anew { 0 } else { s.for_t + 1 }
+        s.act = ACT_DASHING
+        // A dash keeps what it began with.
+        if anew { s.gait = s.worn }
+    } else if going {
+        run_step(mut s, hero)
+    } else {
+        rest_step(mut s, hero)
+    }
+    if s.act == ACT_STANDING || s.act == ACT_TOUCH { s.gait = s.worn }
+    stand_on(mut s, attacking)
+    turn_on(mut s, hero, going)
+    if hand is .Some(held) {
+        s.sword = held
+        s.was_sword = held
+    } else {
+        s.was_sword = s.sword
+        s.sword = hand_toward(s.sword, sword_goal(s), COVERS)
+    }
+    let end = s.shown(plain(metres(hero.x), metres(hero.y)), 1.0, false, false)
+    s.feet_x = end.pose.x
+    s.feet_z = end.pose.z
+    s.lifted = end.pose.height
+}
+
+priv fn plain(x: f32, z: f32) -> Pose {
+    Pose { x: x, z: z, height: 0.0, tall: 1.0, back: false, turn: 0.0, way_x: 0.0, way_z: 1.0, hopping: false }
+}
+
+priv fn is_resting(h: Hand) -> bool {
+    let rest = resting()
+    std.f32.abs(h.pitch - rest.pitch) < REST_NEAR && std.f32.abs(h.out - rest.out) < REST_NEAR
+        && std.f32.abs(h.high - rest.high) < REST_NEAR
+}
+
+/// Bob as the picture `blend` of a tick after the last one shows him. `pose` is
+/// his true place, way and sinking; what comes back has his feet's place, and
+/// bends over to where he truly is. `fallen` leaves it as it is, `calm` takes
+/// away the breath and the touches.
+pub fn Steps.shown(s: Steps, pose: Pose, blend: f32, fallen: bool, calm: bool) -> Shown {
+    let out = Shown.still(pose)
+    if fallen { return out }
+    let t = s.for_t.to_f32() + blend
+    let act = if calm && s.act == ACT_TOUCH { ACT_STANDING } else { s.act }
+    let gait = s.gait
+    let feet_x = pose.x
+    let feet_z = pose.z
+    let height: f32 = 0.0
+    let tall: f32 = 1.0
+    let fold: f32 = 0.0
+    let lean_x: f32 = 0.0
+    let lean_z: f32 = 0.0
+    let down = true
+    if hopping(act) {
+        let p = s.phase + s.adv * blend
+        let ahead = CONTACT / 2.0 * s.long
+        if p < CONTACT {
+            let c = std.f32.clamp(p / CONTACT, 0.0, 1.0)
+            feet_x = s.spot_x
+            feet_z = s.spot_z
+            tall = 1.0 - 0.14 * std.f32.sin(std.f32.PI * c) * gait.brake
+            fold = 0.35 * std.f32.sin(std.f32.PI * c) * gait.brake
+        } else if p < 1.0 {
+            let a = (p - CONTACT) / (1.0 - CONTACT)
+            let w = smooth(a)
+            feet_x = pose.x + blended(s.off_x, s.way_x * ahead, w)
+            feet_z = pose.z + blended(s.off_z, s.way_z * ahead, w)
+            let fast = std.f32.min(1.0, s.adv * s.long / HALF_RUN)
+            height = HOP_HIGH * gait.hop * fast * std.f32.sin(std.f32.PI * a)
+            tall = 1.0 + 0.08 * std.f32.sin(std.f32.PI * std.f32.min(1.0, 2.0 * a))
+            fold = 0.5 * std.f32.sin(std.f32.PI * a)
+            down = height <= 0.0
+        } else {
+            feet_x = s.next_x
+            feet_z = s.next_z
+        }
+        lean_x = s.way_x * 0.08 * gait.lean
+        lean_z = s.way_z * 0.08 * gait.lean
+        let lean: f32 = 0.0
+        if act == ACT_STARTING {
+            let k = 1.0 - std.f32.min(t / START_TICKS.to_f32(), 1.0)
+            lean = 0.2 * k
+            fold = std.f32.max(fold, 0.55 * k)
+            tall *= 1.0 - 0.08 * k
+        } else if act == ACT_TURNING {
+            lean = 0.25 * (1.0 - std.f32.min(t / TURN_TICKS.to_f32(), 1.0))
+        } else if act == ACT_LANDING {
+            let k = 1.0 - std.f32.min(t / LAND_TICKS.to_f32(), 1.0)
+            fold = std.f32.max(fold, 0.9 * k * gait.brake)
+            tall *= 1.0 - 0.24 * k * gait.brake
+        }
+        lean_x += s.way_x * lean * gait.lean
+        lean_z += s.way_z * lean * gait.lean
+    } else if act == ACT_STOPPING {
+        // His feet come under him through the air, never along the ground.
+        let part = std.f32.min(t / 4.0, 1.0)
+        feet_x = pose.x + s.rel_x * (1.0 - smooth(part))
+        feet_z = pose.z + s.rel_z * (1.0 - smooth(part))
+        if part < 1.0 {
+            height = std.f32.max(s.rose * (1.0 - part), 0.12 * gait.hop * std.f32.sin(std.f32.PI * part))
+            down = height <= 0.0
+        }
+        // Deeper or shallower in some armor, never longer.
+        tall = 1.0 + (keyed(t, [0.0, 5.0, 11.0, 14.0], [0.9, 0.82, 1.05, 1.0]) - 1.0) * gait.brake
+        fold = keyed(t, [0.0, 5.0, 9.0, 14.0], [0.4, 0.7, 0.15, 0.0]) * gait.brake
+        let lean = -0.18 * gait.lean * (1.0 - std.f32.clamp((t - 5.0) / 6.0, 0.0, 1.0))
+        lean_x = s.way_x * lean
+        lean_z = s.way_z * lean
+    } else if act == ACT_DASHING {
+        let p = std.f32.clamp(t / std.f32.max(s.dash_ticks.to_f32(), 1.0), 0.0, 1.0)
+        // Rounder than a triangle, and no steeper than he can be followed.
+        height = DASH_HIGH * gait.dash * 0.5 * (std.f32.sin(std.f32.PI * p) + 1.0 - std.f32.abs(2.0 * p - 1.0))
+        down = height <= 0.0
+        tall = keyed(t, [0.0, 3.0, 7.0, 10.0], [0.82, 1.18, 1.08, 0.85])
+        fold = keyed(t, [0.0, 2.0, 5.0, 8.0], [0.6, 0.0, 0.7, 0.15])
+        let reach = 0.25 * smooth((p - 0.6) / 0.4)
+        feet_x = pose.x + s.way_x * reach
+        feet_z = pose.z + s.way_z * reach
+        if gait.ball {
+            let rolled = smooth(std.f32.sin(std.f32.PI * p))
+            tall = blended(tall, BALL_TALL, rolled)
+            fold = blended(fold, MOST_FOLD, rolled)
+        }
+        let lean = (0.15 + 0.2 * std.f32.sin(std.f32.PI * p)) * gait.lean
+        lean_x = s.way_x * lean
+        lean_z = s.way_z * lean
+    } else if !calm {
+        let into = (s.still.to_f32() + blend) / BREATH_TICKS
+        let breath = 0.5 - 0.5 * std.f32.cos(std.f32.TAU * into)
+        fold = 0.2 * breath
+        tall = 1.0 - 0.02 * breath
+    }
+    tall = std.f32.max(tall, LEAST_TALL)
+    fold = std.f32.min(fold, MOST_FOLD)
+    let leaning = length_of(lean_x, lean_z)
+    if leaning > MOST_LEAN {
+        lean_x *= MOST_LEAN / leaning
+        lean_z *= MOST_LEAN / leaning
+    }
+    // Leaning toward the camera shortens him on the picture, so that part of a
+    // lean is halved.
+    let near = std.f32.max(0.0, lean_x * std.f32.sin(YAW) + lean_z * std.f32.cos(YAW))
+    lean_x -= 0.5 * near * std.f32.sin(YAW)
+    lean_z -= 0.5 * near * std.f32.cos(YAW)
+    // A new way shows whole in its first picture.
+    let angle = if s.fresh { s.angle } else { s.was_angle + wrapped(s.angle - s.was_angle) * blend }
+    if act == ACT_TOUCH && s.touch != TOUCH_SWORD {
+        let ease = std.f32.clamp(t / 10.0, 0.0, 1.0) * std.f32.clamp((GLANCE_TICKS.to_f32() - t) / 10.0, 0.0, 1.0)
+        let side: f32 = if s.touch == TOUCH_RIGHT { 1.0 } else { -1.0 }
+        angle += GLANCE_ASIDE * ease * side
+    }
+    let side = sided_of(angle)
+    out.act = act
+    out.down = down
+    out.pose.x = feet_x
+    out.pose.z = feet_z
+    out.pose.height = height
+    out.pose.tall = pose.tall * tall
+    out.pose.back = side.back
+    out.pose.turn = side.turn
+    // He leans from his feet over to where he truly is, a metre up.
+    out.bend_x = pose.x - feet_x + lean_x
+    out.bend_z = pose.z - feet_z + lean_z
+    out.fold = fold
+    // Seen from the front and away from its rest, the sword is in his hand. A
+    // sword shifted in a touch is left out when less motion is asked for.
+    let hand = hand_toward(s.was_sword, s.sword, blend)
+    let quiet = calm && s.act == ACT_TOUCH
+    if !side.back && !quiet && !is_resting(hand) {
+        let fx = std.f32.cos(hand.yaw)
+        let fz = std.f32.sin(hand.yaw)
+        let back = std.f32.sin(LEAN) * hand.high
+        out.blade = Blade {
+            held: true,
+            x: pose.x + fx * hand.out - std.f32.sin(YAW) * back,
+            z: pose.z + fz * hand.out - std.f32.cos(YAW) * back,
+            height: std.f32.cos(LEAN) * hand.high + height - 0.3 * fold,
+            fx: fx,
+            fz: fz,
+            pitch: hand.pitch,
+        }
+    }
+    out
+}

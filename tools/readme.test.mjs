@@ -7,6 +7,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { readGif } from './gif.mjs';
+import { SECRETS } from './private.mjs';
 import { LABELS, shares } from './shares.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -29,11 +31,14 @@ const planted = (files) => ({
 
 // --- links and pictures -----------------------------------------------------
 
-// Every address a Markdown page points to: links, pictures and HTML tags.
+// Every address a Markdown page points to: links, pictures and HTML tags. A
+// linked picture gives two: the picture, and the link around it.
 function targets(text) {
   return [
-    ...[...text.matchAll(/(!?)\[([^\]]*)\]\(\s*<?([^)\s>]+)>?[^)]*\)/g)]
-      .map(([, bang, words, at]) => ({ at, picture: bang === '!', words })),
+    ...[...text.matchAll(/!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?[^)]*\)/g)]
+      .map(([, words, at]) => ({ at, picture: true, words })),
+    ...[...text.matchAll(/(?<!!)\[((?:!\[[^\]]*\]\([^)]*\)|[^\]])*)\]\(\s*<?([^)\s>]+)>?[^)]*\)/g)]
+      .map(([, words, at]) => ({ at, picture: false, words })),
     ...[...text.matchAll(/<img\b[^>]*>/g)].map(([tag]) => ({
       at: /\bsrc="([^"]*)"/.exec(tag)?.[1] ?? '', picture: true, words: /\balt="([^"]*)"/.exec(tag)?.[1] ?? '',
     })),
@@ -42,6 +47,7 @@ function targets(text) {
 }
 
 const outside = (at) => /^[a-z][a-z0-9+.-]*:/i.test(at);
+const BADGES = 'https://img.shields.io/';
 const local = (at) => posix.normalize(decodeURI(at.split('#')[0])).replace(/\/$/, '');
 
 function linkFaults(project) {
@@ -49,7 +55,7 @@ function linkFaults(project) {
   for (const { at, picture, words } of targets(project.read('README.md'))) {
     if (picture && words.trim().length < 10) faults.push(`${at} has no words for people who cannot see it`);
     if (outside(at)) {
-      if (picture) faults.push(`${at} is a picture from outside`);
+      if (picture && !at.startsWith(BADGES)) faults.push(`${at} is a picture from outside`);
       continue;
     }
     if (at.startsWith('#')) continue;
@@ -63,21 +69,75 @@ const MOST_EACH = 900_000;
 const MOST_ALL = 4_000_000;
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
+// The one picture that moves, with rules of its own in place of the PNG rule.
+const ANIMATION = 'docs/pictures/frame-by-frame.gif';
+
+function animationFaults(path, bytes) {
+  let gif;
+  try {
+    gif = readGif(bytes);
+  } catch (fault) {
+    return [`${path} is not a GIF that can be read: ${fault.message}`];
+  }
+  const faults = [];
+  const { width, height, frames, repeats } = gif;
+  if (width !== 744 || height !== 684) faults.push(`${path} is ${width} by ${height}, not 744 by 684`);
+  if (frames.length !== 48) faults.push(`${path} has ${frames.length} frames, not 48`);
+  if (repeats !== 0) faults.push(`${path} does not repeat for ever`);
+  const short = frames.filter((f) => f.delay < 10).length;
+  if (short) faults.push(`${path} has ${short} frames shorter than 0.1 s`);
+  return faults;
+}
+
 function pictureFaults(project) {
   const faults = [];
   const there = project.files.filter((f) => f.startsWith('docs/pictures/'));
-  if (there.length < 4 || there.length > 5) faults.push(`there are ${there.length} pictures, not 4 or 5`);
+  // The four of the game, the two small ones of "Play online" and the moving one.
+  if (there.length !== 7) faults.push(`there are ${there.length} pictures, not 7`);
+  if (!there.includes(ANIMATION)) faults.push(`${ANIMATION} is missing`);
   let all = 0;
   for (const path of there) {
     const bytes = project.bytes(path);
     all += bytes.length;
-    if (!path.endsWith('.png') || !bytes.subarray(0, 8).equals(PNG)) faults.push(`${path} is not a PNG`);
+    if (path === ANIMATION) faults.push(...animationFaults(path, bytes));
+    else if (!path.endsWith('.png') || !bytes.subarray(0, 8).equals(PNG)) faults.push(`${path} is not a PNG`);
     if (bytes.length > MOST_EACH) faults.push(`${path} is ${bytes.length} bytes, over ${MOST_EACH}`);
   }
   if (all > MOST_ALL) faults.push(`the pictures are ${all} bytes together, over ${MOST_ALL}`);
   const shown = targets(project.read('README.md')).filter((t) => t.picture && !outside(t.at)).map((t) => local(t.at));
   for (const path of there) if (!shown.includes(path)) faults.push(`${path} is not on the front page`);
   for (const path of shown) if (!path.startsWith('docs/pictures/')) faults.push(`${path} is not in docs/pictures/`);
+  return faults;
+}
+
+// --- frame by frame ---------------------------------------------------------
+
+// Every line about a check in "Frame by frame" names one that exists.
+function frameFaults(project) {
+  const text = project.read('README.md');
+  const section = /^## Frame by frame\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(text)?.[1];
+  if (section === undefined) return ['there is no section "Frame by frame"'];
+  const faults = [];
+  if (!targets(section).some((t) => t.picture && !outside(t.at) && local(t.at) === ANIMATION)) {
+    faults.push(`"Frame by frame" does not show ${ANIMATION}`);
+  }
+  // A list item is its first line and the indented ones under it.
+  const items = [...section.matchAll(/^- .*(?:\n {2,}.*)*/gm)].map(([item]) => item.replace(/\s+/g, ' '));
+  if (!items.length) faults.push('"Frame by frame" names no check');
+  for (const item of items) {
+    const commands = [...item.matchAll(/`node (tools\/[\w.-]+\.mjs) ([\w-]+)`/g)];
+    if (!commands.length) faults.push(`"${item}" names no command`);
+    for (const [, script, asked] of commands) {
+      if (!project.files.includes(script)) {
+        faults.push(`${script} does not exist`);
+        continue;
+      }
+      const cases = /\brunCase\(\{([^}]*)\}/.exec(project.read(script))?.[1] ?? '';
+      if (!cases.split(',').map((c) => c.split(':')[0].trim()).includes(asked)) {
+        faults.push(`${script} has no case "${asked}"`);
+      }
+    }
+  }
   return faults;
 }
 
@@ -108,22 +168,98 @@ function wordFaults(project) {
   return faults;
 }
 
-// --- nothing private --------------------------------------------------------
+// --- badges, sections and the way to play -----------------------------------
 
-// Built from pieces, so that this file does not find itself.
-const SECRETS = {
-  'a home folder path': new RegExp(`/(?:${['Us', 'ers'].join('')}|${['ho', 'me'].join('')})/[A-Za-z0-9._-]+`),
-  'a private key': new RegExp(`${'-'.repeat(5)}BEGIN [A-Z ]*PRIVATE ${'KEY'}`),
-  'a key': new RegExp([
-    `${'AK'}IA[0-9A-Z]{16}`,
-    `${'gh'}[pousr]_[A-Za-z0-9]{30,}`,
-    `${'github'}_pat_[A-Za-z0-9_]{30,}`,
-    `\\b${'sk'}-[A-Za-z0-9_-]{32,}`,
-    `${'xo'}x[abprs]-[A-Za-z0-9-]{10,}`,
-    `${'AI'}za[0-9A-Za-z_-]{35}`,
-    `${'ph'}[cx]_[A-Za-z0-9]{32,}`,
-  ].join('|')),
+// Why a badge leads nowhere, by its words.
+const NO_LINK = {
+  'Drawn with WebGL2': 'it names what the browser has to offer, not a page',
+  'Played in desktop Chrome': 'it says where the game runs, not a page',
+  'Build on macOS with Apple silicon': 'it says what a build needs; the steps are under "Play it"',
+  'This is the first version': 'the words are all there is to say',
 };
+
+function badgeFaults(project) {
+  const text = project.read('README.md');
+  const faults = [];
+  const linked = new Set([...text.matchAll(/\[!\[[^\]]*\]\(([^)\s]+)[^)]*\)\]\([^)\s]+[^)]*\)/g)].map(([, at]) => at));
+  const badges = targets(text).filter((t) => t.picture && t.at.startsWith(BADGES));
+  for (const { at, words } of badges) {
+    if (words.trim().length < 10) faults.push(`${at} has no words for people who cannot see it`);
+    if (!linked.has(at) && !NO_LINK[words]) faults.push(`the badge "${words}" has no link and no reason for none`);
+  }
+  const pinned = /toolchain:\s*"([^"]+)"/.exec(project.read('workspace.blood'))?.[1];
+  const said = badges.map((t) => /\/badge\/Blood-([0-9.]+)-/.exec(t.at)?.[1]).filter(Boolean);
+  if (said.length !== 1 || said[0] !== pinned) {
+    faults.push(`the Blood badge says ${said.join(', ') || 'nothing'}; workspace.blood pins ${pinned}`);
+  }
+  return faults;
+}
+
+// The page's headings as GitHub names them, code blocks left out.
+function headings(text) {
+  const prose = text.replace(/^```[\s\S]*?^```/gm, '');
+  return [...prose.matchAll(/^(#{1,6}) +(.+?) *$/gm)].map(([, marks, words]) => ({
+    level: marks.length,
+    words,
+    anchor: words.toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replace(/ /g, '-'),
+  }));
+}
+
+function sectionFaults(project) {
+  const text = project.read('README.md');
+  const anchors = new Set(headings(text).map((h) => h.anchor));
+  const faults = [];
+  for (const { at } of targets(text)) {
+    if (at.startsWith('#') && !anchors.has(at.slice(1))) faults.push(`${at} reaches no heading`);
+  }
+  const contents = /^## Contents\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(text)?.[1] ?? '';
+  if (!/\]\(#/.test(contents)) faults.push('there is no table of contents');
+  if (/no version to play on the web/i.test(text)) faults.push('README.md says there is no web version');
+  return faults;
+}
+
+const ONLINE = ['https://bob-arpg.vercel.app', 'https://model-trains.vercel.app'];
+
+function onlineFaults(project) {
+  const text = project.read('README.md');
+  const first = headings(text).find((h) => h.level === 2)?.words;
+  if (first !== 'Play online') return [`the first section is "${first}", not "Play online"`];
+  const section = text.slice(text.indexOf('\n## Play online') + 1).split(/\n## /)[0];
+  const [here, trains] = ONLINE.map((at) => section.indexOf(at));
+  const faults = ONLINE.filter((at) => !section.includes(at)).map((at) => `"Play online" does not hold ${at}`);
+  if (!faults.length && here > trains) faults.push('"Play online" does not name this game first');
+  return faults;
+}
+
+// --- no long list of programs -----------------------------------------------
+
+const MOST_IN_A_ROW = 20;
+// A program and its version or versions, as `brew list --versions` writes them.
+const VERSIONED = /^[a-z0-9][a-z0-9@._+-]* [a-z]?\d[A-Za-z0-9._+-]*(?: \d[A-Za-z0-9._+-]*)*$/;
+
+function listFaults(project) {
+  const faults = [];
+  for (const path of project.files.filter((f) => f.endsWith('.md'))) {
+    let fenced = false;
+    let run = 0;
+    let longest = 0;
+    for (const line of project.read(path).split('\n')) {
+      if (/^\s*(```|~~~)/.test(line)) {
+        fenced = !fenced;
+        run = 0;
+      } else if (fenced && VERSIONED.test(line.trim())) {
+        run += 1;
+        longest = Math.max(longest, run);
+      } else {
+        run = 0;
+      }
+    }
+    if (longest > MOST_IN_A_ROW) faults.push(`${path} lists ${longest} programs with their versions in a row`);
+  }
+  return faults;
+}
+
+// --- nothing private --------------------------------------------------------
 
 function privateFaults(project) {
   const faults = [];
@@ -159,7 +295,7 @@ test('readme planted: a missing file, a picture from outside and one with no wor
   assert.doesNotMatch(faults, /docs\/a\.md does not exist/);
 });
 
-test('readme: the pictures are PNGs, small enough and all shown', () => {
+test('readme: the pictures are PNGs and one GIF, small enough and all shown', () => {
   assert.deepEqual(pictureFaults(real), []);
 });
 
@@ -176,6 +312,85 @@ test('readme planted: not a PNG, too big, too many together and one not shown', 
   assert.match(faults, /b\.png is 950000 bytes/);
   assert.match(faults, /together/);
   assert.match(faults, /b\.png is not on the front page/);
+});
+
+// A GIF of a few bytes: its size, its frames of one pixel each and how often it
+// repeats (null: it says nothing, so it plays once).
+function gif({ width = 744, height = 684, frames = 48, delay = 12, repeats = 0, pad = 0 } = {}) {
+  const two = (n) => [n & 255, n >> 8];
+  const out = [...Buffer.from('GIF89a'), ...two(width), ...two(height), 0x80, 0, 0, 0, 0, 0, 255, 255, 255];
+  if (repeats !== null) out.push(0x21, 0xff, 11, ...Buffer.from('NETSCAPE2.0'), 3, 1, ...two(repeats), 0);
+  for (let i = 0; i < frames; i += 1) {
+    out.push(0x21, 0xf9, 4, 0, ...two(delay), 0, 0);
+    out.push(0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 0x01, 0);
+  }
+  // A long comment, to make it as big as wanted.
+  if (pad) {
+    out.push(0x21, 0xfe);
+    for (let left = pad; left > 0; left -= 255) out.push(255, ...Array(255).fill(32));
+    out.push(0);
+  }
+  return Buffer.from([...out, 0x3b]);
+}
+
+const moving = (bytes, name = ANIMATION, page = `![The frames of Bob, one by one](${name})`) => pictureFaults(planted({
+  'README.md': page, ...(bytes ? { [name]: bytes } : {}),
+})).filter((fault) => !/^there are \d+ pictures/.test(fault));
+
+test('readme: a GIF is read for its size, frames, delays and repeats', () => {
+  const got = readGif(gif({ frames: 2, delay: 100 }));
+  assert.deepEqual(got, { width: 744, height: 684, repeats: 0, frames: [{ delay: 100 }, { delay: 100 }] });
+  assert.equal(readGif(gif({ repeats: null })).repeats, null);
+  const good = gif({ frames: 2 });
+  for (let end = 0; end < good.length; end += 1) assert.throws(() => readGif(good.subarray(0, end)), `cut at ${end}`);
+  assert.throws(() => readGif(Buffer.concat([good.subarray(0, -1), Buffer.from([0x99, 0x3b])])), /unknown/);
+});
+
+test('readme planted: the named animation is taken when right in every way', () => {
+  assert.deepEqual(moving(gif()), []);
+});
+
+test('readme planted: what is wrong with the animation, each in its own words', () => {
+  const png = Buffer.concat([PNG, Buffer.alloc(20)]);
+  const wrong = [
+    [png, /frame-by-frame\.gif is not a GIF that can be read/],
+    [gif().subarray(0, 200), /cut short/],
+    [gif({ frames: 1 }), /has 1 frames, not 48/],
+    [gif({ repeats: 1 }), /does not repeat for ever/],
+    [gif({ delay: 9 }), /48 frames shorter than 0\.1 s/],
+    [gif({ width: 743 }), /is 743 by 684, not 744 by 684/],
+    [gif({ pad: 900_000 }), /bytes, over 900000/],
+    [null, /frame-by-frame\.gif is missing/],
+  ];
+  for (const [bytes, words] of wrong) {
+    const faults = moving(bytes);
+    assert.equal(faults.length, 1, faults.join(' | '));
+    assert.match(faults[0], words);
+  }
+  assert.match(moving(gif(), ANIMATION, 'No picture.').join(), /frame-by-frame\.gif is not on the front page/);
+});
+
+test('readme planted: a good GIF under any other name is still not a PNG', () => {
+  assert.match(moving(gif(), 'docs/pictures/other.gif').join('\n'), /other\.gif is not a PNG/);
+});
+
+test('readme: every line of "Frame by frame" names a check that exists', () => {
+  assert.deepEqual(frameFaults(real), []);
+});
+
+test('readme planted: no section, no picture, no command, no script and no case', () => {
+  const faults = (page) => frameFaults(planted({
+    'README.md': page,
+    'tools/check-a.mjs': 'await runCase({ feet, open: opened }, \'check-a.mjs\', OUT);',
+  }));
+  const shown = `## Frame by frame\n\n![Four boxes of Bob](${ANIMATION})\n\n`;
+  assert.match(faults('## Another\n').join(), /no section/);
+  assert.match(faults('## Frame by frame\n\n- **A:** `node tools/check-a.mjs feet`\n').join(), /does not show/);
+  assert.match(faults(`${shown}- **A:** nothing named.\n\n## B\n`).join(), /names no command/);
+  assert.match(faults(`${shown}- **A:** \`node tools/check-b.mjs feet\`\n`).join(), /check-b\.mjs does not exist/);
+  assert.match(faults(`${shown}- **A:** \`node tools/check-a.mjs hop\`\n`).join(), /has no case "hop"/);
+  assert.deepEqual(faults(`${shown}- **A:** on\n  two lines. \`node tools/check-a.mjs open\`\n- **B:**\n`
+    + '  `node tools/check-a.mjs feet`\n\nAfter.\n'), []);
 });
 
 test('readme: the shares are what tools/shares.mjs counts', () => {
@@ -236,4 +451,64 @@ test('readme: no goal, plan, check or profile is in the project', () => {
 
 test('readme planted: a plan and a profile', () => {
   assert.equal(folderFaults(planted({ 'plans/a.md': '', 'user-data/b': '', 'docs/c.md': '' })).length, 2);
+});
+
+test('readme: every badge leads somewhere or says why not, and Blood is the pinned one', () => {
+  assert.deepEqual(badgeFaults(real), []);
+});
+
+test('readme planted: a badge with no link, one with no words and an old Blood', () => {
+  const badge = (name) => `https:/${'/'}img.shields.io/badge/${name}`;
+  const faults = badgeFaults(planted({
+    'README.md': `![A badge that leads nowhere](${badge('a-b-555')})\n`
+      + `[![](${badge('Blood-0.0.1-555')})](docs/a.md)\n![Drawn with WebGL2](${badge('c-d-555')})`,
+    'workspace.blood': 'toolchain: "0.0.26"',
+  })).join('\n');
+  assert.match(faults, /"A badge that leads nowhere" has no link/);
+  assert.match(faults, /no words/);
+  assert.match(faults, /Blood badge says 0\.0\.1; workspace\.blood pins 0\.0\.26/);
+  assert.doesNotMatch(faults, /WebGL2/);
+});
+
+test('readme: the contents reach their headings and the web version is not denied', () => {
+  assert.deepEqual(sectionFaults(real), []);
+});
+
+test('readme planted: a contents entry to nowhere and a denied web version', () => {
+  const faults = sectionFaults(planted({
+    'README.md': '## Contents\n\n- [Here](#the-same-run-every-time)\n- [Gone](#gone)\n\n'
+      + '## The same run, every time\n\nThere is no version to play on the web.\n',
+  }));
+  assert.equal(faults.length, 2);
+  assert.match(faults.join('\n'), /#gone reaches no heading/);
+  assert.match(faults.join('\n'), /no web version/);
+  assert.match(sectionFaults(planted({ 'README.md': '## A\n' })).join(), /no table of contents/);
+});
+
+test('readme: "Play online" comes first and holds both games, this one first', () => {
+  assert.deepEqual(onlineFaults(real), []);
+});
+
+test('readme planted: another first section, a game missing and the wrong order', () => {
+  const page = (body) => onlineFaults(planted({ 'README.md': body })).join('\n');
+  assert.match(page('# T\n\n## What it is\n\n## Play online\n'), /first section is "What it is"/);
+  assert.match(page(`## Play online\n\n${ONLINE[0]}\n\n## B\n${ONLINE[1]}\n`), /does not hold .*model-trains/);
+  assert.match(page(`## Play online\n\n${ONLINE[1]} ${ONLINE[0]}\n`), /this game first/);
+  assert.equal(page(`## Play online\n\n${ONLINE[0]} ${ONLINE[1]}\n`), '');
+});
+
+test('readme: no Markdown file holds a long list of programs', () => {
+  assert.deepEqual(listFaults(real), []);
+});
+
+test('readme planted: a list of 21 programs, not one of 20 or one outside a fence', () => {
+  const list = (n) => Array.from({ length: n }, (_, i) => `program-${i} 1.${i}.0`).join('\n');
+  const faults = listFaults(planted({
+    'a.md': `\`\`\`\n${list(19)}\nx264 r3222\nsqlite 3.54.1 3.55.0\n\`\`\`\n`,
+    'b.md': `\`\`\`\n${list(20)}\n\`\`\`\n`,
+    'c.md': list(30),
+    'd.txt': `\`\`\`\n${list(30)}\n\`\`\`\n`,
+  }));
+  assert.equal(faults.length, 1);
+  assert.match(faults[0], /a\.md lists 21 programs/);
 });

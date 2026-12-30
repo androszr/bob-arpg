@@ -1,7 +1,6 @@
 # Look: how Bob: Total Debug appears and sounds
 
-Written 28 December 2026. The later steps build the picture and the sound from
-this file. [`architecture.md`](architecture.md) wins where the two differ. The
+Written 28 December 2026. The picture and the sound are built from this file. [`architecture.md`](architecture.md) wins where the two differ. The
 fight document (`docs/fight.md`, not written yet when this was) decides when
 something happens and how long it lasts; this file decides how it appears inside
 that time. A number here is a starting value, turned by playing. A number marked
@@ -97,23 +96,34 @@ colour values as a contrast ratio (lighter brightness plus 0.05 over darker plus
 
 Rules:
 
-- **Green is Bob's alone.** Nothing else uses it. His pink tongue is the only
-  other colour, and only while it is out.
+- **Green is Bob's alone.** Nothing else uses it. His pink tongue, only while it
+  is out, and the three ranks of finds are the only other colours.
 - **An enemy about to strike** shows it by shape and by light, never by colour
   alone: it takes its warning pose, its paper edge widens and flashes white, and
   a mark appears on the ground (a ring, or a wedge along a charge).
-- **A find is told without any colour.** The three ranks (names and contents are
-  the fight document's) differ like this:
+- **A find's rank is told by colour, by shape and by word.** Finds are the only
+  other colour in the world, three of them, never green, and never the only sign:
+  without colour the three still differ. The names and contents are the fight
+  document's.
 
-  | Rank | Outline | Light column | Mark on the ground |
-  |---|---|---|---|
-  | lowest | a small diamond | 1 m | one ring |
-  | middle | a tall diamond with a crossbar | 2.5 m | two rings |
-  | highest | a star with four points | 5 m | two rings and four spikes |
+| Rank | Colour (red, green, blue) | Contrast to paper, to ink | Outline | Light column | Mark on the ground | Mark before the words |
+|---|---|---|---|---|---|---|
+| Pebble, the lowest | slate blue: 91, 120, 150 | 3.5, 4.3 | a small diamond | 1 m | one ring | an open diamond |
+| Shell, the middle | amber: 184, 96, 10 | 3.4, 4.5 | a tall diamond with a crossbar | 2.5 m | two rings | a diamond with a core |
+| Pearl, the highest | violet: 138, 79, 216 | 3.8, 4.0 | a star with four points | 5 m | two rings and four spikes | a four-pointed star |
 
-  The light column is drawn as a shape of its own and every find shows it. Only
-  the light it casts on things around counts against the 16 small lights.
-  Its name shows when Bob is within 4 m, and only for the two nearest finds.
+  The outline is filled flat with the colour and keeps its ink edge; the rings and
+  spikes on the ground take it too; nothing of it glows. The light column is
+  drawn as a shape of its own, stays white, and every find shows it. Only the
+  light it casts on things around counts against the 16 small lights. Words stay
+  pale on dark, with a bar in the rank's colour and its mark before them. The
+  colours are set in `src/web/palette.blood`; `web/page.css` mirrors them.
+  A name shows when Bob is within 6 m, for no more than two finds; the one E
+  would take is always one of them, with a framed E before it.
+- **The backpack panel** stands at the left, a dark plate with pale words, at
+  most 36 in 100 of the picture's width, so that the fight and Bob stay in view.
+  A row has the rank's bar and mark, the name, the rank word, the place and what
+  it does; the chosen row is framed. Its rows and Drop buttons take no focus.
 - **Ink splashes fade** out within 4 s, so the ground around Bob stays pale.
 - **Above 100 enemies on the picture,** effects thin out first, in the
   architecture's order: marks and sparks (splashes included), then small lights,
@@ -127,6 +137,18 @@ with bugs in front of him. The bugs keep their solid bodies: turning them into
 thin outlines was turned down, because a see-through bug reads as harmless. The
 ring is bare paper 1.2 m across with no splashes and no hatching. All of this is
 drawing only; the rules of the crowd do not change.
+
+**Walls never cover a fight.** Bob, his sword, his sweep and its trailing shapes
+are always drawn over walls and lamps. A wall is where he fights, and his picture
+leans back into the wall behind him, so he counts as nearer to the eye than he is
+and does not move on the screen. What is within 4 m of him counts the same, so
+bugs, finds, sparks, warnings and flying bodies beside him are seen and still
+cover each other and him in their right order: 4 m is his sweep's 3.35 m and a
+body. From 4 m it fades, and from 5 m walls hide bugs as before. A beetle's charge
+warns from up to 9 m, so each part of its line counts by where that part lies.
+Splashes and a wasp's dark spot lie on the ground and walls cover them, since ink
+running up a wall would look wrong. A lit lamp is 6 m high and is seen over walls
+without this. Walls still sink before him, to keep the ground there readable.
 
 ## Light and mood
 
@@ -146,19 +168,18 @@ drawing only; the rules of the crowd do not change.
   tired eyes: less contrast between ink and paper, wider and softer lines.
 - **No wet stone and no coloured light.**
 
-**How Bob's colour reaches the screen.** Today's final pass reads one grey
-amount. It will read three amounts, one each for red, green and blue. The world
-writes the same number three times, so it looks as now. Bob and his tongue write,
-for each channel, the amount that gives their own colour: from 0 (ink) to 1
-(paper), and from 1 to 2 for the part above paper, which the final pass already
-mixes toward white. Two of his colours need that part: the green of his eyes
-(0.93 against paper's 0.88) and the red of his tongue (0.91). So that they do not
-glow, the glow's first pass changes: today it keeps whatever each channel has
-above 1, and it will keep only what the smallest of the three has above 1. The
-world's glow is grey, so it stays the same. Each colour of Bob's has at least one
-channel at or below paper, so none glows; the white glint in his eyes is held to
-that too, with its red at paper. This needs no new drawing target and keeps
-smooth edges.
+**How Bob's colour reaches the screen.** The final pass reads three amounts, one
+each for red, green and blue. The world writes the same number three times, so it
+is drawn in greys; in the world only the inside and mark of a find on the ground
+write the colour of its rank. Bob, his tongue and what he wears write, for each
+channel, the amount that gives their own colour (worn pieces in ink, two greys,
+steel, and their find's rank colour): from 0 (ink) to 1 (paper), and from 1 to 2 for the
+part above paper, which the final pass mixes toward white. Two of his colours
+need that part: the green of his eyes (0.93 against paper's 0.88) and the red of
+his tongue (0.91). So that they do not glow, the glow's first pass keeps only what
+the smallest of the three channels has above 1. The world's glow is grey, so it
+passes whole. Each colour of Bob's has at least one channel at or below paper, so
+none glows. This needs no drawing target of its own and keeps smooth edges.
 
 ## What each part costs
 
@@ -216,7 +237,7 @@ Places and things:
 | Thing | Silhouette | Parts | Triangles at most |
 |---|---|---|---|
 | Stone | a low cluster of rough lumps | 3 | 200 |
-| Wall | a row of rough blocks, taller than Bob, with an ink gap between them | 1 block, repeated | 60 a block |
+| Wall | a row of rough blocks 1.4 m high, a little lower than Bob, with an ink gap between them | 1 block, repeated | 60 a block |
 | Lamp (the place to stand up again) | a bent post with a hanging white light | 4 | 200 |
 | Finds | the three outlines in the table above | 2 | 40 |
 
@@ -270,11 +291,117 @@ bugs' lines are as thick as his outline, about a third of one of his pixels.
 
 Built so: he turns at most 45 degrees toward where he goes, changes side only
 when at least a fifth of his way leads up or down the picture, and leans back
-0.6 radians.
+0.6 radians. A new way swings him round, covering 0.42 of what is left each tick
+and never more than 57 degrees, so that he is round in about a tenth of a second.
 
-**His sword** is always in his hand, drawn by us in the same grid, in paper and
-ink: over the shoulder at rest, trailing behind in a hop, level and wide in a
-sweep.
+**His sword** is drawn by us, in paper, ink and grey: beside him or over the shoulder
+at rest, and otherwise in his hand: trailing past his side while he moves, and
+in an attack's movement, from which it swings back to where the next movement
+wants it. From behind it stays over his shoulder. It is one sword, so it goes
+from each place to the next without a jump. In the hand it is a blade of its own, with the green edge on all four
+sides and two thin streaks behind it (no streaks when the Mac asks for less
+motion). Its length is the sword's own, 1.35 to 2.1 m, and it ends within 2.4 m
+of him, within 3.1 m for Long Reed; the arc on the ground, not the blade, tells
+the reach.
+
+### What he wears
+
+Each find he puts on shows on him at once, in the game and beside the open
+backpack, standing, running, dashing and striking. His body is always bare Bob.
+The swords are our own drawings in his grid (`src/web/gear.blood`); armor, gloves,
+shoes and the charm are things of their own laid over him
+(`src/web/wear.blood`), so that they stand out from him and lean, squash, fold and
+turn with him. They are paper, ink, two greys (0.30 and 0.62) and the colour of
+the find's rank, never green.
+
+| Place | What is seen |
+|---|---|
+| Sword | its own blade in his hand, at rest and over the shoulder: Whetstone broad with a grey ridge, Nicked Edge notched, Twin Cut two thin blades, Long Reed long with joints |
+| Old Hide | an open hide coat: two flaps with his belly green between them, a thick belt with the coloured buckle, a pad on each shoulder; closed with a seam from behind |
+| Beetle Back | a breastplate with a pale rim and rivets, domed shoulder plates past his arms, the coloured core on it; from behind two wing cases in two heights with the seam between |
+| Ebb Mail | a shirt of links with short sleeves and a coloured clasp, the hem in two separate tabs with green between |
+| Reed Wraps | two bands round each wrist and one loose end |
+| Stone Fists | heavy blocks clearly larger than his hands, the coloured mark on the knuckle |
+| Wasp Hands | a flared cuff, one stripe, a coloured sting pointing down |
+| Reed Cord | a sole wider than his foot and one strap over it |
+| Spring Leg | a coloured boot top, a pale coil, a dark sole |
+| Ink Wake | a dark boot with a pale top and a coloured toe that sticks out |
+| Charm | a framed stone in the rank's colour, about one and a half of his pixels, low on his chest in front of any armor, with no cord; the same for all four, from the front only |
+
+**How a piece is drawn.** A piece is a box that stands at least 0.08 m in front
+of his body and reaches past his outline. It has a line of ink round it, a third
+of one of his pixels wide and half a pixel below, which reads as its shadow; small
+marks on it have none. Its front and sides take the same light and pen lines as
+his green, and in shade it is half as bright. His green edge goes round body and
+pieces together, outside their ink and thinner beside a piece, so it never runs
+across what he wears: it goes round each piece as the camera sees it, its top and
+underside with it. That holds seen head on. When he turns, a side of a piece can
+reach past the edge, and a thin green strip of it can lie across that side, as
+happens with a side of his own body. From behind, the sword over his shoulder lies over whatever
+he wears under it, armor or glove, and its green edge comes forward with it.
+
+**Limits**, held by `src/web/wear_tests.blood` in every outfit: nothing is above
+line 8 of his picture and green stays under his pupils; nothing reaches below his
+feet; at most three inked shapes a side for each find, besides its one coloured
+mark; green worth at least 8 of his pixels stays uncovered below his eyes, ink
+counting as covering; body and edge together are at most 11,016 corners from the
+front and 11,376 from behind. To pay for the shapes, the sides between two pixels
+of his body of one depth are not drawn, nor the ink behind a pixel with
+neighbours on every side.
+
+His own meshes are made again when what he wears changes, and only then.
+
+**How it trails him.** The loose parts follow him a moment late
+(`src/web/sway.blood`). A small spring, fed once a tick after his steps and
+attack movements, is pushed by the change of his speed, not by his speed: a
+start leaves the parts behind, a stop or a landing carries them on, and a turn
+or a squash in a strike or a spin pushes them too. A part is held at its top line
+and loose toward its lower one; ink, small marks and his green edge at a height
+take the same share, so no line stays behind.
+
+| Part | Share of the swing at its lowest line |
+|---|---|
+| The charm's stone, Reed Wraps' loose end, Ebb Mail's hem tabs | 1 |
+| Old Hide's flaps (the closed back from behind), Wasp Hands' sting, Reed Cord's strap and its ends | 0.7 |
+| Beetle Back's shoulder plates and wing cases, Spring Leg's boot top, Stone Fists, Ink Wake's toe | 0.4 |
+| Belts, the breastplate and its scale, Old Hide's shoulder pads, Ebb Mail's shirt and sleeves, bands round a wrist, Wasp Hands' cuff and hand, soles | 0 |
+
+Nothing of his own body, face, legs or sword trails, and soles stay on the
+ground. The swing is at most 0.1 m, two thirds of one of his pixels, comes to
+rest (under 0.005 m) within 30 ticks of the last push and crosses the middle at
+most twice; running straight it keeps only a little of the hop. Height pushes
+less than movement along the ground, so that a run does not wobble. A fall, a
+new run, a jump of more than a metre in a tick and the open backpack start it
+anew at rest; a pause after a blow holds it. With less motion asked for the
+parts stay with him.
+
+**How it moves him.** Shoes and armor change how he moves (`Gait` in
+`src/web/gear.blood`). Each number multiplies bare Bob's; with nothing on he
+moves as described below. None of it changes a length in ticks or where he truly
+is.
+
+| Piece | Hop height | Hop length | Brake depth | Lean | Dash height |
+|---|---|---|---|---|---|
+| Reed Cord | 0.7 | 1.2 | 1 | 1.2 | 0.8 |
+| Spring Leg | 1.6 | 1 | 0.9 | 0.9 | 1 |
+| Ink Wake | 0.45 | 1 | 1 | 1.3 | 0.45 |
+| Old Hide | 0.9 | 1 | 1.1 | 1.1 | 1 |
+| Beetle Back | 0.7 | 1 | 1.35 | 1.4 | 0.85 |
+| Ebb Mail | 1.15 | 1 | 0.8 | 0.85 | 1 |
+
+Brake depth is how far he squashes and folds in stopping, landing and at each
+contact. Spring Leg also curls him up in the middle of a dash. In no outfit does
+he dash higher than bare, a hop still lasts at most 20 ticks, he leans at most
+0.45 and never squashes below 0.6. A swap shows from the next contact, or the
+next dash.
+
+Sword and gloves change what follows a blow (`Grip`): from tick 5, so never
+before it has landed, Whetstone or Stone Fists carry his turn, squash and blade
+1.4 times as far (both together 1.6), and Twin Cut 0.8 times as far. With Reed
+Wraps or Wasp Hands his hand leads from tick 8 to where a next swing may begin.
+
+While the backpack is open the camera looks straight at him, without its lead,
+so that he stands clear of the list whichever way he ran, and his eyes are open.
 
 Nothing to approve: nothing is bought or downloaded.
 
@@ -289,12 +416,13 @@ repeats. The fight document decides the timings, and these stand until it does.
 
 | Who | Move | Seconds | What is seen | Input can cut it |
 |---|---|---|---|---|
-| Hero | run | 0.25 | small hops with a little squash on landing | yes, at once |
-| Hero | sweep | 0.22 | his sword swings in a wide arc; the drawn arc lingers to 0.24 s | yes, by dash or flare |
-| Hero | dash | 0.17 | one big hop over the crowd, landing with a thump of ink | no; the next press waits in line |
-| Hero | flare | 0.35 | his croak: he puffs up and two rings run out (0.45 s and 0.32 s) | yes, by dash; the rings stay |
+| Hero | run | 0.22 to 0.33 | hops with his feet planted at each landing (Movement of Bob) | yes, at once |
+| Hero | stand | - | he breathes, and now and then glances aside or shifts his sword; he blinks, as in everything he does | yes, at once |
+| Hero | sweep | 0.22 | one of his sword's own movements (Attack movements); the drawn arc lingers to 0.24 s | yes, by dash or flare |
+| Hero | dash | 0.17 | one stretched leap over the crowd onto bent legs, with a thump of ink | no; the next press waits in line |
+| Hero | flare | 0.35 | his croak: one of three movements (Attack movements), and two rings run out (0.45 s and 0.32 s) | yes, by dash; the rings stay |
 | Hero | hit | 0.10 | a short dizzy sway and a flash | yes, at once; he keeps control |
-| Hero | fall | 0.60 | the dizzy sway with stars, then he sinks | no |
+| Hero | fall | 0.60 | the dizzy sway with stars, then he sinks; his eyes are shut until he can move again | no |
 | Hero | stand up | 0.60 | he wakes and hops up at the last lamp | yes, in its last third |
 | Ant | run | 0.20 | legs ripple; darts, then stops | - |
 | Ant | warn | 0.30 | rears up, feelers forward, edge flashes | a kill ends it |
@@ -314,6 +442,82 @@ repeats. The fight document decides the timings, and these stand until it does.
 
 Falling and standing up, with the wait between them, fit in 2 s.
 
+### Movement of Bob
+
+How he moves and stands is picture only (`src/web/steps.blood`): a small memory
+fed once a tick, so a recording shows the same again. The rules' place, way and
+dash are read and nothing is written. Times are in ticks, 60 a second.
+
+| Movement | Ticks | What is seen |
+|---|---|---|
+| Start | 10 | crouched and leaning in the first picture, with his feet where he stood; off the ground within 2 ticks |
+| Run | 13 to 20 a hop | a hop covers 2.25 m at full speed and 1.5 m at half; for its first fifth his feet keep one spot and his body passes over them; 0.3 m high |
+| Turn | 10 | the way changes by more than 60 degrees: he leans into the new way at once and the hop goes on |
+| Stop | 14 | his feet come under him through the air within 4 ticks; he leans back, sinks on bent legs and comes up a little past his height |
+| Dash | 10 | crouched in the first picture, then one stretched leap 1.3 m high, legs tucked at the top and forward at the end |
+| Landing | 10 | from a dash into a run: the deepest crouch, then straight on; standing, he ends it as a stop |
+| Breath | 192 | standing, his legs give a fifth and he sinks a little, facing the player |
+| Blink | 12 | in everything he does: a lid of his cheek's green goes round each eye, with a bold ink line along its bottom |
+| Double blink | 32 | shut 12, open 8, shut 12 |
+| Glance | 60 | he looks aside, to the left or to the right, at most 22 degrees, and back |
+| Sword shift | 36 | he lifts the sword up and back and sets it down |
+
+A blink comes 2 to 5 seconds after the one before, and about one in five is a
+double one. It has a clock of its own (`src/web/eyes.blood`), picked from the
+run's seed, so it changes nothing else and no press waits for it. Seen from
+behind nothing shows. While he is down his eyes are shut, and the wait starts
+anew, so he never wakes into a blink.
+
+While he stands, a glance to the left, a glance to the right or a sword shift
+comes 4 to 10 seconds after the one before, never the same one twice in a row.
+With less motion asked for he neither blinks nor breathes and makes no touches;
+his eyes still shut when he falls, and what answers a press stays. A fall or a dash wins over
+everything, then an attack, then a start, a turn, a run, a stop and standing.
+In an attack his feet, his lean from them and part of his hop stay, and his
+body, his turn and the sword are the attack's. A push into a wall that does not
+move him shows him standing.
+
+### Attack movements
+
+Each attack shows one of these, picked from the run's seed and the number of the
+attack, never the one before it, so a recording shows the same ones again. The
+rules do not change: reach, timing and damage are the same in every movement.
+Times are in ticks, 60 a second; the blow of a sweep falls on ticks 3 and 4 and a
+flare's ring starts at tick 6.
+
+| Movement | What is seen | Length | Peak |
+|---|---|---|---|
+| Wide swing | a flat swing from his right to his left; he leans into it | 13 | 4 |
+| Backhand | from low on his left across to his right and straight up over his head, out of a crouch to his full height | 13 | 4 |
+| Overhead chop | the sword over his head in a hop, then straight down before him; he lands squashed | 13 | 5 |
+| Spin | he turns once all round with the blade held out, showing his back in the middle | 13 | 5 |
+| Big croak | he goes low, then blows up like a ball; the sword rests | 21 | 6 |
+| Ground stab | he hops with the sword high and drives it into the ground beside him | 21 | 6 |
+| Leaping cry | he crouches low, then leaps up with the sword to the sky | 21 | 6 |
+
+Those four sweeps are a bare sword's. A find's sword has its own, three of them
+new:
+
+| Movement | What is seen | Length | Peak |
+|---|---|---|---|
+| Thrust | the blade drawn back, then straight ahead to its full length | 13 | 3 to 5 |
+| Low mow | level, near the ground, from his right to his left | 13 | 4 |
+| Upward cut | from low in front to over his head | 13 | 8 |
+
+| Sword | Its swings |
+|---|---|
+| none | Wide swing, Backhand, Overhead chop, Spin |
+| Whetstone | Wide swing, Overhead chop, Low mow |
+| Nicked Edge | Backhand, Overhead chop, Upward cut |
+| Long Reed | Overhead chop, Thrust, Upward cut |
+| Twin Cut | Wide swing, Backhand, Low mow; a strike that goes all round is always the Spin |
+
+The arc on the ground of Twin Cut is 240 degrees wide from set 2. The flares are
+the same in every outfit.
+
+A dash, a fall or a flare ends a sweep's movement in the next picture. The
+movements are code in `src/web/moves.blood`.
+
 ## Effects and feedback
 
 Effects read the events of a tick and the state. They never change either, and
@@ -321,7 +525,7 @@ never draw from the rules' chance numbers, so replays stay the same.
 
 | Event | Picture | Sound | At most |
 |---|---|---|---|
-| Sweep | the ink arc of the blade | sweep | 1 arc alive |
+| Sweep | the ink arc of the blade, the sword in his hand and its two streaks | sweep | 1 arc alive, 2 streaks |
 | Hit | only the struck body flashes, from ink to paper; 2 sparks | hit | 40 flashes and 80 sparks in a picture |
 | Heavy hit | the flash, 6 sparks, a number, a short hold | heavy hit | 12 numbers at once; 1 hold of 0.05 s in any 0.25 s |
 | Kill | an ink splash and flying bits | kill | 150 splashes alive, each gone within 4 s |
@@ -331,7 +535,7 @@ never draw from the rules' chance numbers, so replays stay the same.
 | Flare | two rings and a white flash around Bob | croak | 2 rings alive |
 | Hero hurt | Bob flashes, the picture's rim darkens, a small shake | hurt | 1 in 0.4 s |
 | Hero down | the dizzy sway with stars, the rim closes to ink | down | 1 at a time |
-| Drop by rank | the find's outline, light column and ground mark | one note, two notes or three notes | 64 finds on the ground, each with its column; 16 cast light |
+| Drop by rank | the find's outline, light column and ground mark | one note, two notes or three notes | 6 finds on the ground, each with its column |
 | Pick-up | his pink tongue snatches the find | pick-up | 1 tongue out, 0.15 s |
 | Stand up | the lamp brightens and Bob hops up | rising croak | 1 at a time |
 
@@ -413,7 +617,7 @@ game.
 | Rule | Check without looking | Step that adds it |
 |---|---|---|
 | Order of brightness and the contrast relations | work the ratios out from the palette and Bob's colours | 07 |
-| Nothing but Bob is green | every palette value is grey; only Bob's own file holds a green | 07 |
+| Nothing but Bob is green | every palette value is grey but the three ranks, none with a hue from 60 to 190 degrees; only Bob's own file holds a green | 07 |
 | Bob's back exists and the right side is shown (weak spot: his back) | for each running direction, ask which side is drawn; standing gives the face | 08 |
 | Less of a sticker (weak spot) | Bob goes through the same light, shadow and outline passes; his darkest shaded green still meets the contrast relation | 08 |
 | Bob's legs stay readable (weak spot) | draw a frozen picture with 100 bugs around him and count the share of his outline still visible: at least 95% | 09 |
@@ -422,7 +626,14 @@ game.
 | Effects stay out of the rules | a replay gives the same fingerprints with effects on and off | 10 |
 | Pictures a second | step 03's measuring tool at 100 and at 300 enemies, at least 60, aim 120 | 10 |
 | Time on the graphics chip | read the chip's time for each part against the cost table | 10 |
-| Finds readable without colour (weak spot) | each rank has its own outline, column height and ground mark, all greys | 11 |
+| His feet do not slide, each press shows in the next picture, and nothing jumps | `node tools/check-steps.mjs feet`, `quick`, `flow`, `stand`, `replay` and `wall` press the real buttons and keys, measure his feet and save picture strips | added later |
+| He blinks in everything he does, clearly at the game's own distance, and his eyes are shut while he is down | `node tools/check-steps.mjs blink` counts the blinks, measures the pale of his eyes open and shut in each movement and saves pictures | added later |
+| Every movement shows, at once, at random and never twice in a row | `node tools/check-moves.mjs show`, `keys`, `cut`, `fight` and `replay` press the real buttons and keys, count what showed and save pictures | added later |
+| Finds readable without colour (weak spot) | each rank has its own outline, column height, ground mark and mark before the words | 11 |
+| What he wears | `node tools/check-gear.mjs looks`, `compare`, `swap`, `open` and `replay`: each find alone and four outfits in every pose, a sheet of each in `build/gear-check/`; any two finds of a place differ in at least 60 of his pixels, in colour and grey | gear |
+| What he wears is felt | `node tools/check-gear.mjs move` and `press`: in bare, each sword, armor, gloves and shoes and four outfits, the hop, brake and dash heights stand in the order of the tables, his feet keep their spot, nothing jumps, the swings are the sword's and each press shows in its first picture | felt |
+| The ranks' colours | three in the palette, contrast at least 3 to paper and to ink, hues at least 45 degrees apart; `node tools/check-loot.mjs ranks` sees them in Chrome and saves a picture with and without colour | finds |
+| Nothing near Bob is hidden by a wall | `node tools/check-walls.mjs` draws the same moment with and without walls and counts what they hide of Bob, of bugs beside him and of charge warnings | added later |
 
 Only an eye can judge these, in step 10 and again in step 15: whether you find
 Bob at once in a full crowd; whether his back still reads as Bob; whether he
@@ -445,6 +656,8 @@ the eyes.
 
 Decisions made without the person, each cheap to change:
 
+- Walls: what is within 4 m of Bob is drawn over them, fading out by 5 m; walls
+  are not removed or lowered further and the camera stays.
 - Camera: the sketch's tilt, turn and field of view, from a little farther away
   (24 m, not 22.5 m); a net lead of 1.2 m and smoothing of
   about 0.2 s with its trail cancelled. The sketch itself trails slightly
@@ -454,10 +667,14 @@ Decisions made without the person, each cheap to change:
   down.
 - Bob's colour: the final pass reads three amounts instead of one.
 - Bob shows his back when running toward the top of the picture.
+- The ranks of finds have three colours, slate blue, amber and violet; their
+  light columns stay white.
 - Splashes fade within 4 s; shake at most 0.2 m; a hold at most once in 0.25 s.
 - The cost shares, all targets.
 - Move lengths, where the sketch gave none.
 - Sound is our own code, not Blood's `audio` package.
+- The first-run words stand low in the middle, 110 px up, light on a dark plate
+  like the line about a find.
 
 Wishes for other documents and later steps (nothing there was changed here):
 

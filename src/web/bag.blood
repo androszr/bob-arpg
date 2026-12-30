@@ -1,0 +1,214 @@
+namespace game
+
+// The backpack on the screen (docs/fight.md, "The backpack"): whether it is
+// open, the chosen row, the changes waiting for the next tick and the words of
+// the panel. No tick runs while it is open; what is changed becomes orders that
+// the first tick after closing takes. Nothing here writes to the rules: the
+// panel shows a forecast, made by the same function the tick uses.
+
+pub struct Bag {
+    pub open: bool
+    /// The row of the panel: the places first, then the carried finds.
+    pub chosen: u64
+    /// Changes not yet given to a tick, in the order they were pressed.
+    pub waiting: Vec<rules.Order>
+    /// Since it was opened: finds worn, finds dropped and the time open.
+    pub swaps: u32
+    pub drops: u32
+    pub seconds: f32
+    /// The find in each place as it opened, to count the places that changed.
+    pub had: Vec<u32>
+}
+
+pub fn Bag.new() -> Bag {
+    Bag { open: false, chosen: 0, waiting: [], swaps: 0, drops: 0, seconds: 0.0, had: [] }
+}
+
+/// What he will wear and carry once the waiting changes are made.
+pub struct Forecast {
+    pub worn: Vec<rules.Worn>
+    pub carried: Vec<rules.Worn>
+}
+
+pub fn forecast(world: rules.World, waiting: [rules.Order]) -> Forecast {
+    let worn = world.loot.worn.clone()
+    let carried = world.loot.bag.clone()
+    for order in waiting {
+        let _ = rules.rearrange(world.loot, mut worn, mut carried, order.bag, order.slot)
+    }
+    Forecast { worn: move worn, carried: move carried }
+}
+
+/// The forecast of what he wears, for whatever draws him.
+pub fn forecast_worn(world: rules.World, waiting: [rules.Order]) -> Vec<rules.Worn> {
+    forecast(world, waiting).worn.clone()
+}
+
+// What a find does in a run of this set, with its own number.
+priv fn effect(gear: u32, find: rules.Worn) -> str {
+    let n = find.roll
+    let felt = gear >= rules.GEAR_FELT
+    if find.no == rules.WHETSTONE {
+        if felt { return "Adds $n to every sweep, pushes twice as far" }
+        return "Adds $n to every sweep"
+    }
+    if find.no == rules.NICKED_EDGE {
+        if felt { return "$n in 100 more heavy hits, longer stuns" }
+        return "Adds $n in 100 to the chance of a heavy hit"
+    }
+    if find.no == rules.REED_CORD { return "You run $n in 100 faster" }
+    if find.no == rules.OLD_HIDE { return "Adds $n to most life" }
+    if find.no == rules.DEEP_BREATH { return "Your flare is ready $n in 100 sooner" }
+    if find.no == rules.HIGH_WATER { return "Falls fill your tide $n in 100 faster" }
+    if find.no == rules.BEETLE_BACK { return "Takes $n off each blow" }
+    rules.find_line_in(gear, find.no)
+}
+
+// A line a row, its parts apart by `|` (web/words.js): `w`, `e` (an empty
+// place) or `c` (carried), the row, the rank, 1 on the chosen one, the title and
+// what it does. Then `n` the count, `t` the word for an empty backpack and `k`
+// the keys.
+pub fn panel_text(world: rules.World, waiting: [rules.Order], chosen: u64) -> str {
+    let held = forecast(world, waiting)
+    let out: str = ""
+    let places = held.worn.len()
+    for i in 0..places {
+        let find = held.worn[i]
+        let at: u32 = if i == chosen { 1 } else { 0 }
+        let place = rules.place_name_in(world.loot.gear, i)
+        if find.no == 0 {
+            out.push("e|$i|-|$at|$place: empty|\n")
+            continue
+        }
+        let rank = rules.find_rank(find.no)
+        let name = rules.find_name(find.no)
+        let word = rank_word(rank)
+        let does = effect(world.loot.gear, find)
+        out.push("w|$i|$rank|$at|$place: $name · $word|$does\n")
+    }
+    for j in 0..held.carried.len() {
+        let find = held.carried[j]
+        let row = places + j
+        let at: u32 = if row == chosen { 1 } else { 0 }
+        let rank = rules.find_rank(find.no)
+        let name = rules.find_name(find.no)
+        let word = rank_word(rank)
+        let place = rules.place_name_in(world.loot.gear, rules.place_in(world.loot, find.no))
+        let does = effect(world.loot.gear, find)
+        out.push("c|$row|$rank|$at|$name · $word · $place|$does\n")
+    }
+    let count = held.carried.len()
+    let most = rules.MOST_CARRIED
+    out.push("n|$count of $most carried\n")
+    if count == 0 { out.push("t|Nothing carried yet: E takes a find\n") }
+    out.push("k|W S choose · E wear or swap · X drop · B or Esc close\n")
+    out
+}
+
+priv fn rows(held: Forecast) -> u64 {
+    held.worn.len() + held.carried.len()
+}
+
+// Opens only for a living Bob with a backpack, never in a played-back run.
+priv fn open_bag(mut s: Scene) {
+    if s.scripted || s.frozen || !s.world.loot.on || !s.world.loot.bags || s.world.players[0].down { return }
+    s.bag.open = true
+    s.bag.seconds = 0.0
+    s.bag.swaps = 0
+    s.bag.drops = 0
+    let held = forecast(s.world, s.bag.waiting.view_of())
+    s.bag.chosen = if held.carried.is_empty() { 0 } else { held.worn.len() }
+    s.bag.had.clear()
+    for w in held.worn {
+        s.bag.had.push(w.no)
+    }
+}
+
+priv fn close_bag(mut s: Scene) {
+    s.bag.open = false
+    s.controls.forget()
+    let held = forecast(s.world, s.bag.waiting.view_of())
+    let ms = std.f32.clamp(s.bag.seconds * 1000.0, 0.0, 1000000000.0).to_u32()
+    s.found.push(Told { code: FACT_BAG_OPEN_MS, value: ms })
+    s.found.push(Told { code: FACT_BAG_SWAPS, value: s.bag.swaps })
+    s.found.push(Told { code: FACT_BAG_DROPS, value: s.bag.drops })
+    let changed: u32 = 0
+    for i in 0..held.worn.len() {
+        if i < s.bag.had.len() && held.worn[i].no != s.bag.had[i] { changed += 1 }
+    }
+    s.found.push(Told { code: FACT_BAG_CHANGED, value: changed })
+    s.found.push(Told {
+        code: FACT_BAG_CLOSED, value: rules.clamp_i32(held.carried.len().to_i64(), 0, 1000).to_u32(),
+    })
+}
+
+// Moves the chosen row one up or down, held inside the list.
+priv fn step_row(mut s: Scene, down: bool) {
+    let held = forecast(s.world, s.bag.waiting.view_of())
+    if down {
+        if s.bag.chosen + 1 < rows(held) { s.bag.chosen += 1 }
+    } else if s.bag.chosen > 0 {
+        s.bag.chosen -= 1
+    }
+}
+
+// Wears the chosen carried find, or with `drop` lets the chosen one go. A row
+// with no find, and wearing what is worn, do nothing.
+priv fn change(mut s: Scene, drop: bool) {
+    let held = forecast(s.world, s.bag.waiting.view_of())
+    let places = held.worn.len()
+    let row = s.bag.chosen
+    if row < places {
+        if !drop || held.worn[row].no == 0 { return }
+        let at = rules.clamp_i32(row.to_i64(), 0, 1000).to_u32()
+        s.bag.waiting.push(bag_order(rules.BAG_DROP_WORN, at))
+        s.bag.drops += 1
+    } else {
+        let slot = row - places
+        if slot >= held.carried.len() { return }
+        let at = rules.clamp_i32(slot.to_i64(), 0, 1000).to_u32()
+        if drop {
+            s.bag.waiting.push(bag_order(rules.BAG_DROP, at))
+            s.bag.drops += 1
+        } else {
+            s.bag.waiting.push(bag_order(rules.BAG_WEAR, at))
+            s.bag.swaps += 1
+        }
+    }
+    let after = rows(forecast(s.world, s.bag.waiting.view_of()))
+    if s.bag.chosen >= after && after > 0 { s.bag.chosen = after - 1 }
+}
+
+/// B: opens it, in a run that may.
+pub fn Scene.open_backpack(mut s: Scene) {
+    open_bag(mut s)
+}
+
+/// A pointer or key event while it is open. Presses are the backpack's alone;
+/// what is let go, and the keys and buttons that are held, still reach the
+/// controls, so that nothing sticks.
+pub fn Scene.bag_input(mut s: Scene, kind: u32, x: f32, y: f32) {
+    if kind == INPUT_BAG || (kind == INPUT_BAG_KEY && x < 1.0) {
+        close_bag(mut s)
+    } else if kind == INPUT_BAG_KEY {
+        step_row(mut s, x >= 2.0)
+    } else if kind == INPUT_GO {
+        if y >= 1.0 && (x == 0.0 || x == 2.0) { step_row(mut s, x == 2.0) }
+        s.controls.event(kind, x, y)
+    } else if kind == INPUT_TAKE {
+        change(mut s, false)
+    } else if kind == INPUT_BAG_DROP {
+        change(mut s, true)
+    } else if kind == INPUT_BAG_ROW {
+        if !std.f32.is_finite(x) || x < 0.0 { return }
+        let row = std.f32.min(x, 1000.0).to_u32().to_u64()
+        if row >= rows(forecast(s.world, s.bag.waiting.view_of())) { return }
+        s.bag.chosen = row
+        change(mut s, y >= 1.0)
+    } else if kind == INPUT_MOVE || kind == INPUT_UP || kind == INPUT_DASH_UP || kind == INPUT_RELEASE
+        || kind == INPUT_HIDDEN || kind == INPUT_POINTER_LOST || kind == INPUT_FLARE_UP || kind == INPUT_STAND_DOWN
+        || kind == INPUT_STAND_UP || kind == INPUT_HIT_DOWN || kind == INPUT_HIT_UP || kind == INPUT_CROAK_DOWN
+        || kind == INPUT_CROAK_UP || kind == INPUT_KEYS_UP {
+        s.controls.event(kind, x, y)
+    }
+}

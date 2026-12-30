@@ -21,14 +21,14 @@ Mac: Apple M5 Max, macOS 27.2.1, display at 120 Hz. Blood 0.0.26.
 | Fault 4424, with `BLOOD_CPU=no-simd128` | gone | `bash tools/fault-4424.sh` | 01 |
 | Replays agreeing: tests, optimised tests, native program, browser file | 4 recordings, 88 checkpoints, all the same | `bash tools/test.sh` | 02 |
 | The same recordings inside Chrome | 88 checkpoints and 9 probe cases passed | `node tools/draw-check.mjs` | 03 |
-| Pictures a second, 300 bodies, visible window | 120.0 (the screen's limit) | `node tools/measure.mjs`, run A | 03 |
-| Gap between pictures, slowest 1 in 100, 300 bodies | 10.3 ms; no gap over 20 ms | `node tools/measure.mjs`, run A | 03 |
+| Pictures a second, 300 bodies, visible window | 120.0 (the screen's limit) | `node tools/measure.mjs --take-the-screen`, run A | 03 |
+| Gap between pictures, slowest 1 in 100, 300 bodies | 10.3 ms; no gap over 20 ms | `node tools/measure.mjs --take-the-screen`, run A | 03 |
 | Pictures a second, 300 bodies, no rate limit | 170.3, then 380.8 the same evening | `node tools/measure.mjs`, run B | 03 |
-| Processor time in Blood for one picture, 300 bodies, median | 0.3 ms (run A), 0.5 ms (run B) | `node tools/measure.mjs` | 03 |
+| Processor time in Blood for one picture, 300 bodies, median | 0.3 ms (run A), 0.5 ms (run B) | `node tools/measure.mjs --take-the-screen` | 03 |
 | Processor time to hand the drawing orders to Chrome, median | 0.1 ms | `node tools/measure.mjs` | 03 |
 | One rules tick, 300 moving bodies, under Node | 0.169 ms median, 0.377 ms slowest | `node tools/parity.mjs --timing` | 02 |
 | One rules tick, 1,200 moving bodies, under Node | 0.959 ms median, 1.313 ms slowest | `node tools/parity.mjs --timing` | 02 |
-| Pictures a second, 1,200 bodies | 120.0 visible, 132.2 with no rate limit | `node tools/measure.mjs` | 03 |
+| Pictures a second, 1,200 bodies | 120.0 visible, 132.2 with no rate limit | `node tools/measure.mjs --take-the-screen` | 03 |
 | Graphics chip time for one picture | target: not read | no tool reads it yet | 10 |
 
 The rules measured so far only move bodies and push them apart. Nothing fights,
@@ -68,12 +68,21 @@ the first picture. The page takes `?bodies=`, `?freeze=<tick>`, `?reverse=1` and
 `127.0.0.1:8377` and opens Chrome with the profile kept for playing
 (`user-data/play-profile`). `tools/draw-check.mjs` and `tools/measure.mjs` are not
 gates; every check starts Chrome only through `tools/chrome.mjs`, with a
-throwaway profile.
+throwaway profile. That start is hidden unless a window is asked for with its
+word in the typed command (`--open` to play, `--take-the-screen` to measure on
+the screen), and it is muted, so checks are silent with a window or
+without; only `tools/play.sh` sounds, and an agent looks at the game with a
+check, never with `tools/play.sh`. A check's Chrome also reaches nothing but
+this Mac, because that start tells it that no other address exists and to use
+no proxy, and its profile tells it not to ask why a page failed to load (it
+still tries other names and finds none; `node tools/check-network.mjs`, by hand,
+records its connections and fails on any other); the Chrome a person plays in is
+not held to this.
 
-Bob is green: his pictures carry their own colours. Today's picture cannot show
-them, because the final pass in `src/web/shaders.blood` reads one grey channel
-and maps it between ink, paper and white. Step 05 decides how Bob's colour reaches
-the screen and step 08 builds it. Nothing else on screen is green.
+Bob is green: his pictures carry their own colours, which the world pass writes
+as amounts of red, green and blue and the final pass in `src/web/shaders.blood`
+keeps (`docs/look.md`, "How Bob's colour reaches the screen"). Nothing else on
+screen is green.
 
 ## Who does what
 
@@ -125,7 +134,7 @@ Where today's code differs:
   the checks and timing, not for play. All five stay, because
   `tools/parity.mjs` and `tools/draw-check.mjs` call them; the loader may not
   (case R10).
-- There is no sound or save code yet.
+- There is no save code yet; the sounds are made in `src/web/sound.blood`.
 - The page with `?bodies=` or `?freeze=` shows the picture checks' crowd of ants,
   which walks to the middle. `?arena=1` (also `?quiet=1`, `?measure=1` and
   `?worn=`) shows Bob in the arena; otherwise the page shows a dungeon,
@@ -145,19 +154,19 @@ Blood's memory layout. Rules take and give whole numbers. Positions are in
 
 | Message | From | To | How often | Shape |
 |---|---|---|---|---|
-| Raw pointer and keys | loader | drawing and app | as they happen | numbers: kind, window position or key |
-| Player inputs for a tick: move target, held, dash, skill, aim, turned number | drawing and app | rules | every tick they change | `rules.Order`: player number, target, held, dash and flare with their aim, Shift, the enemy pressed on; turned numbers are not there yet |
+| Raw pointer and keys | loader | drawing and app | as they happen | numbers: kind, window position or key (W, A, S, D as a way, 1, 2, H, "every key up", and for the backpack B, X, Escape, the arrows and a press on a row) |
+| Player inputs for a tick: move target, held, dash, skill, aim, turned number | drawing and app | rules | every tick they change | `rules.Order`: player number, target, held, dash and flare with their aim, Shift, the enemy pressed on, the way the keys push, a change of the backpack; turned numbers are not there yet |
 | Tick call | drawing and app | rules | 60 a second | `rules.step` with the tick's orders |
 | Read-only view of the state | rules | drawing and app | every picture | the public fields of `rules.World` |
-| Events of the tick: hit, fall, warning, sweep, flare, dash, Bob hurt, down and up; drop and pick-up later | rules | drawing and app | every tick | `rules.World.events`: kind and whole numbers, not in the fingerprint |
+| Events of the tick: hit, fall, warning, sweep, flare, dash, Bob hurt, down and up; drop, pick-up, a full backpack and a find gone | rules | drawing and app | every tick | `rules.World.events`: kind and whole numbers, not in the fingerprint |
 | Fingerprint | rules | checks | every 300 ticks of a recording and at listed ticks | one 64-bit number, stored as 16 hexadecimal digits |
 | Recording | file in `replays/` | rules | in checks | plain JSON with a version: seed, inputs by tick, expected fingerprints (`docs/replay-format.md`) |
 | Save bytes | rules and app | loader, browser storage | between places | our own versioned bytes |
-| Settings | drawing and app | loader, browser storage | when changed | kept apart from the save |
+| Settings | drawing and app | loader, browser storage | when changed | kept apart from the save: `web/settings.js`, so far whether the first-run words were seen |
 | Drawing orders | drawing and app | loader | every picture | `scene_frame` writes parts, each a kind and a length: kit orders (`web.GpuBuf`), gap orders, or a fact to count |
 | Sound orders | drawing and app | loader | when something sounds | a part of the frame: for each start the sound, its variant, how loud and how fast; the samples are made once at load by the export `sound_bank` (`src/web/sound.blood`, `web/sound.js`) |
-| Words over the picture: the line about a find, what is worn, names near Bob | drawing and app | loader (`web/words.js`) | when they change | a part of the frame: a slot and text |
-| Counts of use | drawing and app | loader | when something happens | a part of the frame: a code and a whole number; counted on this Mac only. An import into the browser file was not used: the linker flag it needs breaks the native test build |
+| Words over the picture: the line about a find, what is worn, names near Bob, the closing words, the first-run words, the backpack panel | drawing and app | loader (`web/words.js`) | when they change | a part of the frame: a slot and text |
+| Counts of use | drawing and app | loader | when something happens | a part of the frame: a code and a whole number; counted in the player's browser only. An import into the browser file was not used: the linker flag it needs breaks the native test build |
 
 Recordings are read only by `src/rules/replay.blood`: the Blood tests, the native
 program in `tools/replay/` and the browser export `replay` all use it, and
@@ -170,7 +179,7 @@ so a new field of `World` or `Body` goes into it.
 
 ### Where the game's numbers live
 
-The twelve finds are a table of their own, `src/rules/finds.blood`.
+The seventeen finds are a table of their own, `src/rules/finds.blood`.
 The numbers for skills, enemies, waves and finds are compiled into package
 `rules`, as constants and tables in `src/rules/content.blood` (step 08 starts it, with the movement and dash numbers;
 split it into more `content` files beside it if it grows). They are not read from
@@ -188,6 +197,9 @@ a change to a number that changes a fight changes that name.
   slows the game instead of freezing it.
 - The game pauses in a hidden tab: Chrome stops asking for pictures, and on return
   the missed time beyond 5 ticks is let go.
+- The open backpack (B) pauses the game: no tick runs, and the time is not made
+  up later (`Clock.still`). The picture is still drawn. What was changed becomes
+  orders for the first tick after closing.
 - Each input is stamped with the tick that will use it.
 - A short hold on a heavy hit delays ticks in real time. It never changes what a
   tick computes.
@@ -210,7 +222,7 @@ second with at least 100 enemies on the picture; 120 is the aim.
 | Rules | processor | 2.0 | target; step 03's run used step 02's rules, 0.169 ms median for 300 moving bodies, with no fighting |
 | Preparing the picture | processor | 1.0 | target; step 03 measured 0.3 ms median for all Blood work of a picture at 300 bodies |
 | Drawing orders | processor | 1.0 | target; step 03 measured 0.1 ms median to hand them over |
-| Sound and input | processor | 0.5 | target; built in step 10, not timed apart: all Blood work of a picture, sound picking included, is what `node tools/check-feel.mjs smooth` prints |
+| Sound and input | processor | 0.5 | target; built in step 10, not timed apart: all Blood work of a picture, sound picking included, is what `node tools/check-feel.mjs smooth` prints, hidden or on the screen |
 | Left free for the browser | processor | 3.8 | target; what the other shares leave |
 | Graphics chip, whole picture | graphics chip | 6.5 | target; the chip's time was not read; step 03 finished whole pictures of today's scene at 170.3 to 380.8 a second with no rate limit, at 3,200 by 2,000 pixels |
 
@@ -278,6 +290,8 @@ and its narrow shift is on purpose. Before writing any `.blood` file, read
   reset them.
 - Both live in the browser's storage on this Mac. Nothing is sent anywhere.
 - The proof keeps settings only. `docs/fight.md` (step 06) lists what a save holds.
+- The one setting is `tutorial_seen`, under `arpg-blood.settings`
+  (`web/settings.js`).
 - Not built yet: if the program stops on an error in the browser, the page starts
   again, and resumes from a save once saves exist. The proof has no save to resume
   from. The game logs the seed and inputs so the run can be repeated natively.
@@ -328,10 +342,11 @@ Each of its checks is also run against a planted bad example.
 | R10 | No game decision is made in `web/` | `node --test tools/skeleton.test.mjs` | exists |
 | R11 | No game decision is made in `src/web/` | `node --test tools/skeleton.test.mjs` | exists: orders are made only from pointer and keys (`input.blood`) and by the timing export |
 | R12 | Every outside package has a written reason why Blood cannot do its job | `node --test tools/skeleton.test.mjs` | exists |
-| R13 | Nothing is sent over the network | `node --test tools/skeleton.test.mjs` | exists, and `node tools/play_check.mjs open` watches the requests Chrome makes |
-| R14 | The picture's colours are set only in `src/web/palette.blood` and the shaders write amounts of light; Bob's pictures, those we draw in his grid and his tongue effect are exempt and carry their own colours | `node --test tools/skeleton.test.mjs` | exists |
+| R13 | Nothing is sent over the network | `node --test tools/skeleton.test.mjs` | exists, and `node tools/play_check.mjs open` watches the requests Chrome makes; `node tools/check-network.mjs`, by hand, records every connection of a check's Chrome, its own traffic included (not the Chrome a person plays in) |
+| R14 | The picture's colours are set only in `src/web/palette.blood`, all greys but the three ranks of finds, which `web/page.css` mirrors, and the shaders write amounts of light; Bob's pictures, those we draw in his grid and his tongue effect are exempt and carry their own colours | `node --test tools/skeleton.test.mjs` | exists |
 | R15 | No `std.ffi`, `std.hot.with_box` or `std.hot.try_with_box` | `bash tools/lint.sh` | exists |
 | R16 | Vendored files stay unchanged | `bash tools/lint.sh` | exists |
+| R17 | No check opens a window or takes the keyboard by itself | `node --test tools/chrome.test.mjs` | exists; `tools/chrome.mjs` also refuses a window without its word, and `node tools/check-background.mjs` asks macOS |
 
 A check that reads source text is a net, not a proof: review still covers what it
 cannot see.
@@ -361,8 +376,8 @@ under `## Blood` in `AGENTS.md`.
 | Drawing | blood-web plus our gap code, on WebGL2 | own WebGPU layer, three.js, the unmerged pull request 15 |
 | Vector and matrix maths | our own few functions in `src/web/view.blood` | Blood's `math` package, which needs a download that is not approved |
 | 128-bit SIMD | off, inside `tools/build.sh` only | the default build, which shows fault 4424 |
-| Checks | the four gate scripts, run on this Mac | an online build: the goal forbids publishing, so workflow files are removed if they return |
-| Counts of use | kept on this Mac | any sending |
+| Checks | the four gate scripts, run on this Mac and again by the one publishing workflow before it publishes (`docs/deploy.md`) | a second build by the host, which would publish files that were not checked |
+| Counts of use | kept in the player's browser | any sending |
 | Processor shares | rules 2.0, picture 1.0, orders 1.0, sound and input 0.5, free 3.8 | the first sketch of 1.5 each for picture and orders, five and fifteen times what was measured |
 | Small lights | 16, as a target | no stated number |
 | Skill, enemy, wave and find numbers | compiled into `rules`, in `src/rules/content.blood` | files read by the page and passed to start, which needs a format and a reader before the first fight |

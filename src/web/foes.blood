@@ -34,14 +34,22 @@ priv const MARK_PLACES: u32 = 43
 priv const SPARK_PLACES: u32 = 44
 priv const GHOST_PLACES: u32 = 45
 // The sweep's arc with Long Reed, and all the way round.
-priv const REED_ARC_MESH: u32 = 56
-priv const ROUND_MESH: u32 = 57
+priv const REED_ARC_MESH: u32 = 62
+priv const ROUND_MESH: u32 = 63
+// Twin Cut's wider arc, from set 2.
+priv const TWIN_ARC_MESH: u32 = 68
 // The pale ring under Bob, which no splash covers.
 priv const CLEAR_AROUND: f32 = 0.6
 // A warning ring's radius as a share of its enemy's, and a charge wedge's size.
 priv const WARNING_RING: f32 = 1.8
 priv const WEDGE_LONG: f32 = 7.0
 priv const WEDGE_HALF: f32 = 0.5
+/// A charge's warning reaches far from its beetle, so SCENE_VERT lifts each
+/// part of it by where that part lies, not by the beetle's place. It is ink,
+/// as any kind between -1.5 and -0.5 is.
+pub const KIND_CHARGE: f32 = -0.75
+// The parts along it: short enough that the lift follows the ground.
+priv const WEDGE_PARTS: u32 = 28
 // The splash mesh's farthest point, for a size of 1.
 priv const SPLASH_REACH: f32 = 1.15
 // The ant's mesh is the crowd's, under its own number.
@@ -75,13 +83,14 @@ pub struct FoeCorners {
     pub shard: u32
     pub reed_arc: u32
     pub round: u32
+    pub twin_arc: u32
 }
 
 pub fn FoeCorners.none() -> FoeCorners {
     FoeCorners {
         ant: 0, wasp: 0, beetle: 0, ring: 0, disc: 0, wedge: 0, arc: 0, ink: 0, paper: 0,
         outline: 0, outline_back: 0, sword_edge: 0, sword_edge_back: 0, dipped: 0, splash: 0, shard: 0,
-        reed_arc: 0, round: 0,
+        reed_arc: 0, round: 0, twin_arc: 0,
     }
 }
 
@@ -97,6 +106,26 @@ priv fn send_mesh(mut k: web.GpuBuf, id: u32, m: Mesh) -> u32 {
     vertices(m)
 }
 
+/// The line of a charge, as `strip` draws it (two ink edges and a bar at the
+/// end), in short parts.
+pub fn charge_strip() -> Mesh {
+    let m = Mesh.empty()
+    let part = WEDGE_LONG / WEDGE_PARTS.to_f32()
+    for i in 0..WEDGE_PARTS {
+        let from = part * i.to_f32()
+        let to = if i + 1 == WEDGE_PARTS { WEDGE_LONG } else { part * (i + 1).to_f32() }
+        slab(mut m, from, -0.01, WEDGE_HALF - 0.06, to, 0.0, WEDGE_HALF, KIND_CHARGE)
+        slab(mut m, from, -0.01, -WEDGE_HALF, to, 0.0, -WEDGE_HALF + 0.06, KIND_CHARGE)
+    }
+    // The bar across the end, in four.
+    let wide = WEDGE_HALF / 2.0
+    for i in 0..4u32 {
+        let side = wide * i.to_f32() - WEDGE_HALF
+        slab(mut m, WEDGE_LONG - 0.12, -0.01, side, WEDGE_LONG, 0.0, side + wide, KIND_CHARGE)
+    }
+    m
+}
+
 /// The fight's meshes and buffers, sent once. `ant_corners` is the ant's mesh,
 /// which the crowd of the picture checks has already sent.
 pub fn make_foes(mut k: web.GpuBuf, ant_corners: u32) -> FoeCorners {
@@ -106,19 +135,20 @@ pub fn make_foes(mut k: web.GpuBuf, ant_corners: u32) -> FoeCorners {
         beetle: send_mesh(mut k, BEETLE_MESH, beetle(false)),
         ring: send_mesh(mut k, RING_MESH, band(0.88, 1.0, std.f32.PI)),
         disc: send_mesh(mut k, DISC_MESH, band(0.0, 1.0, std.f32.PI)),
-        wedge: send_mesh(mut k, WEDGE_MESH, strip(WEDGE_LONG, WEDGE_HALF)),
+        wedge: send_mesh(mut k, WEDGE_MESH, charge_strip()),
         arc: send_mesh(mut k, ARC_MESH, band(0.86, 1.0, 100.0 * std.f32.PI / 180.0)),
         ink: send_mesh(mut k, INK_MESH, square(KIND_INK)),
         paper: send_mesh(mut k, PAPER_MESH, square(KIND_PAPER)),
-        outline: send_mesh(mut k, OUTLINE_MESH, bob_outline(false)),
-        outline_back: send_mesh(mut k, OUTLINE_BACK_MESH, bob_outline(true)),
-        sword_edge: send_mesh(mut k, SWORD_EDGE_MESH, sword_outline(false)),
-        sword_edge_back: send_mesh(mut k, SWORD_EDGE_BACK_MESH, sword_outline(true)),
+        outline: send_mesh(mut k, OUTLINE_MESH, bob_outline(false, Outfit.bare())),
+        outline_back: send_mesh(mut k, OUTLINE_BACK_MESH, bob_outline(true, Outfit.bare())),
+        sword_edge: send_mesh(mut k, SWORD_EDGE_MESH, sword_outline(false, Outfit.bare())),
+        sword_edge_back: send_mesh(mut k, SWORD_EDGE_BACK_MESH, sword_outline(true, Outfit.bare())),
         dipped: send_mesh(mut k, DIPPED_MESH, beetle(true)),
         splash: send_mesh(mut k, SPLASH_MESH, splash()),
         shard: send_mesh(mut k, SHARD_MESH, shard()),
         reed_arc: send_mesh(mut k, REED_ARC_MESH, band(0.86, 1.0, 60.0 * std.f32.PI / 180.0)),
         round: send_mesh(mut k, ROUND_MESH, band(0.86, 1.0, std.f32.PI)),
+        twin_arc: send_mesh(mut k, TWIN_ARC_MESH, band(0.86, 1.0, 120.0 * std.f32.PI / 180.0)),
     }
     room_for(mut k, MARK_PLACES, MAX_MARKS)
     room_for(mut k, SPARK_PLACES, MAX_SPARKS)
@@ -135,6 +165,23 @@ pub fn make_foes(mut k: web.GpuBuf, ant_corners: u32) -> FoeCorners {
     room_for(mut k, OVER_PLACES, 80)
     room_for(mut k, HOLE_PLACES, 80)
     corners
+}
+
+/// His body's two edges as he is dressed, in place of what was there.
+pub fn dress_edges(mut k: web.GpuBuf, mut corners: FoeCorners, outfit: Outfit) {
+    corners.outline = send_mesh(mut k, OUTLINE_MESH, bob_outline(false, outfit))
+    corners.outline_back = send_mesh(mut k, OUTLINE_BACK_MESH, bob_outline(true, outfit))
+}
+
+/// The edge of the sword over his shoulder alone, which follows what he wears.
+pub fn dress_back_sword_edge(mut k: web.GpuBuf, mut corners: FoeCorners, outfit: Outfit) {
+    corners.sword_edge_back = send_mesh(mut k, SWORD_EDGE_BACK_MESH, sword_outline(true, outfit))
+}
+
+/// The same for the two edges of his sword at rest.
+pub fn dress_sword_edges(mut k: web.GpuBuf, mut corners: FoeCorners, outfit: Outfit) {
+    corners.sword_edge = send_mesh(mut k, SWORD_EDGE_MESH, sword_outline(false, outfit))
+    corners.sword_edge_back = send_mesh(mut k, SWORD_EDGE_BACK_MESH, sword_outline(true, outfit))
 }
 
 /// One instance: x, z, facing, size (below 0 for a body that flashes) and
@@ -343,9 +390,11 @@ priv fn spark_places(feel: Feel) -> Vec<f32> {
     out
 }
 
-// Bob's shape where he was a moment ago in a dash, facing as he does now.
-priv fn draw_trail(mut k: web.GpuBuf, feel: Feel, pose: Pose, corners: FoeCorners) {
+// Bob's shape where he was a moment ago in a dash, facing, leaning and folded
+// as he is now.
+priv fn draw_trail(mut k: web.GpuBuf, feel: Feel, shown: Shown, corners: FoeCorners) {
     if feel.trail.is_empty() { return }
+    let pose = shown.pose
     let yaw = YAW + pose.turn
     let at: Vec<f32> = []
     for g in feel.trail {
@@ -353,14 +402,26 @@ priv fn draw_trail(mut k: web.GpuBuf, feel: Feel, pose: Pose, corners: FoeCorner
         put_place(mut at, g.x, g.z, std.f32.cos(yaw), -std.f32.sin(yaw), 0.6 + 0.4 * part, pose.height * part)
     }
     k.uniform_3f("u_lean", LEAN, std.f32.sin(YAW), std.f32.cos(YAW))
+    k.uniform_3f("u_bend", shown.bend_x, shown.bend_z, shown.fold)
     let mesh = if pose.back { OUTLINE_BACK_MESH } else { OUTLINE_MESH }
     let count = if pose.back { corners.outline_back } else { corners.outline }
     send(mut k, mesh, GHOST_PLACES, count, mut at, MAX_TRAIL)
+    k.uniform_3f("u_bend", 0.0, 0.0, 0.0)
     k.uniform_3f("u_lean", 0.0, std.f32.sin(YAW), std.f32.cos(YAW))
 }
 
+/// How much nearer to the eye, of the picture's depth, what is near Bob counts:
+/// 8 m or more along the view anywhere he can be, past the 1.8 m a wall needs.
+pub const LIFT: f32 = 0.04
+
+/// Turns the lift on or off (SCENE_VERT): on, what stands near Bob is drawn
+/// over walls and lamps, and nothing moves on the screen.
+pub fn lift(mut k: web.GpuBuf, pose: Pose, on: bool) {
+    k.uniform_3f("u_lift", pose.x, pose.z, if on { LIFT } else { 0.0 })
+}
+
 /// The bugs, their marks, the sweep's arc and the flare's ring.
-pub fn draw_foes(mut k: web.GpuBuf, s: Scene, blend: f32, under_pointer: u32) {
+pub fn draw_foes(mut k: web.GpuBuf, s: Scene, shown: Shown, blend: f32, under_pointer: u32) {
     let corners = s.foe_corners
     let m = marks(s.world.enemies.view_of(), blend, under_pointer)
     let hero = s.world.players[0]
@@ -370,12 +431,20 @@ pub fn draw_foes(mut k: web.GpuBuf, s: Scene, blend: f32, under_pointer: u32) {
         put_place(mut m.rings, s.ring_x, s.ring_z, 1.0, 0.0, s.ring_reach * grown * 0.72, 0.06)
     }
     let splashes = splash_places(s.feel, s.pose, s.world.enemies.view_of(), blend)
-    send(mut k, SPLASH_MESH, MARK_PLACES, corners.splash, mut splashes, MAX_MARKS)
+    // Splashes and a wasp's dark spot lie on the ground: ink running up a wall
+    // would look wrong.
+    lift(mut k, s.pose, false)
+    // Left out with the walls: a check would take ink on the ground under a
+    // bug's middle for the bug.
+    if (s.show & 4) == 0 {
+        send(mut k, SPLASH_MESH, MARK_PLACES, corners.splash, mut splashes, MAX_MARKS)
+        send(mut k, DISC_MESH, DISC_PLACES, corners.disc, mut m.discs, MAX_DRAWN)
+    }
+    lift(mut k, s.pose, (s.show & 32) == 0)
     send(mut k, RING_MESH, RING_PLACES, corners.ring, mut m.rings, MAX_DRAWN)
-    send(mut k, DISC_MESH, DISC_PLACES, corners.disc, mut m.discs, MAX_DRAWN)
     send(mut k, WEDGE_MESH, WEDGE_PLACES, corners.wedge, mut m.wedges, MAX_DRAWN)
     // The arc lingers a quarter of a second.
-    if hero.swing_t < rules.SWEEP_SLOW + 4 {
+    if hero.swing_t < rules.SWEEP_SLOW + 4 && (s.show & 8) == 0 {
         let arc: Vec<f32> = []
         let shape = rules.sweep_shape(s.world, true)
         let reach = shape.reach.to_f32() / rules.UNIT.to_f32()
@@ -383,8 +452,17 @@ pub fn draw_foes(mut k: web.GpuBuf, s: Scene, blend: f32, under_pointer: u32) {
         let fz = hero.swing_y.to_f32() / rules.UNIT.to_f32()
         put_place(mut arc, s.pose.x, s.pose.z, fx, fz, reach, 0.08)
         let narrow = shape.reach > rules.SWEEP_REACH
-        let mesh = if shape.round { ROUND_MESH } else if narrow { REED_ARC_MESH } else { ARC_MESH }
-        let count = if shape.round { corners.round } else if narrow { corners.reed_arc } else { corners.arc }
+        let wide = shape.cos == rules.TWIN_COS
+        let mesh = if shape.round { ROUND_MESH } else if narrow { REED_ARC_MESH } else if wide { TWIN_ARC_MESH } else { ARC_MESH }
+        let count = if shape.round {
+            corners.round
+        } else if narrow {
+            corners.reed_arc
+        } else if wide {
+            corners.twin_arc
+        } else {
+            corners.arc
+        }
         send(mut k, mesh, ARC_PLACES, count, mut arc, 1)
     }
     let time = s.world.tick.to_f32() / 60.0
@@ -396,29 +474,35 @@ pub fn draw_foes(mut k: web.GpuBuf, s: Scene, blend: f32, under_pointer: u32) {
     send(mut k, BEETLE_MESH, BEETLE_FOES, corners.beetle, mut beetles, MAX_DRAWN)
     let dipped = foe_places(s.world.enemies.view_of(), s.feel.bodies.view_of(), s.feel, rules.BEETLE, blend, time, true)
     send(mut k, DIPPED_MESH, DIPPED_FOES, corners.dipped, mut dipped, MAX_DRAWN)
-    draw_trail(mut k, s.feel, s.pose, corners)
+    if (s.show & 8) == 0 { draw_trail(mut k, s.feel, shown, corners) }
     let sparks = spark_places(s.feel)
     send(mut k, SHARD_MESH, SPARK_PLACES, corners.shard, mut sparks, MAX_SPARKS)
 }
 
 /// Bob's outline, drawn over whatever stands between him and the camera. Depth
 /// testing is off when this is carried out.
-pub fn draw_outline(mut k: web.GpuBuf, pose: Pose, corners: FoeCorners) {
+pub fn draw_outline(mut k: web.GpuBuf, shown: Shown, corners: FoeCorners, in_hand: MoveCorners) {
+    let pose = shown.pose
     let yaw = YAW + pose.turn
     let at: Vec<f32> = []
-    put_place(mut at, pose.x, pose.z, std.f32.cos(yaw), -std.f32.sin(yaw), 1.0, pose.height)
+    put_place(mut at, pose.x, pose.z, std.f32.cos(yaw), -std.f32.sin(yaw), shown.size, pose.height)
     k.uniform_2f("u_squash", pose.tall, 2.0 - pose.tall)
     k.uniform_3f("u_lean", LEAN, std.f32.sin(YAW), std.f32.cos(YAW))
+    k.uniform_3f("u_bend", shown.bend_x, shown.bend_z, shown.fold)
+    k.uniform_3f("u_sway", shown.sway[0], shown.sway[1], shown.sway[2])
     let mesh = if pose.back { OUTLINE_BACK_MESH } else { OUTLINE_MESH }
     let count = if pose.back { corners.outline_back } else { corners.outline }
     send(mut k, mesh, ARC_PLACES, count, mut at, 1)
-    if sword_rests(pose) {
+    k.uniform_3f("u_sway", 0.0, 0.0, 0.0)
+    if !shown.blade.held {
         let edge = if pose.back { SWORD_EDGE_BACK_MESH } else { SWORD_EDGE_MESH }
         let corners_of = if pose.back { corners.sword_edge_back } else { corners.sword_edge }
         let again: Vec<f32> = []
-        put_place(mut again, pose.x, pose.z, std.f32.cos(yaw), -std.f32.sin(yaw), 1.0, pose.height)
+        put_place(mut again, pose.x, pose.z, std.f32.cos(yaw), -std.f32.sin(yaw), shown.size, pose.height)
         send(mut k, edge, ARC_PLACES, corners_of, mut again, 1)
     }
+    k.uniform_3f("u_bend", 0.0, 0.0, 0.0)
+    if shown.blade.held { draw_blade_edge(mut k, shown, in_hand) }
     k.uniform_2f("u_squash", 1.0, 1.0)
     k.uniform_3f("u_lean", 0.0, std.f32.sin(YAW), std.f32.cos(YAW))
 }

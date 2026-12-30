@@ -28,7 +28,9 @@ priv const PASSES: u32 = 4
 /// What is asked of one tick. In a crowd with no player, only `x` and `y` count:
 /// the place the crowd walks to. With a player, `x`, `y` are where to run (not
 /// when `stay`), `held` whether the button is down, `dash` a press of the dash
-/// toward `aim_x`, `aim_y`.
+/// toward `aim_x`, `aim_y`. `go_x`, `go_y` is the way the keys push, about UNIT
+/// long, both 0 for none; it stays so until an order says otherwise, as `held`
+/// does.
 @derive(Copy)
 pub struct Order {
     pub x: i32
@@ -48,13 +50,23 @@ pub struct Order {
     pub foe: u32
     /// The find the left press began on, by its serial; 0 for none.
     pub find: u32
+    /// A find asked to be taken, by its serial; 0 for none. The same as `find`
+    /// for a press on a find farther off: he runs there, and then the worn one
+    /// is laid down.
+    pub take: u32
+    pub go_x: i32
+    pub go_y: i32
+    /// A change of the backpack (loot.blood, BAG_WEAR and the others), 0 for
+    /// none, and the slot or place it means. Such an order steers nothing.
+    pub bag: u32
+    pub slot: u32
 }
 
 /// Run to (x, y).
 pub fn Order.to(x: i32, y: i32) -> Order {
     Order {
         x: x, y: y, player: 0, held: false, stay: false, dash: false, aim_x: 0, aim_y: 0,
-        stand: false, flare: false, flare_held: false, foe: 0, find: 0,
+        stand: false, flare: false, flare_held: false, foe: 0, find: 0, take: 0, go_x: 0, go_y: 0, bag: 0, slot: 0,
     }
 }
 
@@ -171,6 +183,8 @@ pub fn start_arena(seed: u64) -> World {
 pub fn start_loot(seed: u64) -> World {
     let world = start_arena(seed)
     loot_on(mut world)
+    gear_on(mut world, GEAR_WORN)
+    bag_on(mut world)
     world
 }
 
@@ -201,7 +215,9 @@ pub fn start_measure(seed: u64) -> World {
     // Every move change at once, and the most finds on the ground, two of each
     // rank, round him.
     loot_on(mut world)
+    gear_on(mut world, GEAR_WORN)
     loot_every(mut world)
+    wear_most(mut world)
     let easts: [i32; 6] = [3500, 2500, -2500, -3500, -1500, 1500]
     let souths: [i32; 6] = [0, 2800, 2800, 0, -3000, -3000]
     let shown: [u32; 6] = [WHETSTONE, LONG_REED, INK_WAKE, OLD_HIDE, SPRING_LEG, TWIN_CUT]
@@ -216,7 +232,105 @@ pub fn start_measure(seed: u64) -> World {
 pub fn start_worn(seed: u64, no: u32) -> World {
     let world = start_arena(seed)
     loot_on(mut world)
+    gear_on(mut world, GEAR_WORN)
     if no >= 1 && no <= FINDS { wear(mut world, no, roll_low(no)) }
+    bag_on(mut world)
+    world
+}
+
+/// For the checks of what he wears (`?dress=`): the arena, without enemies when
+/// `quiet`, or the dungeon of `number`, with these finds worn. Never a run that
+/// is recorded for a check of the rules.
+pub fn start_dressed(seed: u64, number: u32, quiet: bool, finds: [u32]) -> World {
+    let world = if number > 0 {
+        start_dungeon(seed, number)
+    } else if quiet {
+        start_quiet(seed)
+    } else {
+        start_arena(seed)
+    }
+    loot_on(mut world)
+    gear_on(mut world, GEAR_WORN)
+    for no in finds {
+        if no >= 1 && no <= FINDS { wear(mut world, no, roll_low(no)) }
+    }
+    bag_on(mut world)
+    world
+}
+
+/// The outfit a measurement wears: of each place the find that is drawn with the
+/// most corners (src/web/gear_tests.blood holds it to that).
+pub fn wear_most(mut world: World) {
+    let finds: [u32; 5] = [TWIN_CUT, BEETLE_BACK, WASP_HANDS, INK_WAKE, ECHO_THROAT]
+    for no in finds {
+        let place = place_in(world.loot, no)
+        world.loot.worn[place] = Worn { no: no, roll: roll_low(no) }
+    }
+}
+
+/// For tools/check-bag.mjs: the arena, the dungeon of `number`, or the scene of
+/// start_take (`take` 1, or 2 behind a wall), with `count` finds carried.
+/// Never a run that is recorded for a check of the rules.
+pub fn start_carried(seed: u64, number: u32, take: u32, count: u32) -> World {
+    let world = if take > 0 {
+        start_take(seed, take == 2)
+    } else if number > 0 {
+        start_dungeon_loot(seed, number)
+    } else {
+        start_loot(seed)
+    }
+    let held: u32 = 0
+    while held < count && world.loot.bag.len() < MOST_CARRIED {
+        let no = held % FINDS + 1
+        world.loot.bag.push(Worn { no: no, roll: roll_low(no) })
+        held += 1
+    }
+    world
+}
+
+// Bob with a Pebble in each place, none that changes how he moves. The find
+// lying by him is a Shell for the blade's place, too far for the tongue.
+priv fn wear_pebbles(mut world: World) {
+    let worn: [u32; 3] = [7, 10, 11]
+    for no in worn {
+        wear(mut world, no, roll_low(no))
+    }
+}
+
+/// For tools/check-loot.mjs take: the quiet arena with one find 4.5 m east of
+/// Bob. With `walled`, dungeon 1 with Bob moved beside a wall and the find 4 m
+/// away behind it. Never a run that is recorded for a check of the rules.
+pub fn start_take(seed: u64, walled: bool) -> World {
+    if !walled {
+        let world = start_quiet(seed)
+        loot_on(mut world)
+        gear_on(mut world, GEAR_WORN)
+        wear_pebbles(mut world)
+        bag_on(mut world)
+        let hero = world.players[0]
+        let _ = lay(mut world, 8, roll_low(8), hero.x + 4608, hero.y)
+        return world
+    }
+    let world = start_dungeon_loot(seed, 1)
+    wear_pebbles(mut world)
+    for row in 0..TILES {
+        for col in 0..(TILES - 4) {
+            if solid(world.dungeon.tiles.view_of(), col, row) || solid(world.dungeon.tiles.view_of(), col + 4, row) {
+                continue
+            }
+            let x = col * UNIT + UNIT / 2
+            let y = row * UNIT + UNIT / 2
+            if sees(world.dungeon, x, y, x + 4 * UNIT, y) { continue }
+            world.players[0].x = x
+            world.players[0].y = y
+            world.players[0].prev_x = x
+            world.players[0].prev_y = y
+            world.players[0].goal_x = x
+            world.players[0].goal_y = y
+            let _ = lay(mut world, 8, roll_low(8), x + 4 * UNIT, y)
+            return world
+        }
+    }
     world
 }
 
@@ -446,6 +560,7 @@ priv fn fingerprint_loot(from: u64, loot: Loot) -> u64 {
         h = mix_i32(h, f.y)
         // Only when set, so that a run with no such find keeps its numbers.
         if f.passed_over { h = mix(h, 1) }
+        if f.dropped { h = mix(h, 2) }
     }
     h = mix(h, loot.next_serial.to_u64())
     h = mix(h, loot.falls.to_u64())
@@ -453,6 +568,8 @@ priv fn fingerprint_loot(from: u64, loot: Loot) -> u64 {
     h = mix_flag(h, loot.moved)
     h = mix_flag(h, loot.high)
     h = mix(h, loot.wanted.to_u64())
+    // Only when set, so that a run without it keeps its numbers.
+    if loot.lays { h = mix(h, 1) }
     h = mix(h, loot.sweeps.to_u64())
     h = mix_flag(h, loot.round)
     h = mix(h, loot.echo_left.to_u64())
@@ -475,7 +592,20 @@ priv fn fingerprint_loot(from: u64, loot: Loot) -> u64 {
     for id in loot.passed {
         h = mix(h, id.to_u64())
     }
-    mix_flag(h, loot.sprung)
+    let last = mix_flag(h, loot.sprung)
+    // Only with a backpack, so that a run without one keeps its numbers.
+    let kept = last
+    if loot.bags {
+        kept = mix(last, loot.bag.len())
+        for w in loot.bag {
+            kept = mix_i32(mix(kept, w.no.to_u64()), w.roll)
+        }
+    }
+    // Only above 0, so that an older recording keeps its numbers.
+    if loot.gear == 0 { return kept }
+    let set = mix(kept, loot.gear.to_u64())
+    if loot.gear < GEAR_FELT { return set }
+    mix(set, loot.blade.to_u64())
 }
 
 priv fn mix_flag(h: u64, v: bool) -> u64 {
@@ -499,6 +629,8 @@ priv fn fingerprint_players(from: u64, world: World) -> u64 {
         h = mix(h, p.dash_left.to_u64())
         h = mix_i32(h, p.dash_x)
         h = mix_i32(h, p.dash_y)
+        // From set 2 the dash keeps its own step; older runs keep their numbers.
+        if world.loot.on && world.loot.gear >= GEAR_FELT { h = mix_i32(h, p.dash_step) }
         h = mix(h, p.ready_at.to_u64())
         h = mix_flag(h, p.pressed)
         h = mix(h, p.pressed_at.to_u64())
@@ -529,6 +661,11 @@ priv fn fingerprint_players(from: u64, world: World) -> u64 {
         h = mix(h, p.foe.to_u64())
         h = mix(h, p.asked.to_u64())
         h = mix_flag(h, p.swung)
+        // Only when set, so that a run with no key push keeps its numbers.
+        if p.go_x != 0 || p.go_y != 0 {
+            h = mix_i32(h, p.go_x)
+            h = mix_i32(h, p.go_y)
+        }
     }
     h = mix(h, world.posts.len())
     for post in world.posts {

@@ -2,12 +2,13 @@
 // about the game; facts.js only names what to count.
 import { applyGpu } from './blood-gpu.js';
 import {
-  FACT_DUNGEON_NUMBER, FACT_SOUND, factFound, loadFailed, pictureHidden, pictureShown, runEnded, runResumed,
+  FACT_DUNGEON_NUMBER, FACT_SOUND, FACT_TUTORIAL_SEEN, factFound, loadFailed, pictureHidden, pictureShown, runEnded, runResumed,
 } from './facts.js';
 import {
   FACT, RECORD, SOUND, TEXT, joinRecord, keepRecord, newRecord, readFact, readRecord, readSounds, readText, runGap,
   splitFrame,
 } from './gap.js';
+import { readSettings, saveSetting } from './settings.js';
 import { createSound } from './sound.js';
 import { showText } from './words.js';
 
@@ -27,7 +28,7 @@ const freeze = held('freeze', -1, -1, 3600);
 // what the checks of the arena ask) opens the arena.
 function dungeonAsked() {
   const asked = query.get('dungeon');
-  if (asked === null) return ['arena', 'quiet', 'measure', 'worn'].some((name) => query.has(name)) ? 0 : 1;
+  if (asked === null) return ['arena', 'quiet', 'measure', 'worn', 'take', 'carried', 'dress'].some((name) => query.has(name)) ? 0 : 1;
   return /^[1-9][0-9]{0,5}$/.test(asked) ? Number(asked) : 1;
 }
 // The picture checks and the measurement ask for a crowd; without that it is
@@ -38,7 +39,13 @@ const flags = (held('reverse', 0, 0, 1) === 1 ? 1 : 0) | (held('glow', 1, 0, 1) 
   // The full arena that tools/check-feel.mjs measures.
   | (held('measure', 0, 0, 1) === 1 ? 16 : 0)
   // A find worn from the start, for tools/check-loot.mjs.
-  | (held('worn', 0, 0, 12) * 256);
+  | (held('worn', 0, 0, 12) * 256)
+  // The two scenes of tools/check-loot.mjs take.
+  | (held('take', 0, 0, 2) * 64)
+  // Finds carried from the start, for tools/check-bag.mjs.
+  | (held('carried', 0, 0, 12) * 4096)
+  // The first-run words are not seen yet; ?tutorial=0 leaves them out.
+  | (play && !readSettings().tutorial_seen && query.get('tutorial') !== '0' ? 32 : 0);
 const dungeon = play ? dungeonAsked() : 0;
 // The seed of a dungeon run, for its fights and finds: the time, unless asked.
 const seed = dungeon === 0 ? 1 : held('seed', Date.now(), 0, Number.MAX_SAFE_INTEGER);
@@ -77,6 +84,34 @@ function fail(message, reload = false) {
 const INPUT = {
   down: 1, move: 2, up: 3, dashDown: 4, dashUp: 5, release: 6, hidden: 7, pointerLost: 8,
   flareDown: 9, flareUp: 10, standDown: 11, standUp: 12, show: 13, sound: 14, calm: 15, next: 16, again: 17,
+  go: 18, hitDown: 19, hitUp: 20, croakDown: 21, croakUp: 22, keysUp: 23, lesson: 24, take: 25,
+  bag: 26, bagDrop: 27, bagRow: 28, bagKey: 29, dress: 30,
+};
+
+// What each key asks as it goes down and up: the kind and, for the movement
+// keys, the way (0 up, 1 left, 2 down, 3 right) and whether it is down. By the
+// key's place, so that other keyboard layouts work.
+const goKey = (way) => ({ down: [INPUT.go, way, 1], up: [INPUT.go, way, 0] });
+const KEYS = {
+  KeyW: goKey(0),
+  KeyA: goKey(1),
+  KeyS: goKey(2),
+  KeyD: goKey(3),
+  KeyE: { down: [INPUT.take] },
+  Digit1: { down: [INPUT.hitDown], up: [INPUT.hitUp] },
+  Digit2: { down: [INPUT.croakDown], up: [INPUT.croakUp] },
+  Space: { down: [INPUT.dashDown], up: [INPUT.dashUp] },
+  ShiftLeft: { down: [INPUT.standDown], up: [INPUT.standUp] },
+  ShiftRight: { down: [INPUT.standDown], up: [INPUT.standUp] },
+  KeyH: { down: [INPUT.lesson] },
+  KeyN: { down: [INPUT.next] },
+  KeyR: { down: [INPUT.again] },
+  // The backpack; what each means is Blood's to say.
+  KeyB: { down: [INPUT.bag] },
+  KeyX: { down: [INPUT.bagDrop] },
+  Escape: { down: [INPUT.bagKey, 0] },
+  ArrowUp: { down: [INPUT.bagKey, 1] },
+  ArrowDown: { down: [INPUT.bagKey, 2] },
 };
 
 // The samples of every sound, made by Blood once, before anything is drawn.
@@ -94,12 +129,15 @@ function soundBank(game, room) {
   }
 }
 
+// Command, Control or Option held, those keys themselves included.
+const shortcut = (event) => event.metaKey || event.ctrlKey || event.altKey;
+
 // What the Mac asks and the keys say about the look and sound of a fight.
 function attend(send, sound) {
   // In the capture phase, so that sound is allowed before the input is taken.
   for (const name of ['pointerdown', 'keydown']) window.addEventListener(name, () => sound.unlock(), true);
   window.addEventListener('keydown', (event) => {
-    if (event.code === 'KeyM' && !event.repeat && !event.metaKey && !event.ctrlKey) send(INPUT.sound, 0, 0);
+    if (event.code === 'KeyM' && !event.repeat && !shortcut(event)) send(INPUT.sound, 0, 0);
   });
   const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
   const tell = () => send(INPUT.calm, calm.matches ? 1 : 0, 0);
@@ -137,23 +175,28 @@ function listen(send) {
     canvas.addEventListener(name, () => send(INPUT.pointerLost, 0, 0));
   }
   window.addEventListener('contextmenu', (event) => event.preventDefault());
-  const shift = (event) => event.code === 'ShiftLeft' || event.code === 'ShiftRight';
+  const tell = ([kind, x = 0, y = 0]) => send(kind, x, y);
   window.addEventListener('keydown', (event) => {
-    if (shift(event)) send(INPUT.standDown, 0, 0);
-    if (event.code !== 'Space') return;
-    event.preventDefault();
-    if (!event.repeat) send(INPUT.dashDown, 0, 0);
+    if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault();
+    // A shortcut lets go of every key: macOS sends no key-up while Command is
+    // down, so he would run on by himself.
+    if (shortcut(event)) {
+      send(INPUT.keysUp, 0, 0);
+      return;
+    }
+    if (!event.repeat && KEYS[event.code]) tell(KEYS[event.code].down);
   });
-  window.addEventListener('keydown', (event) => {
-    if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (event.code === 'KeyN') send(INPUT.next, 0, 0);
-    if (event.code === 'KeyR') send(INPUT.again, 0, 0);
+  // A press on a row of the backpack's panel, or on its Drop button. It takes no
+  // focus, so that Space presses nothing, and never reaches the canvas.
+  const bag = document.getElementById('bag');
+  bag.addEventListener('mousedown', (event) => event.preventDefault());
+  bag.addEventListener('click', (event) => {
+    const row = event.target.closest('[data-row]');
+    if (row) send(INPUT.bagRow, Number(row.dataset.row), event.target.closest('button') ? 1 : 0);
   });
   window.addEventListener('keyup', (event) => {
-    if (shift(event)) send(INPUT.standUp, 0, 0);
-    if (event.code !== 'Space') return;
-    event.preventDefault();
-    send(INPUT.dashUp, 0, 0);
+    if (event.code === 'Space') event.preventDefault();
+    if (KEYS[event.code]?.up) tell(KEYS[event.code].up);
   });
   window.addEventListener('blur', () => send(INPUT.release, 0, 0));
   document.addEventListener('visibilitychange', () => {
@@ -190,6 +233,13 @@ async function start() {
   const scene = game.scene_open(BigInt(seed), bodies, freeze, flags, dungeon);
   const room = game.blood_alloc(ROOM, 16) >>> 0;
   if (scene === 0n || room === 0) throw new Error('The scene could not be opened.');
+  // The outfit a run starts in, for tools/check-gear.mjs: up to five finds by
+  // their numbers, told before the first picture.
+  if (play) {
+    for (const part of (query.get('dress') ?? '').split(',').slice(0, 5)) {
+      if (/^[0-9]{1,2}$/.test(part)) game.scene_input(scene, INPUT.dress, Number(part), 0);
+    }
+  }
 
   const sound = createSound(play ? soundBank(game, room) : new Map());
   if (play) {
@@ -243,6 +293,7 @@ async function start() {
     for (const { code, value } of facts) {
       if (code === FACT_SOUND) sound.set(value === 1);
       if (code === FACT_DUNGEON_NUMBER) showAddress(value);
+      if (code === FACT_TUTORIAL_SEEN) saveSetting('tutorial_seen', true);
       factFound(code, value, done);
     }
     return { blood: between - before, browser: done - between };

@@ -1,0 +1,86 @@
+namespace game
+
+// How long a pack lasts, from the first hit on it to its last death, for the
+// event `pack_cleared`. It reads the tick's events and writes nothing back into
+// the rules.
+
+/// A pack that has been hit and still has someone standing.
+@derive(Copy)
+pub struct PackFight {
+    pub pack: u32
+    /// The tick of the first hit.
+    pub from: u32
+    /// Its enemies at that moment.
+    pub size: u32
+}
+
+priv fn fallen_pack(events: [rules.Event], id: u32) -> u32 {
+    for e in events {
+        if e.kind == rules.FALL && e.id == id { return rules.clamp_i32(e.b.to_i64(), 0, 1000000).to_u64().to_u32() }
+    }
+    0
+}
+
+// The pack of the enemy `id`, standing or fallen in this tick; 0 for none.
+priv fn pack_of(events: [rules.Event], enemies: [rules.Enemy], id: u32) -> u32 {
+    for e in enemies {
+        if e.id == id { return e.pack }
+    }
+    fallen_pack(events, id)
+}
+
+priv fn followed(fights: [PackFight], pack: u32) -> bool {
+    for f in fights {
+        if f.pack == pack { return true }
+    }
+    false
+}
+
+// How many of a pack were there before this tick's falls.
+priv fn members(events: [rules.Event], enemies: [rules.Enemy], pack: u32) -> u32 {
+    let n: u32 = 0
+    for e in enemies {
+        if e.pack == pack { n += 1 }
+    }
+    for e in events {
+        if e.kind == rules.FALL && fallen_pack(events, e.id) == pack { n += 1 }
+    }
+    n
+}
+
+priv fn standing(enemies: [rules.Enemy], pack: u32) -> bool {
+    for e in enemies {
+        if e.pack == pack { return true }
+    }
+    false
+}
+
+/// Takes one tick: `enemies` are those still standing after it, `now` the tick.
+/// A pack cleared adds two facts, its size and its ticks. A fall of Bob forgets
+/// every pack: what follows it is not one fight.
+pub fn pack_fights(
+    mut fights: Vec<PackFight>, events: [rules.Event], enemies: [rules.Enemy], now: u32, mut found: Vec<Told>,
+) {
+    for e in events {
+        if e.kind == rules.FELL {
+            fights.clear()
+            return
+        }
+    }
+    for e in events {
+        if e.kind != rules.HIT { continue }
+        let pack = pack_of(events, enemies, e.id)
+        if pack == 0 || followed(fights.view_of(), pack) { continue }
+        fights.push(PackFight { pack: pack, from: now, size: members(events, enemies, pack) })
+    }
+    let left: Vec<PackFight> = []
+    for f in fights {
+        if standing(enemies, f.pack) {
+            left.push(f)
+        } else {
+            found.push(Told { code: FACT_PACK_SIZE, value: f.size })
+            found.push(Told { code: FACT_PACK_CLEARED, value: now - f.from })
+        }
+    }
+    fights = move left
+}

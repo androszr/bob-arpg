@@ -1,0 +1,265 @@
+namespace rules
+
+// The push of the keys (docs/fight.md, "Steering" and F43 to F47): Bob runs the
+// way he is told, until told otherwise. And the safe start of a dungeon.
+
+priv fn keys_give(mut w: World, order: Order) {
+    let orders: Vec<Order> = []
+    orders.push(order)
+    step(mut w, orders)
+}
+
+priv fn keys_wait(mut w: World, ticks: u32) {
+    let none: Vec<Order> = []
+    for _ in 0..ticks {
+        step(mut w, none)
+    }
+}
+
+priv fn keys_floor() -> World {
+    let w = start_quiet(1)
+    w.posts.clear()
+    w
+}
+
+// Run the way (x, y), about UNIT long; nothing else.
+priv fn keys_push(x: i32, y: i32) -> Order {
+    let o = Order.to(0, 0)
+    o.stay = true
+    o.go_x = x
+    o.go_y = y
+    o
+}
+
+priv fn keys_ways() -> Vec<Vec2> {
+    let out: Vec<Vec2> = []
+    out.push(Vec2 { x: -660, y: -783 })
+    out.push(Vec2 { x: -783, y: 660 })
+    out.push(Vec2 { x: 660, y: 783 })
+    out.push(Vec2 { x: 783, y: -660 })
+    out.push(Vec2 { x: -1020, y: -87 })
+    out.push(Vec2 { x: 87, y: -1020 })
+    out.push(Vec2 { x: -87, y: 1020 })
+    out.push(Vec2 { x: 1020, y: 87 })
+    out
+}
+
+priv fn keys_seen(w: World, kind: u32) -> u32 {
+    let n: u32 = 0
+    for e in w.events {
+        if e.kind == kind { n += 1 }
+    }
+    n
+}
+
+test "keys: eight ways, each 152 to 154 a tick" {
+    for way in keys_ways() {
+        let w = keys_floor()
+        let x = w.players[0].x
+        let y = w.players[0].y
+        keys_give(mut w, keys_push(way.x, way.y))
+        keys_wait(mut w, 19)
+        let p = w.players[0]
+        let went = length(p.x - x, p.y - y)
+        assert went >= 152 * 20 && went <= 154 * 20
+        // Along the push: the cross product is small beside the distance.
+        let cross = (p.x - x).to_i64() * way.y.to_i64() - (p.y - y).to_i64() * way.x.to_i64()
+        let off = if cross < 0 { -cross } else { cross }
+        assert off < went.to_i64() * 20
+    }
+}
+
+test "keys: letting go stops him on the next tick" {
+    let w = keys_floor()
+    keys_give(mut w, keys_push(1024, 0))
+    keys_wait(mut w, 9)
+    keys_give(mut w, keys_push(0, 0))
+    let x = w.players[0].x
+    let y = w.players[0].y
+    keys_wait(mut w, 30)
+    assert w.players[0].x == x && w.players[0].y == y
+    assert !w.players[0].running
+}
+
+test "keys: a push ends a click's run, an attack and a wanted find" {
+    let w = keys_floor()
+    keys_give(mut w, Order.to(30000, 20480))
+    assert w.players[0].running
+    keys_give(mut w, keys_push(0, 1024))
+    assert !w.players[0].running
+    let x = w.players[0].x
+    keys_wait(mut w, 10)
+    assert w.players[0].x == x
+    let hunt = keys_floor()
+    let p = hunt.players[0]
+    let id = add_enemy(mut hunt, ANT, p.x + 9000, p.y)
+    hunt.enemies[0].stagger = 100000
+    let o = Order.to(p.x + 9000, p.y)
+    o.foe = id
+    keys_give(mut hunt, o)
+    assert hunt.players[0].hunting
+    keys_give(mut hunt, keys_push(0, 1024))
+    assert !hunt.players[0].hunting && hunt.players[0].foe == 0
+    let loot = start_loot(1)
+    loot.loot.wanted = 7
+    keys_give(mut loot, keys_push(0, 1024))
+    assert loot.loot.wanted == 0
+}
+
+test "keys: a push wins over a target in the same order" {
+    let w = keys_floor()
+    let x = w.players[0].x
+    let o = Order.to(x + 5000, w.players[0].y)
+    o.go_y = 1024
+    keys_give(mut w, o)
+    assert !w.players[0].running && w.players[0].x == x
+}
+
+test "keys: a click takes over from a push" {
+    let w = keys_floor()
+    keys_give(mut w, keys_push(0, 1024))
+    let x = w.players[0].x
+    keys_give(mut w, Order.to(x + 5000, w.players[0].y))
+    let y = w.players[0].y
+    keys_wait(mut w, 5)
+    assert w.players[0].y == y && w.players[0].x > x
+}
+
+test "keys: sweeping while pushing runs at half speed for ten ticks, a sweep every 15" {
+    let w = keys_floor()
+    let p = w.players[0]
+    let o = Order.to(p.x + 5000, p.y)
+    o.held = true
+    o.stand = true
+    o.go_y = 1024
+    keys_give(mut w, o)
+    let sweeps = keys_seen(w, SWEPT)
+    let first = w.players[0].y - p.y
+    assert first == 77
+    let none: Vec<Order> = []
+    let slow: u32 = 1
+    let fast: u32 = 0
+    for _ in 1..60u32 {
+        let before = w.players[0].y
+        step(mut w, none)
+        sweeps += keys_seen(w, SWEPT)
+        let moved = w.players[0].y - before
+        if moved == 77 { slow += 1 }
+        if moved == 154 { fast += 1 }
+    }
+    assert sweeps == 4
+    assert slow == 40 && fast == 20
+    // He keeps facing his strike.
+    assert w.players[0].face_x > 0 && w.players[0].face_y <= 0
+}
+
+test "keys: a push held through a fall moves him on the tick of control" {
+    let w = keys_floor()
+    strike_hero(mut w, 1000)
+    assert w.players[0].down
+    keys_give(mut w, keys_push(0, 1024))
+    let none: Vec<Order> = []
+    for _ in 0..200u32 {
+        step(mut w, none)
+        if keys_seen(w, BACK) == 1 { break }
+    }
+    assert !w.players[0].down
+    assert w.players[0].y - w.players[0].prev_y >= 150
+}
+
+test "keys: 5,000 pushes at the highest speed end in no wall and slide along it" {
+    let w = start_dungeon(1, 1)
+    w.enemies.clear()
+    w.tune.run_speed = DASH_STEP
+    let rng = std.rand.seeded(9)
+    let ways = keys_ways()
+    let none: Vec<Order> = []
+    let bad: u32 = 0
+    let slid: u32 = 0
+    for turn in 0..5000u32 {
+        let at = clamp_i32(rng.range_i32(0, 8).to_i64(), 0, 7)
+        let way = ways[at.to_u64()]
+        keys_give(mut w, keys_push(way.x, way.y))
+        step(mut w, none)
+        let p = w.players[0]
+        let held = push_out(w.dungeon.tiles.view_of(), Vec2 { x: p.x, y: p.y }, HERO_RADIUS)
+        if held.x != p.x || held.y != p.y { bad = turn + 1 }
+        let moved = length(p.x - p.prev_x, p.y - p.prev_y)
+        if moved > 0 && moved < DASH_STEP - 40 { slid += 1 }
+    }
+    assert bad == 0
+    assert slid > 0
+}
+
+test "keys: without a push the fingerprint is what it was, with one it differs" {
+    let a = keys_floor()
+    let b = keys_floor()
+    assert fingerprint(a) == fingerprint(b)
+    b.players[0].go_x = 1024
+    assert fingerprint(a) != fingerprint(b)
+    b.players[0].go_x = 0
+    b.players[0].go_y = -1
+    assert fingerprint(a) != fingerprint(b)
+    b.players[0].go_y = 0
+    assert fingerprint(a) == fingerprint(b)
+}
+
+test "keys: a recording's gx and gy push, and left out they are 0" {
+    let plain = r#"{"format":1,"seed":"4","bodies":0,"ticks":20,"scene":"quiet","content":"fight-1","inputs":[{"tick":0,"x":0,"y":0,"stay":true}]}"#
+    let pushed = r#"{"format":1,"seed":"4","bodies":0,"ticks":20,"scene":"quiet","content":"fight-1","inputs":[{"tick":0,"x":0,"y":0,"stay":true,"gx":1024,"gy":0}]}"#
+    let file = read(std.bytes.of_str(pushed)) catch { ReplayError { .. } => Recording.empty() }
+    assert file.inputs.len() == 1 && file.inputs[0].gx == 1024 && file.inputs[0].gy == 0
+    let orders: Vec<Order> = []
+    let _ = orders_at(file, 0, 0, mut orders)
+    assert orders[0].go_x == 1024
+    let a = play(std.bytes.of_str(plain)) catch { ReplayError { .. } => Vec.new<Reached>() }
+    let b = play(std.bytes.of_str(pushed)) catch { ReplayError { .. } => Vec.new<Reached>() }
+    assert !a.is_empty() && !b.is_empty()
+    assert a[a.len() - 1].fingerprint != b[b.len() - 1].fingerprint
+}
+
+test "keys: numbers 1 to 1,000 start with every enemy asleep and far off" {
+    assert CLEAR_OF_BOB - WAKE_AT >= 2048
+    let failed: u32 = 0
+    for number in 1..1001u32 {
+        let w = start_dungeon(1, number)
+        let lamp = w.dungeon.lamps[0]
+        for e in w.enemies {
+            if e.awake || length(e.x - lamp.x, e.y - lamp.y) < CLEAR_OF_BOB { failed = number }
+        }
+    }
+    assert failed == 0
+}
+
+test "keys: pushing, sweeping and flaring at the start costs no life" {
+    let ways = keys_ways()
+    let failed: u32 = 0
+    for number in 1..21u32 {
+        let w = start_dungeon(1, number)
+        let lamp = w.dungeon.lamps[0]
+        for tick in 0..1800u32 {
+            let p = w.players[0]
+            let turn = (tick / 8 % 8).to_u64()
+            let way = ways[turn]
+            if length(p.x - lamp.x, p.y - lamp.y) > 1800 {
+                let back = toward(lamp.x - p.x, lamp.y - p.y, UNIT)
+                way = back
+            }
+            let o = Order.to(p.x + 3000, p.y)
+            o.go_x = way.x
+            o.go_y = way.y
+            o.held = true
+            o.stand = true
+            o.flare = tick % 250 == 0
+            o.aim_x = p.x + 3000
+            o.aim_y = p.y
+            keys_give(mut w, o)
+            let now = w.players[0]
+            if length(now.x - lamp.x, now.y - lamp.y) > 2048 || now.life != HERO_LIFE { failed = number }
+        }
+        for e in w.enemies {
+            if e.awake { failed = number }
+        }
+    }
+    assert failed == 0
+}

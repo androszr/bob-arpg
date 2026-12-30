@@ -1,0 +1,150 @@
+# Builds and checks each version of main, and publishes the one that passed.
+# A push to main is the only thing that starts it: a proposed change never does.
+# No key or password is stored. Set-up, turning off and going back:
+# docs/deploy.md. Its safety rules are held by tools/public.test.mjs.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  # Builds the game and runs the four gates, on the same kind of machine as ours.
+  check:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.14.0
+      - name: llvm and lld
+        run: |
+          brew install llvm lld
+          /opt/homebrew/opt/llvm/bin/clang --version
+          /opt/homebrew/opt/lld/bin/wasm-ld --version
+      - name: Blood, from its pinned release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/install-blood.sh
+      - name: Lint
+        run: bash tools/lint.sh
+      - name: Typecheck
+        run: bash tools/typecheck.sh
+      # There is no Blood test cache here and the machine has 3 cores, so some
+      # cases take longer than Blood's own limit of 30 seconds each.
+      - name: Test
+        env:
+          BLOOD_TEST_TIMEOUT_MS: 300000
+        run: bash tools/test.sh
+      - name: Build
+        run: bash tools/build.sh
+      - name: The public copy
+        run: node tools/public.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: build/public
+          if-no-files-found: error
+          retention-days: 1
+
+  # Holds the pass to Vercel and runs no code of this repository.
+  publish:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      published: ${{ steps.deploy.outputs.published }}
+    steps:
+      - name: Is Vercel set up
+        id: gate
+        env:
+          VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+        run: |
+          if [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
+            why="Not published: Vercel is not set up for this repository yet. Steps: docs/deploy.md"
+            echo "::notice::$why"
+            echo "$why" >> "$GITHUB_STEP_SUMMARY"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Is this still the newest version
+        id: current
+        if: steps.gate.outputs.configured == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          newest=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$newest" != "$GITHUB_SHA" ]; then
+            why="Not published: a newer version is on its way, this one was not published."
+            echo "::notice::$why"
+            echo "$why" >> "$GITHUB_STEP_SUMMARY"
+            echo "stale=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "stale=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.gate.outputs.configured == 'true' && steps.current.outputs.stale != 'true'
+        with:
+          name: site
+          path: .vercel/output
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.gate.outputs.configured == 'true' && steps.current.outputs.stale != 'true'
+        with:
+          node-version: 26.14.0
+      - name: The vercel program
+        if: steps.gate.outputs.configured == 'true' && steps.current.outputs.stale != 'true'
+        run: npm install --global --ignore-scripts vercel@69.10.0
+      # After the install, so that the ten minutes start late and no install
+      # step sees the pass.
+      - uses: vercel/authenticate-cli-action@1d60c0e74a487523ecfe0345df7d8045e187d70a # v1.0.0
+        if: steps.gate.outputs.configured == 'true' && steps.current.outputs.stale != 'true'
+        with:
+          team: ${{ vars.VERCEL_ORG_ID }}
+      - name: Publish the checked files
+        id: deploy
+        if: steps.gate.outputs.configured == 'true' && steps.current.outputs.stale != 'true'
+        env:
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          vercel deploy --prebuilt --prod --yes --meta githubCommitSha="$GITHUB_SHA" > "$RUNNER_TEMP/deploy.out"
+          echo "published=true" >> "$GITHUB_OUTPUT"
+          address=$(grep -oE 'https://[a-z0-9.-]+\.vercel\.app' "$RUNNER_TEMP/deploy.out" | head -n 1 || true)
+          echo "Published $GITHUB_SHA. $address" >> "$GITHUB_STEP_SUMMARY"
+
+  # Asks the public address for every file and compares it with the checked one.
+  # It runs repository code and holds no pass.
+  live:
+    needs: publish
+    if: needs.publish.outputs.published == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.14.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: build/public
+      - name: The public address serves the checked files
+        run: node tools/public.mjs live

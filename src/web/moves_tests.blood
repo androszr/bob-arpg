@@ -1,0 +1,678 @@
+namespace game
+
+priv fn quiet() -> Scene {
+    open_scene(1, 0, -1, false, true, true, true)
+}
+
+// Picture number `n`, a tick after the one before.
+priv fn tick_of(mut s: Scene, n: u32) {
+    paint(mut s, n.to_f64() * 1000.0 / 60.0)
+}
+
+priv fn upright(back: bool) -> Pose {
+    Pose { x: 0.0, z: 0.0, height: 0.0, tall: 1.0, back: back, turn: 0.0, way_x: 0.0, way_z: 1.0, hopping: false }
+}
+
+// Bob in the attack of movement `kind` (1 to 7), `ticks` into it, striking down
+// the picture's z.
+priv fn attacking(kind: u32, ticks: u32) -> rules.Player {
+    let s = quiet()
+    let hero = s.world.players[0]
+    hero.swing_x = 0
+    hero.swing_y = rules.UNIT
+    if is_flare(kind) { hero.flare_t = ticks } else { hero.swing_t = ticks }
+    hero
+}
+
+priv fn picked(kind: u32) -> Moves {
+    let m = Moves.new(1)
+    if is_flare(kind) { m.flare = kind - 1 - SWEEPS_SHOWN } else { m.sweep = kind - 1 }
+    m
+}
+
+priv fn shown_at(kind: u32, ticks: u32, blend: f32, pose: Pose) -> Shown {
+    picked(kind).shown(attacking(kind, ticks), pose, Shown.still(pose), blend)
+}
+
+priv fn count_of(seed: u64, of: u64, count: u32) -> Vec<u32> {
+    let counts: Vec<u32> = []
+    for _ in 0..count { counts.push(0) }
+    let last = count
+    for no in 0..10000u32 {
+        let next = next_of(seed, of, no, count, last)
+        assert next < count
+        assert next != last
+        counts[next.to_u64()] += 1
+        last = next
+    }
+    counts
+}
+
+test "moves: ten thousand attacks show each movement evenly and never one twice in a row" {
+    for seed in [1u64, 2, 77, 1798534800123] {
+        for n in count_of(seed, 0, SWEEPS_SHOWN) {
+            assert n >= 2300 && n <= 2700
+        }
+        for n in count_of(seed, 1, FLARES_SHOWN) {
+            assert n >= 3000 && n <= 3700
+        }
+    }
+}
+
+test "moves: another seed gives another order" {
+    let same: u32 = 0
+    let a: u32 = SWEEPS_SHOWN
+    let b: u32 = SWEEPS_SHOWN
+    for no in 0..200u32 {
+        a = next_of(1, 0, no, SWEEPS_SHOWN, a)
+        b = next_of(2, 0, no, SWEEPS_SHOWN, b)
+        if a == b { same += 1 }
+    }
+    assert same < 120
+}
+
+test "moves: every movement changes him in the first picture" {
+    for kind in 1..8u32 {
+        for back in [false, true] {
+            let rest = upright(back)
+            let first = shown_at(kind, 0, 0.0, rest)
+            assert first.kind == kind
+            assert first.blade.held || std.f32.abs(first.pose.tall - 1.0) > 0.1
+        }
+    }
+}
+
+test "moves: a sweep's blade crosses the attack's way where the rules strike, a flare peaks as its ring starts" {
+    assert SWEEP_SHOWN < rules.SWEEP_WAIT
+    assert FLARE_SHOWN == rules.FLARE_TICKS
+    for kind in [1u32, 2, 4] {
+        let before = posed(kind, 3.0).yaw
+        let after = posed(kind, 5.0).yaw
+        assert before * after < 0.0
+    }
+    // The chop comes down from over his head onto the way itself.
+    assert posed(3, 3.0).pitch > 90.0 && posed(3, 5.0).pitch <= 0.0
+    for i in 0..22u32 {
+        assert posed(3, i.to_f32()).yaw == 0.0
+        assert posed(5, i.to_f32()).size <= posed(5, 6.0).size
+        assert posed(6, i.to_f32()).tall >= posed(6, 6.0).tall
+        assert posed(7, i.to_f32()).tall <= posed(7, 6.0).tall
+    }
+    assert posed(5, 6.0).size > 1.3
+    assert posed(6, 6.0).pitch < -80.0
+    assert posed(7, 6.0).pitch > 110.0
+}
+
+priv fn tip_x(b: Blade) -> f32 {
+    b.x + b.fx * std.f32.cos(b.pitch) * BLADE_LONG
+}
+
+priv fn tip_y(b: Blade) -> f32 {
+    b.height + std.f32.sin(b.pitch) * BLADE_LONG
+}
+
+priv fn tip_z(b: Blade) -> f32 {
+    b.z + b.fz * std.f32.cos(b.pitch) * BLADE_LONG
+}
+
+priv fn told_apart(a: u32, b: u32) -> bool {
+    let last = if a <= SWEEPS_SHOWN { SWEEP_SHOWN } else { FLARE_SHOWN }
+    for t in 0..last {
+        let one = shown_at(a, t, 0.0, upright(false))
+        let two = shown_at(b, t, 0.0, upright(false))
+        if one.blade.held && two.blade.held {
+            let dx = tip_x(one.blade) - tip_x(two.blade)
+            let dy = tip_y(one.blade) - tip_y(two.blade)
+            let dz = tip_z(one.blade) - tip_z(two.blade)
+            if dx * dx + dy * dy + dz * dz >= 1.0 { return true }
+        }
+        let time = t.to_f32()
+        if std.f32.abs(posed(a, time).turn - posed(b, time).turn) >= 90.0 { return true }
+        let tall = one.pose.tall * one.size
+        let other = two.pose.tall * two.size
+        if std.f32.abs(tall - other) >= 0.25 { return true }
+    }
+    false
+}
+
+test "moves: any two movements of a kind can be told apart" {
+    for a in 1..8u32 {
+        for b in (a + 1)..8u32 {
+            if (a <= SWEEPS_SHOWN) != (b <= SWEEPS_SHOWN) { continue }
+            assert told_apart(a, b)
+        }
+    }
+}
+
+priv fn shown_time(t: u32) -> f32 {
+    (t / 2).to_f32() + (t % 2).to_f32() * 0.5
+}
+
+test "moves: from either side and in a hop he holds one blade within 2.4 m and is never edge on" {
+    for kind in 1..8u32 {
+        for back in [false, true] {
+            for hopping in [false, true] {
+                for turn in [-0.78f32, 0.0, 0.78] {
+                    let pose = upright(back)
+                    pose.hopping = hopping
+                    pose.turn = turn
+                    pose.height = if hopping { 0.3 } else { 0.0 }
+                    let other = false
+                    for t in 0..40u32 {
+                        let shown = shown_at(kind, t / 2, (t % 2).to_f32() * 0.5, pose)
+                        if t / 2 >= SWEEP_SHOWN && kind <= SWEEPS_SHOWN {
+                            assert shown.kind == 0 && !shown.blade.held
+                            continue
+                        }
+                        assert std.f32.abs(shown.pose.turn) <= MOST_TURN
+                        assert shown.blade.held == (kind != 5)
+                        assert shown.pose.x == pose.x && shown.pose.z == pose.z
+                        if shown.pose.back != back { other = true }
+                        let k = posed(kind, shown_time(t))
+                        let flat = std.f32.abs(std.f32.cos(k.pitch * std.f32.PI / 180.0))
+                        assert k.out + BLADE_LONG * flat <= 2.41
+                    }
+                    // Only the spin shows his other side.
+                    assert other == (kind == 4)
+                }
+            }
+        }
+    }
+}
+
+// Whether `want` stands somewhere in the orders of `k`.
+priv fn has(k: web.GpuBuf, want: [u8]) -> bool {
+    let bytes = k.to_vec()
+    let all = bytes.view_of()
+    if want.len() > all.len() { return false }
+    for at in 0..(all.len() - want.len() + 1) {
+        let i: u64 = 0
+        while i < want.len() && all[at + i] == want[i] { i += 1 }
+        if i == want.len() { return true }
+    }
+    false
+}
+
+priv fn has_numbers(k: web.GpuBuf, numbers: [f32]) -> bool {
+    let bytes = bytes_of(numbers)
+    has(k, bytes.view_of())
+}
+
+priv fn binds(k: web.GpuBuf, mesh: u32) -> bool {
+    let order = web.GpuBuf.new()
+    order.bind_attrib(mesh, 0, 3, 28, 0)
+    let bytes = order.to_vec()
+    has(k, bytes.view_of()[16..bytes.len()])
+}
+
+// Bob's body and his green edge, each as the orders that draw it, stand at one
+// place, turn, size and height, squashed alike.
+priv fn edged_as_bob(shown: Shown) {
+    let body = web.GpuBuf.new()
+    draw_hero(mut body, shown, quiet().corners, MoveCorners.none(), false)
+    let edge = web.GpuBuf.new()
+    draw_outline(mut edge, shown, FoeCorners.none(), MoveCorners.none())
+    let pose = shown.pose
+    let yaw = YAW + pose.turn
+    let place: [f32; 6] = [pose.x, pose.z, std.f32.cos(yaw), -std.f32.sin(yaw), shown.size, pose.height]
+    assert has_numbers(body, place)
+    assert has_numbers(edge, place)
+    let squash: [f32; 2] = [pose.tall, 2.0 - pose.tall]
+    assert has_numbers(body, squash)
+    assert has_numbers(edge, squash)
+    let bend: [f32; 3] = [shown.bend_x, shown.bend_z, shown.fold]
+    assert has_numbers(body, bend)
+    assert has_numbers(edge, bend)
+    assert binds(body, if pose.back { BACK_MESH } else { BODY_MESH })
+    assert binds(edge, if pose.back { OUTLINE_BACK_MESH } else { OUTLINE_MESH })
+    // The blade in his hand and its edge share a place too.
+    let b = shown.blade
+    let blade: [f32; 6] = [b.x, b.z, b.fx, b.fz, 1.0, b.height]
+    assert has_numbers(body, blade) == b.held
+    assert has_numbers(edge, blade) == b.held
+}
+
+test "moves: his green edge has his body's place, turn, size, height, lean and fold" {
+    for back in [false, true] {
+        for running in [false, true] {
+            for height in [0.0f32, 0.3] {
+                let pose = upright(back)
+                pose.x = 3.25
+                pose.z = -1.5
+                pose.turn = if running { 0.6 } else { 0.0 }
+                pose.hopping = running || height > 0.0
+                pose.height = height
+                pose.tall = 0.92
+                edged_as_bob(Shown.still(pose))
+                let bent = Shown.still(pose)
+                bent.bend_x = 0.21
+                bent.bend_z = -0.13
+                bent.fold = 0.4
+                edged_as_bob(bent)
+                for kind in 1..8u32 {
+                    for ticks in [0u32, 4, 6, 9] {
+                        edged_as_bob(shown_at(kind, ticks, 0.5, pose))
+                        let under = Shown.still(pose)
+                        under.pose.x = pose.x - 0.2
+                        under.fold = 0.4
+                        under.act = ACT_RUNNING
+                        edged_as_bob(picked(kind).shown(attacking(kind, ticks), pose, under, 0.5))
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "moves: in the big croak the sword in his hand goes with his body" {
+    let croak = 1 + SWEEPS_SHOWN
+    for t in 0..FLARE_SHOWN {
+        let pose = upright(false)
+        let under = Shown.still(pose)
+        under.pose.height = 0.3
+        under.fold = 0.4
+        under.blade = Blade { held: true, x: 1.0, z: 0.0, height: 1.0, fx: 1.0, fz: 0.0, pitch: 0.1 }
+        let now = picked(croak).shown(attacking(croak, t), pose, under, 0.0)
+        // Where the grip stands above his feet, before and in the croak.
+        let held = under.blade.height - under.pose.height + 0.3 * under.fold
+        assert now.blade.held && std.f32.abs(now.blade.height - now.pose.height - held) < 0.001
+        assert now.blade.x == under.blade.x && now.blade.z == under.blade.z
+    }
+}
+
+test "moves: nothing shows without an attack or before one was picked" {
+    let hero = attacking(1, 2)
+    assert Moves.new(1).shown(hero, upright(false), Shown.still(upright(false)), 0.0).kind == 0
+    let idle = quiet().world.players[0]
+    let m = picked(1)
+    m.flare = 0
+    let shown = m.shown(idle, upright(false), Shown.still(upright(false)), 0.5)
+    assert shown.kind == 0 && !shown.blade.held && shown.size == 1.0 && shown.pose.tall == 1.0
+    // A flare counts before a sweep.
+    hero.flare_t = 1
+    assert m.shown(hero, upright(false), Shown.still(upright(false)), 0.0).kind == 1 + SWEEPS_SHOWN
+}
+
+// A scene standing and sweeping, one picture a tick, until a sweep has begun.
+priv fn swinging() -> Scene {
+    let s = quiet()
+    tick_of(mut s, 0)
+    s.input(INPUT_STAND_DOWN, 0.0, 0.0)
+    s.input(INPUT_DOWN, 900.0, 400.0)
+    tick_of(mut s, 1)
+    tick_of(mut s, 2)
+    s.input(INPUT_UP, 900.0, 400.0)
+    s.input(INPUT_STAND_UP, 0.0, 0.0)
+    s
+}
+
+priv fn showing(s: Scene) -> u32 {
+    s.moves.showing(s.world.players[0])
+}
+
+test "moves: the first picture of an attack already shows it" {
+    let s = quiet()
+    tick_of(mut s, 0)
+    s.input(INPUT_STAND_DOWN, 0.0, 0.0)
+    s.input(INPUT_DOWN, 900.0, 400.0)
+    for i in 1..200u32 {
+        tick_of(mut s, i)
+        let hero = s.world.players[0]
+        if hero.swing_t == 0 { assert showing(s) != 0 }
+        if hero.swing_t == rules.SWEEP_WAIT - 1 { assert showing(s) == 0 }
+    }
+    assert s.moves.sweeps == s.sweeps && s.sweeps >= 10
+}
+
+test "moves: a dash in a sweep ends it in the next picture" {
+    let s = swinging()
+    assert showing(s) != 0
+    s.input(INPUT_DASH_DOWN, 0.0, 0.0)
+    tick_of(mut s, 3)
+    assert s.dashes == 1
+    assert showing(s) == 0
+}
+
+test "moves: a flare in a sweep shows the flare, and a dash in the flare ends it" {
+    let s = swinging()
+    s.input(INPUT_FLARE_DOWN, 900.0, 300.0)
+    tick_of(mut s, 3)
+    assert showing(s) > SWEEPS_SHOWN
+    s.input(INPUT_FLARE_UP, 900.0, 300.0)
+    s.input(INPUT_DASH_DOWN, 0.0, 0.0)
+    tick_of(mut s, 4)
+    assert s.dashes == 1
+    assert showing(s) == 0
+}
+
+test "moves: after a fall and standing up again none shows, and the count goes on" {
+    let s = swinging()
+    assert showing(s) != 0
+    let heard = s.moves.sweeps
+    let last = s.moves.sweep
+    // A real blow, in the middle of the sweep.
+    rules.strike_hero(mut s.world, 1000)
+    assert s.world.players[0].down
+    tick_of(mut s, 3)
+    assert showing(s) == 0
+    let n: u32 = 4
+    while s.world.players[0].down && n < 400 {
+        tick_of(mut s, n)
+        assert showing(s) == 0
+        n += 1
+    }
+    assert !s.world.players[0].down
+    tick_of(mut s, n)
+    assert showing(s) == 0
+    assert s.moves.sweeps == heard && s.moves.sweep == last
+    s.input(INPUT_STAND_DOWN, 0.0, 0.0)
+    s.input(INPUT_DOWN, 900.0, 400.0)
+    for i in 1..120u32 {
+        tick_of(mut s, n + i)
+        if s.moves.sweeps != heard { break }
+    }
+    // The next attack is number `heard` of the run, not attack 0.
+    assert heard > 0 && s.moves.sweeps == heard + 1
+    assert s.moves.sweep == next_of(s.moves.start, 0, heard, SWEEPS_SHOWN, last)
+    assert s.moves.sweep != last
+    assert showing(s) == 1 + s.moves.sweep
+}
+
+// The movement that began since `heard` was last looked at, onto `list`.
+priv fn note(s: Scene, mut heard: Moves, mut list: Vec<u32>) {
+    if s.moves.sweeps != heard.sweeps { list.push(s.moves.sweep) }
+    if s.moves.flares != heard.flares { list.push(SWEEPS_SHOWN + s.moves.flare) }
+    heard = s.moves
+}
+
+// Twenty seconds of sweeping with a flare and a dash now and then, `each`
+// pictures in every tenth of a second; the same is asked at the same times.
+priv fn at_rate(each: u32) -> Vec<u32> {
+    let s = quiet()
+    paint(mut s, 0.0)
+    s.input(INPUT_STAND_DOWN, 0.0, 0.0)
+    s.input(INPUT_DOWN, 900.0, 400.0)
+    let list: Vec<u32> = []
+    let heard = s.moves
+    let picture: u32 = 0
+    for block in 0..200u32 {
+        if block % 50 == 20 { s.input(INPUT_FLARE_DOWN, 900.0, 300.0) }
+        if block % 50 == 22 { s.input(INPUT_FLARE_UP, 900.0, 300.0) }
+        if block % 70 == 45 { s.input(INPUT_DASH_DOWN, 0.0, 0.0) }
+        if block % 70 == 46 { s.input(INPUT_DASH_UP, 0.0, 0.0) }
+        for _ in 0..each {
+            picture += 1
+            paint(mut s, picture.to_f64() * 100.0 / each.to_f64())
+            note(s, mut heard, mut list)
+        }
+    }
+    list
+}
+
+test "moves: 30, 60 and 120 pictures a second give the same list of movements" {
+    let want = at_rate(6)
+    assert want.len() >= 40
+    assert at_rate(3) == want
+    assert at_rate(12) == want
+}
+
+priv fn dungeon() -> Scene {
+    let s = open_scene(5, 0, -1, false, true, true, false)
+    s.open_dungeon(1, 0, false)
+    paint(mut s, 0.0)
+    s
+}
+
+// A dungeon run by the pointer: he presses on the nearest enemy and holds, with
+// flares and dashes, until he has fallen and attacked again.
+priv fn fought(mut s: Scene, pictures: u32) -> Vec<u32> {
+    let list: Vec<u32> = []
+    let heard = s.moves
+    for i in 1..pictures + 1 {
+        if i % 30 == 1 && !s.world.enemies.is_empty() && !s.world.players[0].down {
+            let hero = s.world.players[0]
+            let best = s.world.enemies[0]
+            for e in s.world.enemies {
+                if far(hero, e) < far(hero, best) { best = e }
+            }
+            // Until he has fallen he only walks up to them
+            // and lets them strike.
+            if s.downs == 0 {
+                s.input(INPUT_RELEASE, 0.0, 0.0)
+                s.asked.push(rules.Order.to(best.x, best.y))
+            } else {
+                let spot = on_screen(s, best)
+                s.input(INPUT_UP, spot.x, spot.y)
+                s.input(INPUT_DOWN, spot.x, spot.y)
+            }
+        }
+        if i % 300 == 100 && !s.world.players[0].down { s.input(INPUT_FLARE_DOWN, 900.0, 300.0) }
+        if i % 300 == 110 { s.input(INPUT_FLARE_UP, 900.0, 300.0) }
+        if i % 700 == 400 { s.input(INPUT_DASH_DOWN, 0.0, 0.0) }
+        if i % 700 == 402 { s.input(INPUT_DASH_UP, 0.0, 0.0) }
+        tick_of(mut s, i)
+        note(s, mut heard, mut list)
+    }
+    list
+}
+
+priv fn far(hero: rules.Player, e: rules.Enemy) -> i64 {
+    let dx = (e.x - hero.x).to_i64()
+    let dy = (e.y - hero.y).to_i64()
+    dx * dx + dy * dy
+}
+
+// Pictures a tick apart with no input of our own.
+priv fn drive_still(mut s: Scene, pictures: u32) -> Vec<u32> {
+    let list: Vec<u32> = []
+    let heard = s.moves
+    for i in 1..pictures + 1 {
+        tick_of(mut s, i)
+        note(s, mut heard, mut list)
+    }
+    list
+}
+
+test "moves: a dungeon's recording played back shows the same movements" {
+    let live = dungeon()
+    let first = fought(mut live, 3500)
+    assert first.len() >= 40
+    assert live.downs >= 1
+    assert live.dashes >= 1 && live.flares >= 1
+    let text = joined(live.kept)
+    let got = rules.play(std.bytes.of_str(text)) catch { rules.ReplayError { .. } => Vec.new<rules.Reached>() }
+    assert got.len() > 0
+    assert got[got.len() - 1].fingerprint == rules.fingerprint(live.world)
+    let back = dungeon()
+    assert back.play_back(std.bytes.of_str(text))
+    let seen = drive_still(mut back, 3600)
+    assert seen.len() >= first.len()
+    for i in 0..first.len() { assert seen[i] == first[i] }
+}
+
+test "moves: N and R start the count anew with the new seed" {
+    for kind in [INPUT_NEXT, INPUT_AGAIN] {
+        let s = dungeon()
+        s.moves.sweeps = 9
+        s.moves.flares = 2
+        s.world.dungeon.finished = true
+        s.input(kind, 0.0, 0.0)
+        assert s.moves.sweeps == 0 && s.moves.flares == 0
+        assert s.moves.start == 6
+        assert s.moves.sweep == SWEEPS_SHOWN && s.moves.flare == FLARES_SHOWN
+    }
+}
+
+test "moves: the read-out gives the movement and what was heard before the dungeon's seven" {
+    let s = swinging()
+    let n = s.state()
+    let at = n.len() - 10
+    assert n[at] == showing(s).to_f64()
+    assert n[at + 1] == s.moves.sweeps.to_f64()
+    assert n[at + 2] == 0.0
+}
+
+// --- the swings of each sword -----------------------------------------------
+
+priv fn in_list(list: [u32], kind: u32) -> bool {
+    for one in list {
+        if one == kind { return true }
+    }
+    false
+}
+
+priv fn sword_list(sword: u32) -> [u32; 4] {
+    if sword == rules.WHETSTONE { return [1, 3, 9, 0] }
+    if sword == rules.NICKED_EDGE { return [2, 3, 10, 0] }
+    if sword == rules.LONG_REED { return [3, 8, 10, 0] }
+    if sword == rules.TWIN_CUT { return [1, 2, 9, 0] }
+    [1, 2, 3, 4]
+}
+
+priv fn swords() -> [u32; 5] {
+    [0, rules.WHETSTONE, rules.NICKED_EDGE, rules.LONG_REED, rules.TWIN_CUT]
+}
+
+test "moves: each sword shows all of its swings and only its own, never one twice in a row" {
+    for sword in swords() {
+        let m = Moves.new(7)
+        let seen: Vec<u32> = []
+        let was: u32 = 0
+        for _ in 0..400u32 {
+            m.wields(sword, Grip.bare(), false)
+            m.hear(0, rules.IDLE)
+            let kind = 1 + m.sweep
+            assert in_list(sword_list(sword), kind) && kind != was
+            if !seen.contains(kind) { seen.push(kind) }
+            was = kind
+        }
+        let want: u64 = if sword == 0 { 4 } else { 3 }
+        assert seen.len() == want && m.sweeps == 400
+    }
+}
+
+test "moves: a bare sword keeps today's order" {
+    let m = Moves.new(11)
+    let last = SWEEPS_SHOWN
+    for no in 0..50u32 {
+        m.wields(0, Grip.bare(), false)
+        m.hear(0, rules.IDLE)
+        last = next_of(11, 0, no, SWEEPS_SHOWN, last)
+        assert m.sweep == last
+    }
+}
+
+test "moves: a strike that goes all round is always the spin and is not the last one" {
+    let m = Moves.new(3)
+    let before: u32 = 0
+    for no in 0..90u32 {
+        let round = no % 3 == 2
+        m.wields(rules.TWIN_CUT, Grip.bare(), round)
+        m.hear(0, rules.IDLE)
+        if round {
+            assert m.sweep == 3
+        } else {
+            assert 1 + m.sweep != before
+            before = 1 + m.sweep
+        }
+    }
+    assert m.sweeps == 90
+}
+
+test "moves: the three new swings are seen at once, cross the way, and are back at rest by tick 13" {
+    for kind in 8..11u32 {
+        let first = shown_at(kind, 0, 0.0, upright(false))
+        assert first.kind == kind && first.blade.held
+        for other in [1u32, 2, 3, 4, 8, 9, 10] {
+            if other != kind { assert told_apart_sweeps(kind, other) }
+        }
+        let rest = posed(kind, 13.0)
+        assert rest.tall == 1.0 && rest.turn == 0.0 && rest.lift == 0.0
+        for t in 0..14u32 {
+            let k = posed(kind, t.to_f32())
+            let flat = std.f32.abs(std.f32.cos(k.pitch * std.f32.PI / 180.0))
+            assert k.out + BLADE_LONG * flat <= 2.41 && k.tall >= 0.6
+        }
+    }
+    assert posed(8, 0.0).out < 0.2 && posed(8, 3.0).out > 0.9 && posed(8, 5.0).out > 0.9
+    for i in 0..14u32 { assert posed(8, i.to_f32()).yaw == 0.0 && posed(10, i.to_f32()).yaw == 0.0 }
+    assert posed(9, 3.0).yaw > 0.0 && posed(9, 5.0).yaw < 0.0 && posed(9, 4.0).high < 0.4
+    assert posed(10, 3.0).pitch < 0.0 && posed(10, 8.0).pitch > 90.0
+}
+
+priv fn told_apart_sweeps(a: u32, b: u32) -> bool {
+    for t in 0..SWEEP_SHOWN {
+        let one = shown_at(a, t, 0.0, upright(false))
+        let two = shown_at(b, t, 0.0, upright(false))
+        let dx = tip_x(one.blade) - tip_x(two.blade)
+        let dy = tip_y(one.blade) - tip_y(two.blade)
+        let dz = tip_z(one.blade) - tip_z(two.blade)
+        if dx * dx + dy * dy + dz * dz >= 1.0 { return true }
+    }
+    false
+}
+
+priv fn same_key(a: Key, b: Key) -> bool {
+    a.yaw == b.yaw && a.pitch == b.pitch && a.out == b.out && a.high == b.high && a.tall == b.tall && a.turn == b.turn
+}
+
+priv fn grip_for(sword: u32, gloves: u32) -> Grip {
+    let o = Outfit.bare()
+    o.sword = sword
+    o.gloves = gloves
+    grip_of(o)
+}
+
+test "moves: up to tick 5 a strike is the same in all gloves and swords, and after it differs" {
+    let gloves: [u32; 4] = [0, rules.REED_WRAPS, rules.STONE_FISTS, rules.WASP_HANDS]
+    for sword in swords() {
+        for kind in [1u32, 2, 3, 4, 8, 9, 10] {
+            for g in gloves {
+                let grip = grip_for(sword, g)
+                for i in 0..11u32 {
+                    let t = i.to_f32() * 0.5
+                    assert same_key(posed_in(kind, t, grip, sword), posed(kind, t))
+                }
+                for t in 0..14u32 {
+                    let k = posed_in(kind, t.to_f32(), grip, sword)
+                    assert std.f32.abs(k.turn) <= 360.0 && k.tall >= 0.6
+                }
+            }
+        }
+    }
+    let heavy = grip_for(rules.WHETSTONE, rules.STONE_FISTS)
+    assert heavy.follow == 1.6 && !heavy.lead
+    assert std.f32.abs(posed_in(3, 9.0, heavy, rules.WHETSTONE).tall - (1.0 - (1.0 - posed(3, 9.0).tall) * 1.6)) < 0.001
+    assert posed_in(1, 9.0, heavy, rules.WHETSTONE).yaw < posed(1, 9.0).yaw
+    assert posed_in(1, 9.0, grip_for(rules.TWIN_CUT, 0), rules.TWIN_CUT).yaw > posed(1, 9.0).yaw
+}
+
+test "moves: with Reed Wraps or Wasp Hands the hand leads from tick 8 to where a next swing may begin" {
+    for g in [rules.REED_WRAPS, rules.WASP_HANDS] {
+        let grip = grip_for(0, g)
+        assert grip.lead
+        assert same_key(posed_in(1, 8.0, grip, 0), posed(1, 8.0))
+        let end = posed_in(1, 13.0, grip, 0)
+        // The wide swing ends on his left: the backhand begins there.
+        assert end.yaw == posed(2, 0.0).yaw && end.pitch == posed(2, 0.0).pitch && end.tall == 1.0
+    }
+}
+
+test "moves: in no gloves or sword does the spin's blade come back" {
+    let swords: [u32; 2] = [0, rules.WHETSTONE]
+    let gloves: [u32; 3] = [0, rules.STONE_FISTS, rules.REED_WRAPS]
+    for sword in swords {
+        for g in gloves {
+            let grip = grip_for(sword, g)
+            // A leading hand moves on to the next swing from tick 8: that is its own.
+            if grip.lead { continue }
+            let was = posed_in(4, 0.0, grip, sword).yaw
+            for t in 1..14u32 {
+                let k = posed_in(4, t.to_f32(), grip, sword)
+                assert k.yaw <= was
+                was = k.yaw
+            }
+            assert was == posed(4, 13.0).yaw
+        }
+    }
+}

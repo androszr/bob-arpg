@@ -1,0 +1,316 @@
+namespace game
+
+// The armor, gloves, shoes and charm Bob wears, as things of their own laid over
+// his bare body (docs/look.md, "What he wears"). A piece is a box on his grid:
+// columns 0 to 15 from the left, lines 0 to 15 from the top, parts of a pixel
+// allowed, his feet on line 14. It stands out from him, and an inked piece has a
+// line of ink round it, wider below, that reads as its shadow. Picture only.
+
+/// A box of a find: where it lies on his grid, how far back and forward it
+/// reaches in metres, its material, and whether it has ink round it.
+@derive(Copy)
+pub struct Piece {
+    pub x0: f32
+    pub y0: f32
+    pub x1: f32
+    pub y1: f32
+    pub z0: f32
+    pub z1: f32
+    pub colour: u32
+    pub edge: bool
+    // How it hangs: held at line `held`, loose downward, and from line `low` on
+    // it takes `loose` of his swing (sway.blood), 0 to 1.
+    pub held: f32
+    pub low: f32
+    pub loose: f32
+}
+
+/// The part of his grid a piece lies over, its ink with it.
+@derive(Copy)
+pub struct Cover {
+    pub left: f32
+    pub top: f32
+    pub right: f32
+    pub bottom: f32
+}
+
+// The ink round a piece: this wide at the sides and above, and this below.
+priv const LINE: f32 = 0.333
+priv const SHADOW: f32 = 0.5
+
+/// A corner's share is written in its kind after the point, times this: below a
+/// half, so that the colour stays.
+pub const KIND_SHARE: f32 = 0.45
+
+/// The share of his swing that line `line` of a piece takes.
+pub fn share_at(p: Piece, line: f32) -> f32 {
+    if p.loose <= 0.0 { return 0.0 }
+    p.loose * std.f32.clamp((line - p.held) / (p.low - p.held), 0.0, 1.0)
+}
+
+// The pieces from `from` up to `to` hang together.
+priv fn hung(mut out: Vec<Piece>, from: u64, to: u64, held: f32, low: f32, loose: f32) {
+    for i in from..to {
+        let p = out[i]
+        p.held = held
+        p.low = low
+        p.loose = loose
+        out[i] = p
+    }
+}
+
+// An inked shape.
+priv fn shape(mut out: Vec<Piece>, x0: f32, y0: f32, x1: f32, y1: f32, z0: f32, z1: f32, colour: u32) {
+    out.push(Piece { x0: x0, y0: y0, x1: x1, y1: y1, z0: z0, z1: z1, colour: colour, edge: true, held: 0.0, low: 1.0, loose: 0.0 })
+}
+
+// A small mark lying on a shape, with no ink of its own.
+priv fn mark(mut out: Vec<Piece>, x0: f32, y0: f32, x1: f32, y1: f32, z: f32, colour: u32) {
+    out.push(Piece { x0: x0, y0: y0, x1: x1, y1: y1, z0: z, z1: z, colour: colour, edge: false, held: 0.0, low: 1.0, loose: 0.0 })
+}
+
+// The same shape on both sides of him.
+priv fn pair(mut out: Vec<Piece>, x0: f32, y0: f32, x1: f32, y1: f32, z0: f32, z1: f32, colour: u32) {
+    shape(mut out, x0, y0, x1, y1, z0, z1, colour)
+    shape(mut out, 15.0 - x1, y0, 15.0 - x0, y1, z0, z1, colour)
+}
+
+priv fn mark_pair(mut out: Vec<Piece>, x0: f32, y0: f32, x1: f32, y1: f32, z: f32, colour: u32) {
+    mark(mut out, x0, y0, x1, y1, z, colour)
+    mark(mut out, 15.0 - x1, y0, 15.0 - x0, y1, z, colour)
+}
+
+// From behind his picture lies one line lower, and no find shows its colour there
+// but on the hands and feet.
+priv fn old_hide(mut out: Vec<Piece>, back: bool) {
+    if back {
+        // Closed, with a seam down the middle.
+        let flap = out.len()
+        shape(mut out, 3.6, 10.1, 11.4, 11.3, -0.19, 0.25, LIGHT)
+        mark(mut out, 7.3, 10.1, 7.7, 11.3, 0.265, OUTLINE)
+        hung(mut out, flap, out.len(), 10.1, 11.3, 0.7)
+        shape(mut out, 2.2, 11.7, 12.8, 12.1, -0.21, 0.31, DARK)
+        pair(mut out, -0.5, 9.4, 2.8, 10.4, -0.24, 0.33, PALE)
+        return
+    }
+    // Two flaps with his belly green between them.
+    let flaps = out.len()
+    pair(mut out, 1.2, 8.7, 4.9, 11.2, -0.19, 0.25, LIGHT)
+    hung(mut out, flaps, out.len(), 8.7, 11.2, 0.7)
+    shape(mut out, 1.4, 11.0, 13.6, 11.7, -0.21, 0.31, DARK)
+    shape(mut out, 4.4, 10.8, 5.9, 11.9, 0.2, 0.37, RANKS + rules.find_rank(rules.OLD_HIDE))
+    pair(mut out, -0.5, 8.4, 2.8, 9.4, -0.24, 0.33, PALE)
+}
+
+priv fn beetle_back(mut out: Vec<Piece>, back: bool) {
+    if back {
+        // Two wing cases in two heights, the seam between them.
+        let cases = out.len()
+        pair(mut out, 3.2, 9.7, 7.1, 12.0, 0.1, 0.25, DARK)
+        pair(mut out, 4.0, 10.1, 6.5, 11.6, 0.25, 0.34, DARK)
+        mark_pair(mut out, 4.5, 10.4, 6.2, 10.7, 0.355, PALE)
+        mark_pair(mut out, 3.4, 11.4, 5.0, 11.7, 0.265, PALE)
+        hung(mut out, cases, out.len(), 9.7, 12.0, 0.4)
+        let plates = out.len()
+        mark_pair(mut out, -0.4, 10.3, 1.4, 10.6, 0.355, LIGHT)
+        pair(mut out, -0.9, 9.4, 2.3, 10.8, -0.27, 0.34, DARK)
+        mark_pair(mut out, -0.4, 9.6, 1.7, 10.0, 0.355, PALE)
+        hung(mut out, plates, out.len(), 9.4, 10.8, 0.4)
+        return
+    }
+    shape(mut out, 3.9, 8.7, 11.1, 10.5, 0.1, 0.27, DARK)
+    mark(mut out, 4.7, 9.0, 10.3, 9.3, 0.285, PALE)
+    // Rivets on the rim.
+    mark_pair(mut out, 4.3, 10.95, 4.9, 11.25, 0.345, DARK)
+    mark_pair(mut out, 6.0, 10.95, 6.6, 11.25, 0.345, DARK)
+    // The dome of each shoulder, and a scale under it.
+    let domes = out.len()
+    mark_pair(mut out, -0.6, 9.2, 0.2, 9.5, 0.355, LIGHT)
+    mark_pair(mut out, 0.7, 9.2, 1.5, 9.5, 0.355, LIGHT)
+    hung(mut out, domes, out.len(), 8.4, 9.8, 0.4)
+    shape(mut out, 3.6, 10.9, 11.4, 11.3, -0.19, 0.33, PALE)
+    shape(mut out, 4.4, 9.6, 5.9, 10.5, 0.2, 0.37, RANKS + rules.find_rank(rules.BEETLE_BACK))
+    // Domed shoulder plates past his arms.
+    let plates = out.len()
+    pair(mut out, -0.9, 8.4, 2.7, 9.8, -0.27, 0.34, DARK)
+    mark_pair(mut out, -0.4, 8.6, 2.1, 9.0, 0.355, PALE)
+    hung(mut out, plates, out.len(), 8.4, 9.8, 0.4)
+}
+
+priv fn ebb_mail(mut out: Vec<Piece>, back: bool) {
+    let down: f32 = if back { 1.0 } else { 0.0 }
+    let top = 8.7 + down
+    shape(mut out, 3.3, top, 11.7, top + 1.8, -0.19, 0.24, LIGHT)
+    // The links.
+    for r in 0..2u32 {
+        for c in 0..2u32 {
+            let x = 4.6 + 3.6 * c.to_f32() + 1.2 * r.to_f32()
+            let y = top + 0.2 + 0.85 * r.to_f32()
+            mark(mut out, x, y, x + 1.0, y + 0.55, 0.255, DARK)
+        }
+    }
+    // The hem in separate tabs, green between, hanging from the shirt's foot.
+    let hem = out.len()
+    pair(mut out, 2.8, top + 2.2, 5.6, top + 2.6, -0.19, 0.26, PALE)
+    hung(mut out, hem, out.len(), top + 1.8, top + 2.6, 1.0)
+    // Short sleeves.
+    pair(mut out, -0.4, 8.4 + down, 2.4, 9.5 + down, -0.22, 0.31, LIGHT)
+    if !back { shape(mut out, 4.2, 9.0, 5.4, 10.0, 0.2, 0.34, RANKS + rules.find_rank(rules.EBB_MAIL)) }
+}
+
+priv fn gloves(mut out: Vec<Piece>, no: u32, back: bool) {
+    let d: f32 = if back { 0.8 } else { 0.0 }
+    let rank = RANKS + rules.find_rank(no)
+    if no == rules.REED_WRAPS {
+        // Two bands round each wrist and one loose end.
+        pair(mut out, -0.5, 8.7 + d, 1.8, 9.3 + d, -0.23, 0.28, PALE)
+        pair(mut out, -0.4, 9.9 + d, 1.8, 10.5 + d, -0.23, 0.28, PALE)
+        let end = out.len()
+        pair(mut out, -0.1, 10.8 + d, 0.7, 12.0 + d, 0.1, 0.24, LIGHT)
+        hung(mut out, end, out.len(), 10.8 + d, 12.0 + d, 1.0)
+    } else if no == rules.STONE_FISTS {
+        let fists = out.len()
+        pair(mut out, -1.2, 8.9 + d, 1.6, 11.3 + d, -0.29, 0.34, DARK)
+        mark_pair(mut out, -0.8, 9.2 + d, 1.2, 9.7 + d, 0.355, LIGHT)
+        mark_pair(mut out, -0.5, 10.2 + d, 0.8, 11.0 + d, 0.36, rank)
+        hung(mut out, fists, out.len(), 8.9 + d, 11.3 + d, 0.4)
+    } else if no == rules.WASP_HANDS {
+        // A flared cuff, the hand with one stripe and a sting pointing down.
+        pair(mut out, -0.9, 8.7 + d, 2.3, 9.4 + d, -0.26, 0.33, PALE)
+        pair(mut out, -0.5, 9.8 + d, 1.7, 11.0 + d, -0.23, 0.27, LIGHT)
+        mark_pair(mut out, -0.5, 10.2 + d, 1.7, 10.6 + d, 0.285, OUTLINE)
+        let sting = out.len()
+        pair(mut out, 0.0, 11.2 + d, 0.9, 12.3 + d, -0.08, 0.24, rank)
+        hung(mut out, sting, out.len(), 11.2 + d, 12.3 + d, 0.7)
+    }
+}
+
+priv fn shoes(mut out: Vec<Piece>, no: u32, back: bool) {
+    let d: f32 = if back { 1.0 } else { 0.0 }
+    let rank = RANKS + rules.find_rank(no)
+    if no == rules.REED_CORD {
+        // A sole wider than his foot and one strap over it.
+        pair(mut out, 2.2, 13.1 + d, 6.8, 13.5 + d, -0.24, 0.31, LIGHT)
+        // The strap and its ends swing over the sole, which stays down.
+        let strap = out.len()
+        pair(mut out, 2.7, 12.35 + d, 6.3, 12.7 + d, -0.19, 0.23, PALE)
+        pair(mut out, 3.9, 12.25 + d, 5.1, 13.1 + d, 0.2, 0.28, rank)
+        hung(mut out, strap, out.len(), 12.0 + d, 12.7 + d, 0.7)
+    } else if no == rules.SPRING_LEG {
+        // A coloured boot top, a pale coil, a dark sole.
+        let top = out.len()
+        pair(mut out, 2.2, 11.9 + d, 6.8, 12.3 + d, -0.22, 0.29, rank)
+        hung(mut out, top, out.len(), 11.6 + d, 12.3 + d, 0.4)
+        pair(mut out, 2.9, 12.65 + d, 6.1, 13.0 + d, -0.2, 0.34, PALE)
+        pair(mut out, 2.0, 13.3 + d, 7.0, 13.5 + d, -0.27, 0.36, DARK)
+    } else if no == rules.INK_WAKE {
+        // A dark boot, a pale top and a coloured toe that sticks out.
+        pair(mut out, 2.4, 12.55 + d, 6.6, 13.5 + d, -0.24, 0.27, DARK)
+        pair(mut out, 2.0, 11.95 + d, 7.0, 12.35 + d, -0.27, 0.33, PALE)
+        let toe = out.len()
+        pair(mut out, 0.9, 12.9 + d, 2.8, 13.5 + d, -0.18, 0.39, rank)
+        hung(mut out, toe, out.len(), 12.6 + d, 13.5 + d, 0.4)
+    }
+}
+
+/// What the outfit is made of, seen from the front or from behind. The charm is
+/// a framed stone low on his chest, in front of any armor, not seen from behind.
+pub fn pieces(outfit: Outfit, back: bool) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    if outfit.armor == rules.OLD_HIDE {
+        old_hide(mut out, back)
+    } else if outfit.armor == rules.BEETLE_BACK {
+        beetle_back(mut out, back)
+    } else if outfit.armor == rules.EBB_MAIL {
+        ebb_mail(mut out, back)
+    }
+    gloves(mut out, outfit.gloves, back)
+    shoes(mut out, outfit.shoes, back)
+    if outfit.charm != 0 && !back {
+        let stone = out.len()
+        shape(mut out, 6.8, 10.3, 8.2, 11.6, 0.3, 0.44, RANKS + rules.find_rank(outfit.charm))
+        hung(mut out, stone, out.len(), 10.3, 11.6, 1.0)
+    }
+    out
+}
+
+/// What a piece lies over: an inked one reaches further, most below, but never
+/// below his feet (line 14 from the front, 15 from behind).
+pub fn cover_of(p: Piece, back: bool) -> Cover {
+    if !p.edge { return Cover { left: p.x0, top: p.y0, right: p.x1, bottom: p.y1 } }
+    let floor: f32 = if back { 15.0 } else { 14.0 }
+    Cover { left: p.x0 - LINE, top: p.y0 - LINE, right: p.x1 + LINE, bottom: std.f32.min(p.y1 + SHADOW, floor) }
+}
+
+/// What a piece lies over as it is seen on the plane at depth `at`. The camera
+/// looks down on him, so its far edge shows higher than its box and its near edge
+/// lower.
+pub fn seen_cover(p: Piece, back: bool, at: f32) -> Cover {
+    let cover = cover_of(p, back)
+    // He leans toward the camera, which leaves this much of its tilt.
+    let climb = PITCH - LEAN
+    let fall = std.f32.sin(climb) / std.f32.cos(climb) / PIXEL
+    Cover {
+        left: cover.left, top: cover.top - std.f32.max(at - p.z0, 0.0) * fall, right: cover.right,
+        bottom: cover.bottom + std.f32.max(p.z1 - at, 0.0) * fall,
+    }
+}
+
+/// Writes into each corner from `from` on the share of his swing that the face
+/// of the piece takes at its height, after the point of its kind: above its top
+/// line and below its foot, what it takes there.
+pub fn loosen(mut m: Mesh, from: u64, p: Piece) {
+    if p.loose <= 0.0 { return }
+    let at = from
+    loop {
+        if at >= m.data.len() { break }
+        let line = 14.0 - m.data[at + 1] / PIXEL
+        m.data[at + 6] += KIND_SHARE * share_at(p, std.f32.clamp(line, p.y0, p.y1))
+        at += STRIDE
+    }
+}
+
+/// A plate that hangs with piece `p`: its ink or his edge. A face spreads the
+/// shares of its corners evenly, so a loose one is cut at the piece's top and
+/// foot, to take at every height what the piece takes there.
+pub fn hung_plate(mut m: Mesh, x0: f32, y0: f32, x1: f32, y1: f32, z: f32, kind: f32, p: Piece) {
+    if p.loose <= 0.0 {
+        plate(mut m, x0, y0, x1, y1, z, kind)
+        return
+    }
+    let top = grid_y(p.y0)
+    let foot = grid_y(p.y1)
+    let from = m.data.len()
+    for (low, high) in [(y0, std.f32.min(y1, foot)), (std.f32.max(y0, foot), std.f32.min(y1, top)), (std.f32.max(y0, top), y1)] {
+        if high - low > 0.0001 { plate(mut m, x0, low, x1, high, z, kind) }
+    }
+    loosen(mut m, from, p)
+}
+
+/// Lays the pieces on his body. An inked one is a box with a plate of ink just
+/// behind its front, and one at its back; a mark is a plate alone.
+pub fn add_pieces(mut m: Mesh, outfit: Outfit, back: bool) {
+    for p in pieces(outfit, back) {
+        let kind = KIND_BOB + p.colour.to_f32()
+        let x0 = grid_x(p.x0)
+        let x1 = grid_x(p.x1)
+        let y0 = grid_y(p.y1)
+        let y1 = grid_y(p.y0)
+        let from = m.data.len()
+        if !p.edge {
+            plate(mut m, x0, y0, x1, y1, p.z1, kind)
+            loosen(mut m, from, p)
+            continue
+        }
+        slab(mut m, x0, y0, p.z0, x1, y1, p.z1, kind)
+        let ink = cover_of(p, back)
+        let black = KIND_BOB + OUTLINE.to_f32()
+        let left = grid_x(ink.left)
+        let right = grid_x(ink.right)
+        let low = grid_y(ink.bottom)
+        let high = grid_y(ink.top)
+        loosen(mut m, from, p)
+        hung_plate(mut m, left, low, right, high, p.z1 - 0.045, black, p)
+        if p.z0 < 0.0 { hung_plate(mut m, left, low, right, high, p.z0, black, p) }
+    }
+}

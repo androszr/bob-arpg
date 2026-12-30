@@ -10,6 +10,18 @@ p { position: fixed; top: 1em; left: 1em; margin: 0; font: 16px system-ui, sans-
 #finds { top: 40%; left: 12px; padding: 0; list-style: none; }
 #finds li { margin-bottom: 4px; }
 #names { left: 0; top: 0; }
+/* A find's rank: a bar in its colour and a mark, each rank its own shape, before
+   the words, which stay pale. The colours are src/web/palette.blood's. */
+.rank-0 { --rank: #5b7896; }
+.rank-1 { --rank: #b8600a; }
+.rank-2 { --rank: #8a4fd8; }
+#line[class|='rank'], #finds li, #names span { border-left: 5px solid var(--rank); }
+#line[class|='rank']::before, #finds li::before, #names span::before { color: var(--rank); margin-right: 5px; }
+.rank-0::before { content: '\25C7'; }
+.rank-1::before { content: '\25C8'; }
+.rank-2::before { content: '\2726'; }
+/* The find E would take. */
+#names b { border: 1px solid #eee; border-radius: 3px; padding: 0 3px; margin-right: 5px; font-weight: 700; }
 /* A name lies over the fight, so what is about to strike shows through it. */
 #names span { position: absolute; transform: translate(-50%, 18px); white-space: nowrap; font-size: 13px; }
 #names span { background: rgb(17 17 17 / 45%); text-shadow: 0 0 3px #000, 0 0 3px #000; padding: 1px 5px; }
@@ -20,3 +32,32 @@ p { position: fixed; top: 1em; left: 1em; margin: 0; font: 16px system-ui, sans-
   white-space: pre; text-align: center; font: 600 18px/1.6 system-ui, sans-serif;
   background: #111; color: #eee; padding: 14px 28px; }
 #summary[hidden] { display: none; }
+
+/* The first-run words, low in the middle; a click goes through to the canvas. */
+#lesson { position: fixed; bottom: 110px; left: 50%; transform: translateX(-50%); pointer-events: none;
+  white-space: pre; text-align: center; font: 600 20px/1.5 system-ui, sans-serif;
+  background: #111; color: #eee; padding: 8px 18px; }
+#lesson[hidden] { display: none; }
+
+/* The backpack (src/web/bag.blood): at the left, so that the fight and Bob stay
+   in view. It takes the pointer; its rows and buttons take no focus. */
+#bag { position: fixed; top: 4px; left: 8px; box-sizing: border-box; width: 36vw; max-height: calc(100vh - 8px);
+  overflow: auto; padding: 6px; background: rgb(17 17 17 / 94%); color: #eee; user-select: none; cursor: default;
+  font: 600 12px/14px system-ui, sans-serif; }
+#bag[hidden] { display: none; }
+/* The line about a find stands clear of the panel. */
+body:has(#bag:not([hidden])) #line { left: 68%; }
+#finds[hidden] { display: none; }
+.bag-row { display: flex; align-items: center; gap: 6px; margin-bottom: 2px; padding: 1px 4px 1px 6px;
+  border-left: 5px solid var(--rank, #444); outline: 2px solid transparent; outline-offset: -2px; }
+.bag-row[class*='rank-']::before { color: var(--rank); }
+.bag-row.chosen { outline-color: #eee; }
+.bag-words { flex: 1; min-width: 0; }
+.bag-name, .bag-does { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bag-does { font-weight: 400; color: #bbb; }
+.bag-does::first-letter { text-transform: uppercase; }
+.bag-e { color: #999; min-height: 14px; }
+#bag button { font: 600 12px/14px system-ui, sans-serif; background: #333; color: #eee; border: 1px solid #777;
+  border-radius: 3px; padding: 1px 6px; }
+.bag-n, .bag-t, .bag-k { margin-top: 3px; }
+.bag-k { font-weight: 400; color: #bbb; }

@@ -18,7 +18,8 @@ pub const INPUT_FLARE_DOWN: u32 = 9
 pub const INPUT_FLARE_UP: u32 = 10
 pub const INPUT_STAND_DOWN: u32 = 11
 pub const INPUT_STAND_UP: u32 = 12
-/// For the picture checks only: x is what to leave out (scene.blood).
+/// For the picture checks only: x is what to leave out, a sum up to 127
+/// (scene.blood); 64 is his blade and its streaks.
 pub const INPUT_SHOW: u32 = 13
 /// The sound key.
 pub const INPUT_SOUND: u32 = 14
@@ -27,6 +28,37 @@ pub const INPUT_CALM: u32 = 15
 /// After a dungeon: the next number, or the same one again.
 pub const INPUT_NEXT: u32 = 16
 pub const INPUT_AGAIN: u32 = 17
+/// A movement key: x is 0 up, 1 left, 2 down, 3 right; y is 1 down, 0 up.
+pub const INPUT_GO: u32 = 18
+/// The key 1: as Shift with the left button.
+pub const INPUT_HIT_DOWN: u32 = 19
+pub const INPUT_HIT_UP: u32 = 20
+/// The key 2: as the right button.
+pub const INPUT_CROAK_DOWN: u32 = 21
+pub const INPUT_CROAK_UP: u32 = 22
+/// Every key is let go; the mouse stays.
+pub const INPUT_KEYS_UP: u32 = 23
+/// The key H: the first-run words (lesson.blood).
+pub const INPUT_LESSON: u32 = 24
+/// The key E: take the nearest find in reach.
+pub const INPUT_TAKE: u32 = 25
+/// The key B: the backpack opens or closes.
+pub const INPUT_BAG: u32 = 26
+/// The key X: drop the chosen find.
+pub const INPUT_BAG_DROP: u32 = 27
+/// A press on a row of the panel: x is the row, y 1 for its Drop button.
+pub const INPUT_BAG_ROW: u32 = 28
+/// x is 0 for Escape, 1 for the arrow up, 2 for the arrow down.
+pub const INPUT_BAG_KEY: u32 = 29
+/// For the checks of what he wears: x is a find to start the run wearing.
+pub const INPUT_DRESS: u32 = 30
+/// A left press on a find in reach steers only when held this many ticks.
+pub const PRESS_HOLD: u32 = 12
+
+// How far ahead 1 and 2 aim before the pointer was ever seen, and how far the
+// dash of a push is aimed: well ahead, since Bob may run on before the tick.
+priv const AHEAD: i32 = 8
+priv const DASH_AHEAD: i32 = 16
 
 /// A place in CSS pixels from the canvas's top left.
 @derive(Copy)
@@ -67,6 +99,28 @@ pub struct Controls {
     pub told_flare: bool
     pub told_aim_x: i32
     pub told_aim_y: i32
+    /// The movement keys, by INPUT_GO's x: physically down; down and not yet
+    /// given to a tick; and overruled by the mouse until pressed again.
+    pub go_down: [bool; 4]
+    pub go_tapped: [bool; 4]
+    pub go_over: [bool; 4]
+    /// Whether the keys steer, rather than the left button.
+    pub by_keys: bool
+    /// The keys 1 and 2: down, and a press not yet given to a tick.
+    pub hit_down: bool
+    pub hit: bool
+    pub croak_down: bool
+    pub croak: bool
+    /// The push as Space went down, and the push a tick was last told.
+    pub dash_go_x: i32
+    pub dash_go_y: i32
+    pub told_go_x: i32
+    pub told_go_y: i32
+    /// E, and a press on a find in reach (its serial), not yet given to a tick.
+    pub take: bool
+    pub snatched: u32
+    /// Ticks until such a press, still down, becomes a held press; 0 for none.
+    pub waiting: u32
 }
 
 pub fn Controls.new() -> Controls {
@@ -76,7 +130,106 @@ pub fn Controls.new() -> Controls {
         dash_down: false, dash: false, dash_at: none, dash_seen: false,
         told_held: false, told_x: 0, told_y: 0, told_stay: true, flare_down: false, flare: false,
         stand_down: false, foe: 0, told_foe: 0, find: 0, told_find: 0, told_stand: false, told_flare: false, told_aim_x: 0,
-        told_aim_y: 0,
+        told_aim_y: 0, go_down: [false; 4], go_tapped: [false; 4], go_over: [false; 4], by_keys: false,
+        hit_down: false, hit: false, croak_down: false, croak: false, dash_go_x: 0, dash_go_y: 0,
+        told_go_x: 0, told_go_y: 0, take: false, snatched: 0, waiting: 0,
+    }
+}
+
+/// One change of the backpack as the order for a tick. It steers nothing.
+pub fn bag_order(what: u32, slot: u32) -> rules.Order {
+    let order = rules.Order.to(0, 0)
+    order.stay = true
+    order.bag = what
+    order.slot = slot
+    order
+}
+
+/// Every press not yet given to a tick is forgotten; what is held stays.
+pub fn Controls.forget(mut c: Controls) {
+    c.clicked = false
+    c.dash = false
+    c.flare = false
+    c.hit = false
+    c.croak = false
+    c.take = false
+    c.snatched = 0
+    c.waiting = 0
+    c.go_tapped = [false; 4]
+}
+
+// A way on the ground in the rules' units.
+@derive(Copy)
+priv struct Way {
+    x: i32
+    y: i32
+}
+
+// The way of the pressed movement keys, up the screen at Bob being the camera's
+// turn on the ground; about UNIT long, 0 and 0 when none or opposite.
+priv fn push_of(go: [bool; 4]) -> Way {
+    let up: i32 = 0
+    let right: i32 = 0
+    if go[0] { up += 1 }
+    if go[2] { up -= 1 }
+    if go[3] { right += 1 }
+    if go[1] { right -= 1 }
+    if up == 0 && right == 0 { return Way { x: 0, y: 0 } }
+    let sin = std.f32.sin(YAW)
+    let cos = std.f32.cos(YAW)
+    let x = -sin * up.to_f32() + cos * right.to_f32()
+    let y = -cos * up.to_f32() - sin * right.to_f32()
+    let long = std.f32.sqrt(x * x + y * y)
+    Way { x: whole(x / long), y: whole(y / long) }
+}
+
+// A part of a way of length one, in the rules' units, rounded.
+priv fn whole(v: f32) -> i32 {
+    let at = v * rules.UNIT.to_f32()
+    let held = std.f32.clamp(at, -1024.0, 1024.0)
+    std.f32.floor(held + 0.5).to_i32()
+}
+
+// The keys steer from here: a click not yet given is forgotten.
+priv fn take_keys(mut c: Controls) {
+    c.by_keys = true
+    c.clicked = false
+    c.waiting = 0
+}
+
+// A movement key `way` going down or up.
+priv fn go_key(mut c: Controls, way: f32, down: bool) {
+    let i: u64 = if way == 1.0 { 1 } else if way == 2.0 { 2 } else if way == 3.0 { 3 } else { 0 }
+    if !down {
+        c.go_down[i] = false
+        return
+    }
+    if c.go_down[i] { return }
+    c.go_down[i] = true
+    c.go_tapped[i] = true
+    c.go_over[i] = false
+    take_keys(mut c)
+}
+
+priv fn keys_up(mut c: Controls) {
+    c.go_down = [false; 4]
+    c.go_tapped = [false; 4]
+    c.hit_down = false
+    c.hit = false
+    c.croak_down = false
+    c.croak = false
+    c.stand_down = false
+    c.dash_down = false
+    c.dash = false
+    c.take = false
+}
+
+// The mouse steers from here: the movement keys held wait to be pressed again.
+priv fn take_mouse(mut c: Controls) {
+    c.by_keys = false
+    c.go_tapped = [false; 4]
+    for i in 0..4u64 {
+        if c.go_down[i] { c.go_over[i] = true }
     }
 }
 
@@ -93,18 +246,33 @@ pub fn Controls.event(mut c: Controls, kind: u32, x: f32, y: f32) {
         c.down = true
         c.clicked = true
         c.click = spot
+        c.waiting = 0
+        take_mouse(mut c)
     } else if kind == INPUT_MOVE {
         c.pointer = spot
         c.seen = true
     } else if kind == INPUT_UP {
         c.pointer = spot
         c.down = false
+        c.waiting = 0
     } else if kind == INPUT_DASH_DOWN {
         // A key that repeats is still down and asks for nothing.
         if !c.dash_down {
             c.dash = true
             c.dash_at = c.pointer
             c.dash_seen = c.seen
+            // Read now, so that letting go before the tick changes nothing.
+            let held: [bool; 4] = [false; 4]
+            for i in 0..4u64 {
+                held[i] = c.go_down[i] || c.go_tapped[i]
+            }
+            let way = push_of(held)
+            c.dash_go_x = way.x
+            c.dash_go_y = way.y
+            if way.x != 0 || way.y != 0 {
+                c.go_over = [false; 4]
+                take_keys(mut c)
+            }
         }
         c.dash_down = true
     } else if kind == INPUT_DASH_UP {
@@ -117,9 +285,13 @@ pub fn Controls.event(mut c: Controls, kind: u32, x: f32, y: f32) {
         c.flare_down = false
         c.flare = false
         c.stand_down = false
+        c.waiting = 0
+        c.snatched = 0
+        keys_up(mut c)
     } else if kind == INPUT_POINTER_LOST {
         c.down = false
         c.flare_down = false
+        c.waiting = 0
     } else if kind == INPUT_FLARE_DOWN {
         c.pointer = spot
         c.seen = true
@@ -132,7 +304,32 @@ pub fn Controls.event(mut c: Controls, kind: u32, x: f32, y: f32) {
         c.stand_down = true
     } else if kind == INPUT_STAND_UP {
         c.stand_down = false
+    } else if kind == INPUT_GO {
+        go_key(mut c, x, y >= 1.0)
+    } else if kind == INPUT_HIT_DOWN {
+        if !c.hit_down { c.hit = true }
+        c.hit_down = true
+    } else if kind == INPUT_HIT_UP {
+        c.hit_down = false
+    } else if kind == INPUT_CROAK_DOWN {
+        if !c.croak_down { c.croak = true }
+        c.croak_down = true
+    } else if kind == INPUT_CROAK_UP {
+        c.croak_down = false
+    } else if kind == INPUT_KEYS_UP {
+        keys_up(mut c)
+    } else if kind == INPUT_TAKE {
+        c.take = true
     }
+}
+
+/// A left press on the find `serial`, which is in reach: it asks for the find,
+/// leaves the steering where it is, and only held does it become a press.
+pub fn Controls.snatch(mut c: Controls, spot: Spot, serial: u32) {
+    c.pointer = Spot { x: held_pixel(spot.x), y: held_pixel(spot.y) }
+    c.seen = true
+    c.snatched = serial
+    c.waiting = PRESS_HOLD
 }
 
 /// What the screen showed last: its camera and size in CSS pixels.
@@ -160,31 +357,73 @@ priv fn under(screen: Screen, at: Spot, past: i32) -> Option<rules.Order> {
     .None
 }
 
-/// The order for the next tick, when something is to be told. `hero_x` and
-/// `hero_y` stand in for the pointer before it was ever seen; `picked` is the
-/// enemy under a press not yet given, and `found` the find there. Takes the
-/// presses.
-pub fn Controls.order(mut c: Controls, screen: Screen, hero_x: i32, hero_y: i32, picked: u32, found: u32) -> Option<rules.Order> {
-    let click = c.clicked
+// Where 1 and 2 aim before the pointer was ever seen: ahead, the way the keys
+// push, else the way he faces.
+priv fn ahead(hero: rules.Player, way: Way) -> Way {
+    let pushed = way.x != 0 || way.y != 0
+    let dx = if pushed { way.x } else { hero.face_x }
+    let dy = if pushed { way.y } else { hero.face_y }
+    Way { x: hero.x + dx * AHEAD, y: hero.y + dy * AHEAD }
+}
+
+/// The order for the next tick, when something is to be told. `hero` stands in
+/// for the pointer before it was ever seen; `picked` is the enemy under a press
+/// not yet given, and `found` the find there; `near` is the find E would take.
+/// Takes the presses.
+pub fn Controls.order(
+    mut c: Controls, screen: Screen, hero: rules.Player, picked: u32, found: u32, near: u32,
+) -> Option<rules.Order> {
+    let snatched = c.snatched
+    c.snatched = 0
+    let keyed_take = if c.take { near } else { 0 }
+    c.take = false
+    if c.waiting > 0 && snatched == 0 {
+        c.waiting -= 1
+        if c.waiting == 0 {
+            c.down = true
+            take_mouse(mut c)
+        }
+    }
+    let asked = if snatched != 0 { snatched } else { keyed_take }
+    // While the keys steer, the left button asks for nothing.
+    let click = c.clicked && !c.by_keys
+    let down = c.down && !c.by_keys
     let dash = c.dash
-    let flare = c.flare
-    let wants = c.down || click
+    let hit = c.hit
+    let flare = c.flare || c.croak
+    let mouse = down || click
+    let keyed = c.hit_down || hit
+    let wants = mouse || keyed
+    let pressed: [bool; 4] = [false; 4]
+    for i in 0..4u64 {
+        pressed[i] = c.by_keys && !c.go_over[i] && (c.go_down[i] || c.go_tapped[i])
+    }
+    let way = push_of(pressed)
     c.clicked = false
     c.dash = false
     c.flare = false
+    c.croak = false
+    c.hit = false
+    c.go_tapped = [false; 4]
 
     // Where a press began decides: a press on the ground never turns to attack.
     if click {
         c.foe = picked
         c.find = if picked != 0 { 0 } else { found }
     }
-    if !wants {
+    if !mouse {
         c.foe = 0
         c.find = 0
     }
 
     let target: Option<rules.Order> = .None
-    if wants { target = under(screen, if click { c.click } else { c.pointer }, 0) }
+    if wants {
+        target = under(screen, if click { c.click } else { c.pointer }, 0)
+        if keyed && !c.seen {
+            let at = ahead(hero, way)
+            target = .Some(rules.Order.to(at.x, at.y))
+        }
+    }
 
     let order = rules.Order.to(c.told_x, c.told_y)
     order.stay = true
@@ -193,26 +432,40 @@ pub fn Controls.order(mut c: Controls, screen: Screen, hero_x: i32, hero_y: i32,
         order.y = t.y
         order.stay = false
     }
-    order.held = c.down
-    order.stand = wants && c.stand_down
+    // A tap of 1 is told as not held for its one tick, also with the button
+    // held, so that the rules remember it through the sweep's wait.
+    order.held = (down || c.hit_down) && !(hit && !c.hit_down)
+    order.stand = keyed || (mouse && c.stand_down)
     order.foe = if order.stand { 0 } else { c.foe }
     order.find = if order.stand { 0 } else { c.find }
+    order.take = if asked != 0 { asked } else { order.find }
+    // Asked for the very find a held press is running to: taken where he is.
+    // Left as a press, it would read as the press itself and only run him on.
+    if asked != 0 && order.find == asked { order.find = 0 }
     order.flare = flare
-    order.flare_held = c.flare_down
-    if flare || c.flare_down {
-        order.aim_x = hero_x
-        order.aim_y = hero_y
-        let aim = under(screen, c.pointer, rules.ARENA)
-        if aim is .Some(a) {
-            order.aim_x = a.x
-            order.aim_y = a.y
+    order.flare_held = c.flare_down || c.croak_down
+    order.go_x = way.x
+    order.go_y = way.y
+    if flare || order.flare_held {
+        let at = ahead(hero, way)
+        order.aim_x = at.x
+        order.aim_y = at.y
+        if c.seen {
+            let aim = under(screen, c.pointer, rules.ARENA)
+            if aim is .Some(a) {
+                order.aim_x = a.x
+                order.aim_y = a.y
+            }
         }
     }
     if dash {
         order.dash = true
-        order.aim_x = hero_x
-        order.aim_y = hero_y
-        if c.dash_seen {
+        order.aim_x = hero.x
+        order.aim_y = hero.y
+        if c.dash_go_x != 0 || c.dash_go_y != 0 {
+            order.aim_x = hero.x + c.dash_go_x * DASH_AHEAD
+            order.aim_y = hero.y + c.dash_go_y * DASH_AHEAD
+        } else if c.dash_seen {
             // Past the edge too, so that the way is the one to the pointer.
             let aim = under(screen, c.dash_at, rules.ARENA)
             if aim is .Some(a) {
@@ -222,8 +475,9 @@ pub fn Controls.order(mut c: Controls, screen: Screen, hero_x: i32, hero_y: i32,
         }
     }
     // A held button over the same spot says nothing new.
-    let same = !click && !dash && !flare && order.held == c.told_held && order.stand == c.told_stand
+    let same = !click && !dash && !flare && !hit && asked == 0 && order.held == c.told_held && order.stand == c.told_stand
         && order.foe == c.told_foe && order.find == c.told_find && order.flare_held == c.told_flare
+        && order.go_x == c.told_go_x && order.go_y == c.told_go_y
         && (!order.flare_held || (order.aim_x == c.told_aim_x && order.aim_y == c.told_aim_y))
         && (order.stay || (!c.told_stay && order.x == c.told_x && order.y == c.told_y))
     if same { return .None }
@@ -234,6 +488,8 @@ pub fn Controls.order(mut c: Controls, screen: Screen, hero_x: i32, hero_y: i32,
     c.told_flare = order.flare_held
     c.told_aim_x = order.aim_x
     c.told_aim_y = order.aim_y
+    c.told_go_x = order.go_x
+    c.told_go_y = order.go_y
     if !order.stay {
         c.told_x = order.x
         c.told_y = order.y

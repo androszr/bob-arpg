@@ -1,0 +1,422 @@
+namespace game
+
+// The limits every piece Bob wears keeps (docs/look.md, "What he wears"), held
+// for all 64 outfits of armor, gloves and shoes, with and without a charm, seen
+// from the front and from behind.
+
+// The finds that fill a place, 0 first for nothing.
+priv fn filling(place: u64) -> Vec<u32> {
+    let out: Vec<u32> = [0]
+    for no in 1..rules.finds_of(rules.GEAR_WORN) + 1 {
+        if rules.gear_place(no) == place { out.push(no) }
+    }
+    out
+}
+
+priv fn every_outfit() -> Vec<Outfit> {
+    let out: Vec<Outfit> = []
+    for armor in filling(rules.ARMOR) {
+        for gloves in filling(rules.GLOVES) {
+            for shoes in filling(rules.SHOES) {
+                for charm in [0u32, 4] {
+                    out.push(Outfit { sword: 0, armor: armor, gloves: gloves, shoes: shoes, charm: charm })
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn alone(place: u64, no: u32) -> Outfit {
+    let o = Outfit.bare()
+    if place == rules.ARMOR {
+        o.armor = no
+    } else if place == rules.GLOVES {
+        o.gloves = no
+    } else {
+        o.shoes = no
+    }
+    o
+}
+
+priv fn is_mark(p: Piece) -> bool {
+    p.colour >= RANKS && p.colour < RANKS + 3
+}
+
+test "wear: nothing worn is no piece, and a charm is not seen from behind" {
+    assert pieces(Outfit.bare(), false).is_empty() && pieces(Outfit.bare(), true).is_empty()
+    let o = Outfit.bare()
+    o.charm = rules.ECHO_THROAT
+    assert !pieces(o, false).is_empty() && pieces(o, true).is_empty()
+}
+
+test "wear: nothing reaches above line 8, and green stays under his pupils" {
+    for outfit in every_outfit() {
+        for back in [false, true] {
+            for p in pieces(outfit, back) {
+                let ink = cover_of(p, back)
+                assert ink.top >= 7.999
+                if back { continue }
+                // Columns 4 and 5, and 9 and 10, are his pupils'.
+                if (ink.right > 4.0 && ink.left < 6.0) || (ink.right > 9.0 && ink.left < 11.0) {
+                    assert ink.top >= 8.299
+                }
+            }
+        }
+    }
+}
+
+test "wear: nothing reaches below his feet, and each inked piece has a wider line below" {
+    for outfit in every_outfit() {
+        for back in [false, true] {
+            let floor: f32 = if back { 15.0 } else { 14.0 }
+            for p in pieces(outfit, back) {
+                let ink = cover_of(p, back)
+                assert ink.bottom <= floor + 0.001
+                if !p.edge { continue }
+                assert ink.bottom - p.y1 > p.y0 - ink.top + 0.1
+                assert p.x0 - ink.left > 0.3 && ink.right - p.x1 > 0.3
+            }
+        }
+    }
+}
+
+// The leftmost and rightmost column of his bare body on the lines a piece lies.
+priv fn reaches_past(p: Piece, back: bool) -> (bool, bool) {
+    let left = false
+    let right = false
+    for row in 0..15u64 {
+        let line = row.to_u32().to_f32()
+        if p.y1 <= line || p.y0 >= line + 1.0 { continue }
+        let low: f32 = 100.0
+        let high: f32 = -100.0
+        for col in 0..15u64 {
+            if body_colour(back, row, col) == BOB_COLOURS { continue }
+            low = std.f32.min(low, col.to_u32().to_f32())
+            high = std.f32.max(high, col.to_u32().to_f32() + 1.0)
+        }
+        if low > high { continue }
+        if p.x0 < low - 0.1 { left = true }
+        if p.x1 > high + 0.1 { right = true }
+    }
+    (left, right)
+}
+
+test "wear: each armor, glove and shoe reaches past him on both sides and stands out" {
+    for place in [rules.ARMOR, rules.GLOVES, rules.SHOES] {
+        for no in filling(place) {
+            if no == 0 { continue }
+            for back in [false, true] {
+                let left = false
+                let right = false
+                let front: f32 = 0.0
+                for p in pieces(alone(place, no), back) {
+                    let (l, r) = reaches_past(p, back)
+                    left = left || l
+                    right = right || r
+                    front = std.f32.max(front, p.z1)
+                    // HALF_DEPTH is 0.15, and every inked shape stands 0.08 in front.
+                    if p.edge { assert p.z1 >= 0.229 }
+                }
+                assert left && right && front >= 0.229
+            }
+        }
+    }
+}
+
+test "wear: at most three inked shapes a side for each find, and one coloured mark" {
+    for place in [rules.ARMOR, rules.GLOVES, rules.SHOES] {
+        for no in filling(place) {
+            if no == 0 { continue }
+            for back in [false, true] {
+                let left: u32 = 0
+                let right: u32 = 0
+                for p in pieces(alone(place, no), back) {
+                    if !p.edge || is_mark(p) { continue }
+                    let middle = (p.x0 + p.x1) / 2.0
+                    if middle < 7.75 { left += 1 }
+                    if middle > 7.25 { right += 1 }
+                }
+                assert left <= 3 && right <= 3
+            }
+        }
+    }
+}
+
+// His green below his eyes that no piece and no ink lies over, in his pixels.
+priv fn green_left(outfit: Outfit, back: bool) -> f32 {
+    let all = pieces(outfit, back)
+    let covers: Vec<Cover> = []
+    for p in all {
+        covers.push(cover_of(p, back))
+    }
+    let from: u64 = if back { 9 } else { 8 }
+    let parts: u32 = 0
+    for row in from..15u64 {
+        for col in 0..15u64 {
+            if body_colour(back, row, col) > 2 { continue }
+            for j in 0..10u32 {
+                for i in 0..10u32 {
+                    let x = col.to_u32().to_f32() + (i.to_f32() + 0.5) / 10.0
+                    let y = row.to_u32().to_f32() + (j.to_f32() + 0.5) / 10.0
+                    let open = true
+                    for c in covers {
+                        if x > c.left && x < c.right && y > c.top && y < c.bottom { open = false }
+                    }
+                    if open { parts += 1 }
+                }
+            }
+        }
+    }
+    parts.to_f32() / 100.0
+}
+
+test "wear: at least 8 of his pixels stay green below his eyes in every outfit" {
+    for outfit in every_outfit() {
+        for back in [false, true] {
+            assert green_left(outfit, back) >= 8.0
+        }
+    }
+}
+
+test "wear: nothing he wears is green" {
+    for outfit in every_outfit() {
+        for back in [false, true] {
+            for p in pieces(outfit, back) {
+                assert p.colour > 2 && p.colour != TONGUE && p.colour < BOB_COLOURS
+            }
+        }
+    }
+}
+
+// Whether a strip of the edge lies across the box of a piece as it is seen from
+// the edge's depth, by more than a sliver.
+priv fn crosses(edge: Mesh, p: Piece, back: bool) -> bool {
+    let inner = Piece { x0: p.x0, y0: p.y0, x1: p.x1, y1: p.y1, z0: p.z0, z1: p.z1, colour: p.colour, edge: false, held: p.held, low: p.low, loose: p.loose }
+    let seen = seen_cover(inner, back, 0.21)
+    for part in edge.parts {
+        let x0: f32 = 100.0
+        let x1: f32 = -100.0
+        let y0: f32 = 100.0
+        let y1: f32 = -100.0
+        for i in part.first..part.first + part.count {
+            let at = i.to_u64() * STRIDE
+            let col = edge.data[at] / PIXEL + 7.5
+            let line = 14.0 - edge.data[at + 1] / PIXEL
+            x0 = std.f32.min(x0, col)
+            x1 = std.f32.max(x1, col)
+            y0 = std.f32.min(y0, line)
+            y1 = std.f32.max(y1, line)
+        }
+        if x0 < seen.right - 0.05 && x1 > seen.left + 0.05 && y0 < seen.bottom - 0.05 && y1 > seen.top + 0.05 {
+            return true
+        }
+    }
+    false
+}
+
+test "wear: the edge never runs across a piece, its top and underside with it" {
+    for outfit in every_outfit() {
+        for back in [false, true] {
+            let edge = bob_outline(back, outfit)
+            for p in pieces(outfit, back) {
+                assert !crosses(edge, p, back)
+            }
+        }
+    }
+}
+
+test "wear: body and edge hold to the dearest corners of before in every outfit" {
+    for outfit in every_outfit() {
+        assert vertices(bob_body(false, outfit)) + vertices(bob_outline(false, outfit)) <= 11016
+        assert vertices(bob_body(true, outfit)) + vertices(bob_outline(true, outfit)) <= 11376
+    }
+}
+
+priv fn same_pieces(a: [Piece], b: [Piece]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].x0 != b[i].x0 || a[i].y0 != b[i].y0 || a[i].x1 != b[i].x1 || a[i].y1 != b[i].y1
+            || a[i].colour != b[i].colour {
+            return false
+        }
+    }
+    true
+}
+
+test "wear: any two finds of a place are different pieces" {
+    for place in [rules.ARMOR, rules.GLOVES, rules.SHOES] {
+        let finds = filling(place)
+        for back in [false, true] {
+            for i in 0..finds.len() {
+                for j in i + 1..finds.len() {
+                    let a = pieces(alone(place, finds[i]), back)
+                    let b = pieces(alone(place, finds[j]), back)
+                    assert !same_pieces(a.view_of(), b.view_of())
+                }
+            }
+        }
+    }
+}
+
+// The share the corner at `at` of a mesh carries in the part of its kind after
+// the point.
+priv fn part(m: Mesh, at: u64) -> f32 {
+    let kind = m.data[at + 6]
+    kind - std.f32.floor(kind)
+}
+
+test "wear: every share stays below a half, and bare Bob has none" {
+    for outfit in every_outfit() {
+        for back in [false, true] {
+            for m in [bob_body(back, outfit), bob_outline(back, outfit)] {
+                let at: u64 = 0
+                loop {
+                    if at >= m.data.len() { break }
+                    assert part(m, at) < 0.4501
+                    at += STRIDE
+                }
+            }
+        }
+    }
+    for back in [false, true] {
+        for m in [bob_body(back, Outfit.bare()), bob_outline(back, Outfit.bare())] {
+            let at: u64 = 0
+            loop {
+                if at >= m.data.len() { break }
+                assert part(m, at) == 0.0
+                at += STRIDE
+            }
+        }
+    }
+}
+
+test "wear: no share above where a piece hangs from, and soles have none" {
+    for outfit in every_outfit() {
+        for back in [false, true] {
+            for p in pieces(outfit, back) {
+                assert p.loose >= 0.0 && p.loose <= 1.0
+                assert share_at(p, p.held) == 0.0 && share_at(p, p.held - 1.0) == 0.0
+                assert share_at(p, p.low) == p.loose && share_at(p, p.low + 1.0) == p.loose
+                // Soles lie from line 13.1 down, one line lower from behind.
+                let sole: f32 = if back { 14.1 } else { 13.1 }
+                if p.y0 >= sole - 0.01 && p.x1 - p.x0 > 3.0 { assert p.loose == 0.0 }
+            }
+        }
+    }
+}
+
+test "wear: ink and marks take their piece's share at the same height" {
+    let o = Outfit.bare()
+    o.gloves = rules.STONE_FISTS
+    let all = pieces(o, false)
+    let fist = all[0]
+    assert fist.edge && fist.loose > 0.0
+    for p in all {
+        assert p.held == fist.held && p.low == fist.low && p.loose == fist.loose
+    }
+    // The corners of the ink take the share of their own height.
+    let m = bob_body(false, o)
+    let bare = vertices(bob_body(false, Outfit.bare()))
+    assert vertices(m) > bare
+    let most: f32 = 0.0
+    let at: u64 = 0
+    loop {
+        if at >= m.data.len() { break }
+        let line = 14.0 - m.data[at + 1] / PIXEL
+        let got = part(m, at)
+        if got > 0.0 {
+            assert std.f32.abs(got - 0.45 * share_at(fist, line)) < 0.001
+        }
+        most = std.f32.max(most, got)
+        at += STRIDE
+    }
+    assert std.f32.abs(most - 0.45 * fist.loose) < 0.001
+}
+
+// Whether every face of `m` that carries a share shows, at every height it
+// spans, the share the face of piece `p` shows there: its corners' shares are
+// spread evenly between them, so no face may run across the piece's top or foot.
+priv fn follows(m: Mesh, p: Piece) -> bool {
+    for face in m.parts {
+        let low: f32 = 100.0
+        let high: f32 = -100.0
+        let at_low: f32 = 0.0
+        let at_high: f32 = 0.0
+        for i in face.first..face.first + face.count {
+            let at = i.to_u64() * STRIDE
+            let line = 14.0 - m.data[at + 1] / PIXEL
+            let got = part(m, at)
+            if line < low {
+                low = line
+                at_low = got
+            }
+            if line > high {
+                high = line
+                at_high = got
+            }
+        }
+        if at_low == 0.0 && at_high == 0.0 { continue }
+        for n in 0..21u32 {
+            let t = n.to_f32() / 20.0
+            let line = low + (high - low) * t
+            let got = at_low + (at_high - at_low) * t
+            let want = KIND_SHARE * share_at(p, std.f32.clamp(line, p.y0, p.y1))
+            if std.f32.abs(got - want) > 0.002 { return false }
+        }
+    }
+    true
+}
+
+// Whether any corner of `m` carries a share.
+priv fn carries(m: Mesh) -> bool {
+    let at: u64 = 0
+    loop {
+        if at >= m.data.len() { break }
+        if part(m, at) > 0.0 { return true }
+        at += STRIDE
+    }
+    false
+}
+
+test "wear: a hanging piece's ink and edge take its share at the same height" {
+    let hem = Outfit.bare()
+    hem.armor = rules.EBB_MAIL
+    let fists = Outfit.bare()
+    fists.gloves = rules.STONE_FISTS
+    for outfit in [hem, fists] {
+        for back in [false, true] {
+            let loose = Piece { x0: 0.0, y0: 0.0, x1: 0.0, y1: 1.0, z0: 0.0, z1: 0.0, colour: 0, edge: false, held: 0.0, low: 1.0, loose: 0.0 }
+            for p in pieces(outfit, back) {
+                if p.loose > 0.0 && p.edge {
+                    loose = p
+                    break
+                }
+            }
+            assert loose.loose > 0.0
+            let worn = Mesh.empty()
+            add_pieces(mut worn, outfit, back)
+            assert carries(worn) && follows(worn, loose)
+            // The hem lies within his body, so only the fists bend his edge.
+            let edge = bob_outline(back, outfit)
+            assert follows(edge, loose)
+            if outfit.gloves != 0 { assert carries(edge) }
+        }
+    }
+}
+
+test "wear: the edge beside a mark takes the share of the piece under it" {
+    // Beetle Back's dome marks are laid before its shoulder plates, and hang
+    // with them: seen from the front that is all of it that swings.
+    let o = Outfit.bare()
+    o.armor = rules.BEETLE_BACK
+    let plate_of = Piece { x0: 0.0, y0: 0.0, x1: 0.0, y1: 1.0, z0: 0.0, z1: 0.0, colour: 0, edge: false, held: 0.0, low: 1.0, loose: 0.0 }
+    for p in pieces(o, false) {
+        if p.loose > 0.0 && p.edge {
+            plate_of = p
+            break
+        }
+    }
+    let edge = bob_outline(false, o)
+    assert carries(edge) && follows(edge, plate_of)
+}

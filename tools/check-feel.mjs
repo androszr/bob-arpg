@@ -1,34 +1,34 @@
 // What a fight feels like, in Chrome. Builds first, serves build/web on
 // 127.0.0.1 and starts Chrome with a throwaway profile inside build/.
 //
-//   node tools/check-feel.mjs smooth     pictures a second in a full crowd, three
-//                                        runs of 20 s in a visible window
+//   node tools/check-feel.mjs smooth     the full crowd, three runs, hidden: how
+//                                        fast pictures are finished, not the
+//                                        screen's rate (tools/smooth.mjs).
+//                                        --take-the-screen after it opens a window
+//                                        for three runs of 20 s and takes the
+//                                        screen and keyboard: only the person asks
+//                                        for that
 //   node tools/check-feel.mjs feedback   flash, sparks, sound, its key, reduced
 //                                        motion, a click during a hit pause
 //   node tools/check-feel.mjs events     the two counted events, nothing sent out
 //
 // Exit 0 or 1.
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { startChrome, unlessGone } from './chrome.mjs';
+import { screenAsked, startChrome, TAKE_SCREEN, unlessGone } from './chrome.mjs';
 import { address, serve } from './serve.mjs';
+import { smooth as measureSmooth } from './smooth.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const WIDTH = 1600;
 const HEIGHT = 1000;
-const WARM_MS = 3000;
-const COUNT_MS = 20000;
 const TICK_MS = 1000 / 60;
 // What the first press may cost, in milliseconds.
 const FIRST_PRESS_MS = 30;
 const STALL_MS = 60;
 const UNIT = 1024;
 const ARENA = 40 * UNIT;
-// The kinds of input, src/web/input.blood.
-const IN = {
-  down: 1, move: 2, up: 3, dashDown: 4, dashUp: 5, flareDown: 9, flareUp: 10, standDown: 11, standUp: 12,
-};
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -90,156 +90,9 @@ async function open(chrome, base, query = '') {
 
 // --- smooth ----------------------------------------------------------------
 
-const read = (command, args) => execFileSync(command, args, { encoding: 'utf8' }).trim();
-const locked = () => /CGSSessionScreenIsLocked<\/key>\s*<true\/>/.test(
-  read('/usr/sbin/ioreg', ['-n', 'Root', '-d1', '-a']));
-const asleep = () => /Display Asleep: Yes/.test(read('/usr/sbin/system_profiler', ['SPDisplaysDataType']));
-
-// The display's rate, from an empty page's own picture requests.
-const DISPLAY = `new Promise((done) => {
-  const gaps = [];
-  let last;
-  setTimeout(() => done(0), 5000);
-  const step = (now) => {
-    if (last !== undefined) gaps.push(now - last);
-    last = now;
-    if (gaps.length < 90) return requestAnimationFrame(step);
-    done(Math.round(1000 / gaps.sort((a, b) => a - b)[45]));
-  };
-  requestAnimationFrame(step);
-})`;
-
-// The fight's inputs, by the rules' tick, so that each run is told the same: a
-// second of standing sweeps out of every four, a turn further each time, a flare
-// every eight seconds and a dash there and back now and then.
-const MEASURE = `new Promise((done) => {
-  const IN = ${JSON.stringify(IN)};
-  const game = window.game;
-  const middle = [game.canvas.clientWidth / 2, game.canvas.clientHeight / 2];
-  const toward = (turn, far) => [middle[0] + far * Math.cos(turn), middle[1] + far * Math.sin(turn)];
-  let tick = 0;
-  let asked = -1;
-  const give = () => {
-    while (asked < tick) {
-      asked += 1;
-      const turn = Math.floor(asked / 240) * 1.9;
-      if (asked % 240 === 0) {
-        game.input(IN.standDown, 0, 0);
-        game.input(IN.down, ...toward(turn, 220));
-      }
-      if (asked % 240 === 60) {
-        game.input(IN.up, ...toward(turn, 220));
-        game.input(IN.standUp, 0, 0);
-      }
-      if (asked % 480 === 150) game.input(IN.flareDown, ...toward(turn, 220));
-      if (asked % 480 === 152) game.input(IN.flareUp, ...toward(turn, 220));
-      if (asked % 600 === 420) {
-        game.input(IN.move, ...toward(Math.floor(asked / 600) * Math.PI, 90));
-        game.input(IN.dashDown, 0, 0);
-        game.input(IN.dashUp, 0, 0);
-      }
-    }
-  };
-  const gaps = [], ours = [], browser = [], inside = [], lying = [];
-  let first, last, from, hidden = false, holds = 0, kills = 0, starts = 0, latest = performance.now();
-  const end = (stalled) => {
-    clearInterval(watch);
-    hidden ||= document.visibilityState !== 'visible';
-    if (stalled || gaps.length === 0) return done({ stopped: true, hidden });
-    const sorted = (a) => [...a].sort((x, y) => x - y);
-    const at = (a, q) => sorted(a)[Math.min(a.length - 1, Math.floor(a.length * q))];
-    done({
-      hidden, pictures: gaps.length, fps: gaps.length / ((last - from) / 1000), gap99: at(gaps, 0.99),
-      within: gaps.filter((g) => g <= 18).length / gaps.length,
-      findsLow: Math.min(...lying), inLow: Math.min(...inside), inMean: inside.reduce((a, b) => a + b, 0) / inside.length,
-      ours: at(ours, 0.5), ours99: at(ours, 0.99), browser: at(browser, 0.5), holds, kills, starts,
-      canvas: game.canvas.width + 'x' + game.canvas.height,
-    });
-  };
-  const watch = setInterval(() => { if (performance.now() - latest > 2000) end(true); }, 500);
-  const step = (now) => {
-    latest = performance.now();
-    hidden ||= document.visibilityState !== 'visible';
-    first ??= now;
-    give();
-    const times = game.draw(now);
-    const a = game.state();
-    tick = a[1];
-    if (now - first >= ${WARM_MS}) {
-      if (from === undefined) from = now;
-      else {
-        gaps.push(now - last);
-        ours.push(times.blood);
-        browser.push(times.browser);
-        inside.push(a[33]);
-        const tail = 43 + 5 * a[42];
-        lying.push(a[tail + 16]);
-        kills = a[34];
-        holds = a[tail + 8] ?? 0;
-        starts = a[tail + 11] ?? 0;
-      }
-    }
-    last = now;
-    if (from !== undefined && now - from >= ${COUNT_MS}) return end(false);
-    requestAnimationFrame(step);
-  };
-  requestAnimationFrame(step);
-})`;
-
-async function smooth(base) {
-  if (locked() || asleep()) {
-    report('smooth', false, 'NOT MEASURED: the screen is locked or the display asleep');
-    return;
-  }
-  const power = read('/usr/bin/pmset', ['-g', 'batt']).split('\n')[0].replace(/^Now drawing from /, '');
-  // macOS writes `lowpowermode 0|1`, or `powermode 0|1|2` where a Mac also has
-  // a high power mode.
-  const mode = read('/usr/bin/pmset', ['-g']).match(/\b(?:low)?powermode\s+(\d+)/)?.[1];
-  const means = { 0: 'normal', 1: 'low power', 2: 'high power' }[mode] ?? 'unknown';
-  console.log(`power ${power}, power mode ${means}`);
-  const awake = spawn('/usr/bin/caffeinate', ['-di', '-w', String(process.pid)], { stdio: 'ignore' });
-  const runs = [];
-  try {
-    for (let n = 1; n <= 3; n += 1) {
-      const chrome = await startChrome({
-        headless: false, args: ['--window-position=0,0', `--window-size=${WIDTH},${HEIGHT + 100}`],
-      });
-      try {
-        await chrome.goto(`${base}?bodies=0&freeze=0`);
-        await chrome.run('window.ready.then(() => window.game.stop())');
-        await chrome.send('Page.bringToFront');
-        const hz = await chrome.run(DISPLAY);
-        await open(chrome, base, '?measure=1');
-        await chrome.run(`(window.game.stop(), window.game.setSize(${WIDTH}, ${HEIGHT}), window.game.draw(performance.now()))`);
-        // The first press, so that the sound plays while we measure.
-        await click(chrome, WIDTH / 2, 400);
-        const got = await chrome.run(MEASURE);
-        if (chrome.errors.length) throw new Error(chrome.errors.join(' | '));
-        if (got.stopped || got.hidden || locked() || asleep()) {
-          const why = got.hidden ? 'the window was hidden' : got.stopped ? 'pictures stopped for 2 s' : 'the screen slept';
-          report('smooth', false, `run ${n} NOT MEASURED: ${why}`);
-          return;
-        }
-        runs.push(got);
-        console.log(`run ${n}: drawn ${got.canvas} pixels, display ${hz} Hz; enemies in view lowest ${got.inLow}, `
-          + `average ${got.inMean.toFixed(0)}; ${got.fps.toFixed(1)} pictures a second; 99th percentile between `
-          + `pictures ${got.gap99.toFixed(1)} ms, ${(got.within * 100).toFixed(2)}% within 18 ms; our code a `
-          + `picture ${got.ours.toFixed(2)} ms (99th ${got.ours99.toFixed(2)}), browser side ${got.browser.toFixed(2)} ms; `
-          + `${got.kills} kills, ${got.holds} hit pauses, ${got.starts} sounds`);
-      } finally {
-        await chrome.close();
-      }
-    }
-  } finally {
-    awake.kill();
-  }
-  const middle = [...runs].sort((a, b) => a.fps - b.fps)[1];
-  report('crowd', middle.inLow >= 100, `middle run never fewer than ${middle.inLow} enemies in view`);
-  report('finds', middle.findsLow >= 6, `middle run never fewer than ${middle.findsLow} finds on the ground, every move change on`);
-  report('rate', Math.round(middle.fps) >= 60, `middle run ${Math.round(middle.fps)} pictures a second`);
-  report('steady', middle.within >= 0.99, `${(middle.within * 100).toFixed(2)}% of pictures within 18 ms`);
-  console.log(`aim 120: ${Math.round(middle.fps) >= 120 ? 'met' : 'not met'}`);
-}
+let takeScreen = false;
+const smooth = (base) => measureSmooth(base,
+  { scene: '?measure=1', dashes: true, press: true, finds: true, feel: true, onScreen: takeScreen, report });
 
 // --- feedback ---------------------------------------------------------------
 
@@ -249,7 +102,9 @@ async function feedback(base) {
   const out = `${ROOT}build/feel-check`;
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
-  const chrome = await startChrome();
+  // A window that holds the whole canvas set below: a press outside the window
+  // reaches nothing, and the window Chrome opens by itself is smaller.
+  const chrome = await startChrome({ args: ['--window-size=1280,900'] });
   try {
     await open(chrome, base, '?arena=1');
     await chrome.run('(window.game.stop(), window.game.setSize(1280, 800), window.clockMs = 0, window.game.draw(0))');
@@ -271,7 +126,8 @@ async function feedback(base) {
 
     // The first press makes the page able to sound, and must not hold it up:
     // how long that took inside the press, and the longest the page then stood
-    // still.
+    // still. Chrome is muted here, so its sound device is a stand-in and the
+    // figure can only be smaller: this checks the order of our own calls.
     await chrome.run(`(() => {
       const sound = window.game.sound;
       const unlock = sound.unlock.bind(sound);
@@ -477,10 +333,19 @@ async function events(base) {
 
 const CASES = { smooth, feedback, events };
 const asked = process.argv[2];
-if (!Object.hasOwn(CASES, asked ?? '')) {
-  console.error('use: node tools/check-feel.mjs smooth|feedback|events');
+const usage = (why = '') => {
+  console.error(`use: node tools/check-feel.mjs smooth [${TAKE_SCREEN}]|feedback|events${why}`);
   process.exit(1);
-}
+};
+if (!Object.hasOwn(CASES, asked ?? '')) usage();
+const more = process.argv.slice(3);
+if (asked === 'smooth') {
+  try {
+    takeScreen = screenAsked(more);
+  } catch (error) {
+    usage(` (${error.message})`);
+  }
+} else if (more.length) usage();
 const built = spawnSync('bash', ['tools/build.sh'], { cwd: ROOT, stdio: 'inherit' });
 if (built.status !== 0) process.exit(1);
 const server = await serve(`${ROOT}build/web`);

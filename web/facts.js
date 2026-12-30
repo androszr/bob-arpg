@@ -28,23 +28,41 @@ export const FACT_END_FALLS = 21;
 export const FACT_END_KILLS = 22;
 export const FACT_END_FINDS = 23;
 export const FACT_DUNGEON_FINISHED = 24;
+export const FACT_PACK_SIZE = 25;
+export const FACT_PACK_CLEARED = 26;
+export const FACT_KEY_TICKS = 27;
+export const FACT_MOUSE_TICKS = 28;
+export const FACT_TUTORIAL_SEEN = 29;
+export const FACT_TUTORIAL_LINES = 30;
+export const FACT_TUTORIAL_ENDED = 31;
+export const FACT_BAG_OPEN_MS = 32;
+export const FACT_BAG_SWAPS = 33;
+export const FACT_BAG_DROPS = 34;
+export const FACT_BAG_CLOSED = 35;
+export const FACT_BAG_CHANGED = 36;
 
 const STARTED = ['opened', 'next', 'again'];
 // The dungeon now shown, and what was said about it for the next event.
 const dungeon = {
   number: 0, room: 0, near: 0, falls: 0, kills: 0, finds: 0,
 };
+// The size of the pack whose time comes next.
+let packSize = 0;
+// What was said about the backpack before it closed.
+const bag = { openMs: 0, swaps: 0, drops: 0, places: 0 };
 // Ticks as milliseconds, at 60 a second.
 const tickMs = (ticks) => Math.round((ticks * 1000) / 60);
 
 const RARITIES = ['pebble', 'shell', 'pearl'];
 // A find's fact as Blood packs it (find_fact, src/web/treasure.blood).
 const find = (value) => ({
-  find_id: value % 16,
-  rarity: RARITIES[Math.floor(value / 16) % 4],
-  changes_move: Math.floor(value / 64) % 2 === 1,
-  held_count: Math.floor(value / 128),
+  find_id: value % 32,
+  rarity: RARITIES[Math.floor(value / 32) % 4],
+  changes_move: Math.floor(value / 128) % 2 === 1,
+  held_count: Math.floor(value / 256) % 8,
 });
+// Who asked for a find that was taken, from the same number.
+const TAKERS = ['tongue', 'key', 'press'];
 // Time played in the run, at 60 ticks a second.
 const runMs = () => (run ? Math.round(((run.ticks - run.from.ticks) * 1000) / 60) : 0);
 
@@ -55,8 +73,10 @@ const PLACES = { 1: 'arena', 2: 'dungeon' };
 // The run now being played: its ticks and counts, as Blood last said them.
 let run = null;
 const none = () => ({
-  ticks: 0, moveOrders: 0, dashes: 0, kills: 0, sweeps: 0, flares: 0,
+  ticks: 0, moveOrders: 0, dashes: 0, kills: 0, sweeps: 0, flares: 0, keyTicks: 0, mouseTicks: 0,
 });
+// The lines of the first-run words done, said just before they end.
+let linesDone = 0;
 // The pictures of the fight now being counted.
 const noPictures = () => ({ last: null, count: 0, ms: 0, slow: 0, inView: 0 });
 
@@ -93,6 +113,23 @@ export function factFound(code, value, ms) {
     case FACT_FLARES:
       if (run) run.flares = value;
       break;
+    case FACT_KEY_TICKS:
+      if (run) run.keyTicks = value;
+      break;
+    case FACT_MOUSE_TICKS:
+      if (run) run.mouseTicks = value;
+      break;
+    case FACT_TUTORIAL_LINES:
+      linesDone = value;
+      break;
+    case FACT_TUTORIAL_ENDED:
+      track("tutorial_ended", {
+        ending: value % 2 === 1 ? 'skipped' : 'finished',
+        started_by: value >= 2 ? 'key' : 'first_run',
+        lines_done: linesDone,
+        run_ms: runMs(),
+      });
+      break;
     case FACT_SOUND:
       track("sound_toggled", { on: value === 1 });
       break;
@@ -105,7 +142,7 @@ export function factFound(code, value, ms) {
       break;
     }
     case FACT_FIND_COLLECTED:
-      track("find_collected", { ...find(value), run_ms: runMs() });
+      track("find_collected", { ...find(value), taken_by: TAKERS[Math.floor(value / 2048) % 4], run_ms: runMs() });
       break;
     case FACT_FELL:
       if (run) {
@@ -141,6 +178,12 @@ export function factFound(code, value, ms) {
     case FACT_HERO_RETURNED:
       track("hero_returned", { return_ms: tickMs(value) });
       break;
+    case FACT_PACK_SIZE:
+      packSize = value;
+      break;
+    case FACT_PACK_CLEARED:
+      track("pack_cleared", { enemies: packSize, duration_ms: tickMs(value) });
+      break;
     case FACT_END_FALLS:
       dungeon.falls = value;
       break;
@@ -159,6 +202,24 @@ export function factFound(code, value, ms) {
       if (run) run.finished = true;
       break;
     }
+    case FACT_BAG_OPEN_MS:
+      bag.openMs = value;
+      break;
+    case FACT_BAG_SWAPS:
+      bag.swaps = value;
+      break;
+    case FACT_BAG_DROPS:
+      bag.drops = value;
+      break;
+    case FACT_BAG_CHANGED:
+      bag.places = value;
+      break;
+    case FACT_BAG_CLOSED:
+      track("backpack_closed", {
+        open_ms: bag.openMs, swaps: bag.swaps, drops: bag.drops, carried_count: value, places_changed: bag.places,
+        run_ms: runMs(),
+      });
+      break;
     default:
       break;
   }
@@ -166,10 +227,10 @@ export function factFound(code, value, ms) {
 
 function counts() {
   const {
-    ticks, moveOrders, dashes, kills, sweeps, flares,
+    ticks, moveOrders, dashes, kills, sweeps, flares, keyTicks, mouseTicks,
   } = run;
   return {
-    ticks, moveOrders, dashes, kills, sweeps, flares,
+    ticks, moveOrders, dashes, kills, sweeps, flares, keyTicks, mouseTicks,
   };
 }
 
@@ -185,6 +246,8 @@ function ended(reason) {
     kills: run.kills - run.from.kills,
     sweeps: run.sweeps - run.from.sweeps,
     flares: run.flares - run.from.flares,
+    key_move_ms: tickMs(run.keyTicks - run.from.keyTicks),
+    mouse_move_ms: tickMs(run.mouseTicks - run.from.mouseTicks),
   });
   run.ended = true;
   sampled();

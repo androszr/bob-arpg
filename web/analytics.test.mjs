@@ -211,3 +211,45 @@ test('the sound key and a finished fight are counted with their figures', async 
     samples[0].duration_ms], [71.4, 1, 120, 70]);
   assert.deepEqual([samples[1].average_fps, samples[1].slow_frames, samples[1].duration_ms], [50, 1, 20]);
 });
+
+test('the first-run words ending is one event with its figures', async () => {
+  const store = memory();
+  globalThis.localStorage = store;
+  const {
+    factFound: found, FACT_RUN_STARTED: started, FACT_RUN_TICKS: ticks, FACT_TUTORIAL_LINES: lines,
+    FACT_TUTORIAL_ENDED: ended,
+  } = await import('./facts.js?tutorial');
+  found(started, 2, 0);
+  found(ticks, 600, 0);
+  found(lines, 4, 0);
+  found(ended, 0, 0);
+  found(ticks, 660, 0);
+  found(lines, 1, 0);
+  found(ended, 3, 0);
+  const got = stored(store).recent.filter((r) => r.event === 'tutorial_ended').map((r) => r.props);
+  assert.deepEqual(got.map((p) => [p.ending, p.started_by, p.lines_done, p.run_ms]),
+    [['finished', 'first_run', 4, 10000], ['skipped', 'key', 1, 11000]]);
+});
+
+test('a run says how long the keys and the mouse moved him, also after a fall', async () => {
+  const store = memory();
+  globalThis.localStorage = store;
+  const {
+    factFound: found, runEnded: left, FACT_RUN_STARTED: started, FACT_RUN_TICKS: ticks, FACT_KEY_TICKS: keys,
+    FACT_MOUSE_TICKS: mouse, FACT_FELL: fell, FACT_REVIVED: revived,
+  } = await import('./facts.js?moved');
+  const said = (tick, byKeys, byMouse) => {
+    found(ticks, tick, 0);
+    found(keys, byKeys, 0);
+    found(mouse, byMouse, 0);
+  };
+  found(started, 1, 0);
+  said(600, 120, 0);
+  found(fell, 1, 0);
+  said(660, 120, 0);
+  found(revived, 60, 0);
+  said(900, 120, 180);
+  left();
+  const got = stored(store).recent.filter((r) => r.event === 'run_ended').map((r) => r.props);
+  assert.deepEqual(got.map((p) => [p.key_move_ms, p.mouse_move_ms]), [[2000, 0], [0, 3000]]);
+});

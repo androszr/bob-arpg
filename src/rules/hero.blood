@@ -43,6 +43,8 @@ pub struct Player {
     pub dash_left: u32
     pub dash_x: i32
     pub dash_y: i32
+    /// How far the running dash goes a tick: kept from its first tick.
+    pub dash_step: i32
     /// The first tick the next dash may start on.
     pub ready_at: u32
     /// A dash asked for and not yet started: when, and which way. The way is
@@ -86,6 +88,9 @@ pub struct Player {
     pub foe: u32
     pub asked: u32
     pub swung: bool
+    /// The way the keys push him, about UNIT long; 0 and 0 for none.
+    pub go_x: i32
+    pub go_y: i32
 }
 
 pub const IDLE: u32 = 1000
@@ -93,12 +98,13 @@ pub const IDLE: u32 = 1000
 pub fn Player.at(x: i32, y: i32) -> Player {
     Player {
         x: x, y: y, prev_x: x, prev_y: y, face_x: 0, face_y: UNIT, goal_x: x, goal_y: y,
-        running: false, held: false, dashing: false, dash_left: 0, dash_x: 0, dash_y: 0,
+        running: false, held: false, dashing: false, dash_left: 0, dash_x: 0, dash_y: 0, dash_step: 0,
         ready_at: 0, pressed: false, pressed_at: 0, way_x: 0, way_y: 0,
         life: HERO_LIFE, tide: 0, hurt_wait: 0, unharmed: 0, down: false, down_for: 0,
         point_x: x, point_y: y, stand: false, flare_held: false, aim_x: x, aim_y: y,
         swing_t: IDLE, flare_t: IDLE, sweep_wait: 0, flare_wait: 0, sweep_buf: 0, flare_buf: 0,
         swing_x: 0, swing_y: UNIT, swing_use: 0, hunting: false, foe: 0, asked: 0, swung: false,
+        go_x: 0, go_y: 0,
     }
 }
 
@@ -157,6 +163,11 @@ priv fn pointer(v: i32) -> i32 {
     clamp_i32(v.to_i64(), -ARENA, 2 * ARENA)
 }
 
+/// Whether the keys push him.
+pub fn walking(p: Player) -> bool {
+    p.go_x != 0 || p.go_y != 0
+}
+
 /// Takes what was asked of Bob for the tick `tick`.
 pub fn take(mut p: Player, order: Order, tick: u32, posts: [Post], ground: Dungeon) {
     let new_press = order.held && !p.held
@@ -167,6 +178,9 @@ pub fn take(mut p: Player, order: Order, tick: u32, posts: [Post], ground: Dunge
         p.point_x = pointer(order.x)
         p.point_y = pointer(order.y)
     }
+    // Before the fall's return, so that a key held through it counts at control.
+    p.go_x = pointer(order.go_x)
+    p.go_y = pointer(order.go_y)
     if p.down { return }
     if order.flare || order.flare_held {
         p.aim_x = pointer(order.aim_x)
@@ -198,6 +212,12 @@ pub fn take(mut p: Player, order: Order, tick: u32, posts: [Post], ground: Dunge
         p.goal_y = spot.y
         p.running = spot.x != p.x || spot.y != p.y
     }
+    // A push wins over a target.
+    if walking(p) {
+        p.running = false
+        p.hunting = false
+        p.foe = 0
+    }
     if order.dash {
         p.pressed = true
         p.pressed_at = tick
@@ -222,14 +242,16 @@ priv fn start_dash(mut p: Player, tick: u32, tune: Tune) {
     p.dash_x = p.face_x
     p.dash_y = p.face_y
     p.dash_left = tune.dash_ticks
+    p.dash_step = tune.dash_step
     p.ready_at = tick + tune.dash_wait
     p.pressed = false
 }
 
-priv fn dash_on(mut p: Player, tune: Tune, posts: [Post], ground: Dungeon) {
-    let vx = (p.dash_x.to_i64() * tune.dash_step.to_i64() / UNIT.to_i64()).to_i32()
-    let vy = (p.dash_y.to_i64() * tune.dash_step.to_i64() / UNIT.to_i64()).to_i32()
-    let parts = (tune.dash_step + PART - 1) / PART
+priv fn dash_on(mut p: Player, posts: [Post], ground: Dungeon) {
+    let step = p.dash_step
+    let vx = (p.dash_x.to_i64() * step.to_i64() / UNIT.to_i64()).to_i32()
+    let vy = (p.dash_y.to_i64() * step.to_i64() / UNIT.to_i64()).to_i32()
+    let parts = (step + PART - 1) / PART
     for k in 0..parts {
         let step_x = vx * (k + 1) / parts - vx * k / parts
         let step_y = vy * (k + 1) / parts - vy * k / parts
@@ -280,6 +302,20 @@ priv fn run_on(mut p: Player, speed: i32, posts: [Post], mut ground: Dungeon) {
     }
 }
 
+// The way the keys push, with no way-finding: at a wall he slides. He keeps
+// facing a strike while it runs.
+priv fn walk_on(mut p: Player, speed: i32, posts: [Post], ground: Dungeon) {
+    if p.swing_t == IDLE && p.flare_t == IDLE {
+        let dx = p.go_x
+        let dy = p.go_y
+        face(mut p, dx, dy)
+    }
+    let by = toward(p.go_x, p.go_y, speed)
+    let spot = step_to(ground, p.x + by.x, p.y + by.y, posts)
+    p.x = spot.x
+    p.y = spot.y
+}
+
 /// One tick of Bob's movement, running at `speed` when he runs.
 pub fn move_player(mut p: Player, tick: u32, tune: Tune, speed: i32, posts: [Post], mut ground: Dungeon) {
     p.prev_x = p.x
@@ -288,7 +324,9 @@ pub fn move_player(mut p: Player, tick: u32, tune: Tune, speed: i32, posts: [Pos
     if p.pressed && tick - p.pressed_at > DASH_EARLY { p.pressed = false }
     if p.pressed && p.dash_left == 0 && tick >= p.ready_at { start_dash(mut p, tick, tune) }
     if p.dash_left > 0 {
-        dash_on(mut p, tune, posts, ground)
+        dash_on(mut p, posts, ground)
+    } else if walking(p) {
+        walk_on(mut p, speed, posts, ground)
     } else if p.running {
         run_on(mut p, speed, posts, mut ground)
     }

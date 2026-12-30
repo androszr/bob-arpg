@@ -1,0 +1,119 @@
+namespace game
+
+// The four short lines of a first run: which one shows, what ends it and what is
+// told. Only words over the picture: it gives no order and holds no tick back.
+
+priv const LINES: u64 = 4
+/// The running that ends the first line, dashes left out: 1.5 m, under the 2 m
+/// in which no bug can wake.
+priv const MOVED_ENOUGH: i32 = 1536
+/// The time between a line going and the next one coming, in picture seconds.
+priv const PAUSE: f32 = 0.3
+
+pub struct Lesson {
+    pub on: bool
+    /// Started by H rather than by a first run.
+    pub by_key: bool
+    pub done: [bool; 4]
+    pub ran: i32
+    pub wait: f32
+    /// Whether the words were already said to count as seen.
+    pub seen_told: bool
+    /// Facts not yet taken by the scene.
+    pub told: Vec<Told>
+}
+
+pub fn Lesson.new() -> Lesson {
+    Lesson { on: false, by_key: false, done: [false; 4], ran: 0, wait: 0.0, seen_told: false, told: [] }
+}
+
+/// From the first line, with nothing done.
+pub fn Lesson.start(mut l: Lesson, by_key: bool) {
+    l.on = true
+    l.by_key = by_key
+    l.done = [false; 4]
+    l.ran = 0
+    l.wait = 0.0
+}
+
+// The place of the line on show; LINES when all are done.
+priv fn Lesson.current(l: Lesson) -> u64 {
+    for i in 0..LINES {
+        if !l.done[i] { return i }
+    }
+    LINES
+}
+
+priv fn Lesson.count(l: Lesson) -> u32 {
+    let n: u32 = 0
+    for i in 0..LINES {
+        if l.done[i] { n += 1 }
+    }
+    n
+}
+
+priv fn Lesson.seen(mut l: Lesson) {
+    if l.seen_told { return }
+    l.seen_told = true
+    l.told.push(Told { code: FACT_TUTORIAL_SEEN, value: 1 })
+}
+
+// `how` is 0 for finished and 1 for skipped.
+priv fn Lesson.end(mut l: Lesson, how: u32) {
+    l.seen()
+    let lines = l.count()
+    l.told.push(Told { code: FACT_TUTORIAL_LINES, value: lines })
+    l.told.push(Told { code: FACT_TUTORIAL_ENDED, value: if l.by_key { how + 2 } else { how } })
+    l.on = false
+}
+
+/// The key H: skips the words while they show, and brings them back.
+pub fn Lesson.toggle(mut l: Lesson) {
+    if l.on {
+        l.end(1)
+    } else {
+        l.start(true)
+    }
+}
+
+/// One tick: what happened in it, and how far he ran, 0 in a dash.
+pub fn Lesson.hear(mut l: Lesson, events: [rules.Event], walked: i32) {
+    if !l.on { return }
+    let shown = l.current()
+    if walked > 0 && l.ran < MOVED_ENOUGH { l.ran += walked }
+    if l.ran >= MOVED_ENOUGH { l.done[0] = true }
+    for e in events {
+        if e.kind == rules.SWEPT { l.done[1] = true }
+        if e.kind == rules.FLARED { l.done[2] = true }
+        if e.kind == rules.DASHED { l.done[3] = true }
+    }
+    if l.done[0] { l.seen() }
+    let now = l.current()
+    if now == LINES {
+        l.end(0)
+    } else if now != shown {
+        l.wait = PAUSE
+    }
+}
+
+pub fn Lesson.age(mut l: Lesson, dt: f32) {
+    if l.wait > 0.0 { l.wait -= dt }
+}
+
+/// The words to show now; empty between lines and when off.
+pub fn Lesson.text(l: Lesson) -> str {
+    if !l.on || l.wait > 0.0 { return "" }
+    let at = l.current()
+    let line: str = if at == 0 {
+        "Move: W A S D, or click the ground"
+    } else if at == 1 {
+        "Attack toward the pointer: 1, or click a bug"
+    } else if at == 2 {
+        "Flare, all round you: 2, or right click"
+    } else {
+        "Dash: Space"
+    }
+    let out = line.clone()
+    out.push("\nH: skip")
+    out
+}

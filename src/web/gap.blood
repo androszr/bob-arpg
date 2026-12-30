@@ -122,7 +122,8 @@ pub fn Frame.add_record(mut f: Frame, stream: u8, text: str) {
 }
 
 /// Words for the page: slot 0 the line about a taken find, 1 what is worn, 2 the
-/// names of finds near Bob.
+/// names of finds near Bob, 3 the closing words, 4 the first-run words,
+/// 5 the backpack's panel.
 pub fn Frame.add_text(mut f: Frame, slot: u8, text: str) {
     let bytes = std.bytes.Bytes.new()
     bytes.push_byte(slot)

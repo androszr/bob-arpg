@@ -24,6 +24,10 @@ pub const WAKED: u32 = 14
 /// A dungeon's lamp lit (which), and the run finished.
 pub const LIT: u32 = 15
 pub const DONE: u32 = 16
+/// A find was asked for with no room in the backpack, and a find on the ground
+/// was pushed out by a seventh: its serial, its number and its roll.
+pub const FULL: u32 = 17
+pub const GONE: u32 = 18
 
 // A push is made in parts no longer than this.
 priv const PUSH_PART: i32 = 256
@@ -32,7 +36,7 @@ priv const PUSH_PART: i32 = 256
 priv const MAX_EVENTS: u64 = 512
 
 /// Something that happened in a tick. `a` and `b` depend on the kind: for a hit
-/// the damage and 1 when heavy; for a fall the enemy's kind; for a flare its
+/// the damage and 1 when heavy; for a fall the enemy's kind and pack; for a flare its
 /// radius; for a hurt the damage and the life left.
 @derive(Copy)
 pub struct Event {
@@ -49,9 +53,12 @@ pub fn Event.of(kind: u32, id: u32, x: i32, y: i32, a: i32, b: i32) -> Event {
 }
 
 pub fn tell(mut world: World, event: Event) {
-    // A find's two events are few and come last in a tick: they always go in,
-    // or a find would be worn with no line, sound or count.
-    if world.events.len() < MAX_EVENTS || event.kind == DROPPED || event.kind == PICKED { world.events.push(event) }
+    // A find's four events are few: they always go in, or a find would be
+    // worn, refused or lost with no line, sound or count.
+    let kind = event.kind
+    if world.events.len() < MAX_EVENTS || kind == DROPPED || kind == PICKED || kind == FULL || kind == GONE {
+        world.events.push(event)
+    }
 }
 
 /// The stream `k` of an arena's seed (docs/fight.md, "Separate chance streams").
@@ -62,8 +69,12 @@ pub fn stream(seed: u64, k: u64) -> std.rand.Rng {
 /// Base roll plus what finds add, then the percentages, the heavy doubling, the
 /// armour, and at least 1.
 pub fn damage(roll: i32, added: i32, percent: i32, heavy: bool, armour: i32) -> i32 {
-    let amount = (roll + added) * (100 + percent) / 100
-    if heavy { amount *= 2 }
+    damage_times(roll, added, percent, if heavy { 2 } else { 1 }, armour)
+}
+
+/// The same with a heavy hit counting `times`; 1 for a plain one.
+pub fn damage_times(roll: i32, added: i32, percent: i32, times: i32, armour: i32) -> i32 {
+    let amount = (roll + added) * (100 + percent) / 100 * times
     amount -= armour
     if amount < 1 { return 1 }
     amount
@@ -84,8 +95,9 @@ pub fn strike_hero(mut world: World, amount: i32) {
     let p = world.players[0]
     if world.dungeon.finished || p.down || p.dashing || p.unharmed > 0 || p.hurt_wait > 0 { return }
     p.hurt_wait = HURT_WAIT
-    p.life = if p.life > amount { p.life - amount } else { 0 }
-    tell(mut world, Event.of(HURT, 0, p.x, p.y, amount, p.life))
+    let blow = blunted(world, amount)
+    p.life = if p.life > blow { p.life - blow } else { 0 }
+    tell(mut world, Event.of(HURT, 0, p.x, p.y, blow, p.life))
     if p.life == 0 {
         p.down = true
         p.down_for = 0
@@ -118,9 +130,14 @@ priv fn wound(mut world: World, i: u64, amount: i32, heavy: bool) {
     let p = world.players[0]
     let gain = tide_a_fall(world)
     p.tide = if p.tide + gain > TIDE_FULL { TIDE_FULL } else { p.tide + gain }
-    if !p.down && p.life < most_life(world) { p.life += 1 }
+    let most = most_life(world)
+    if !p.down && p.life < most {
+        let back = p.life + healed(world)
+        p.life = if back > most { most } else { back }
+    }
     world.players[0] = p
-    tell(mut world, Event.of(FALL, e.id, e.x, e.y, clamp_i32(e.kind.to_u64().to_i64(), 0, 2), 0))
+    let pack = clamp_i32(e.pack.to_u64().to_i64(), 0, 1000000)
+    tell(mut world, Event.of(FALL, e.id, e.x, e.y, clamp_i32(e.kind.to_u64().to_i64(), 0, 2), pack))
 }
 
 /// The same for a given amount.
@@ -136,13 +153,16 @@ pub fn sees(ground: Dungeon, x: i32, y: i32, to_x: i32, to_y: i32) -> bool {
 
 // Rolls and deals one strike, then pushes the struck straight away from Bob, or
 // with a push below 0 pulls it toward him.
-priv fn strike_enemy(mut world: World, i: u64, low: i32, high: i32, added: i32, percent: i32, push: i32) {
+priv fn strike_enemy(
+    mut world: World, i: u64, low: i32, high: i32, added: i32, percent: i32, push: i32, stands: u32,
+) {
     let roll = world.rng_fight.range_i32(low, high + 1)
     let chance = heavy_chance(world)
     let heavy = heavy_roll(mut world.rng_fight, chance)
     let e = world.enemies[i]
     let p = world.players[0]
-    let amount = damage(roll, added, percent, heavy, stats(e.kind).armour)
+    let times = if heavy { heavy_times(world) } else { 1 }
+    let amount = damage_times(roll, added, percent, times, stats(e.kind).armour)
     // A beetle takes 40 in 100 of a push, and does not stagger.
     let beetle = e.kind == BEETLE
     let by = if beetle { push * 40 / 100 } else { push }
@@ -176,7 +196,7 @@ priv fn strike_enemy(mut world: World, i: u64, low: i32, high: i32, added: i32, 
     }
     e.x = at.x
     e.y = at.y
-    if !beetle { e.stagger = STAGGER }
+    if !beetle { e.stagger = stands }
     world.enemies[i] = e
     wound(mut world, i, amount, heavy)
 }
@@ -231,10 +251,15 @@ priv fn start_sweep(mut world: World, mut p: Player, fx: i32, fy: i32) {
     p.swing_x = fx
     p.swing_y = fy
     p.swing_t = 0
-    p.sweep_wait = SWEEP_WAIT
+    p.sweep_wait = sweep_wait_of(world)
     p.sweep_buf = 0
     p.unharmed = 0
     p.swung = true
+    let held: u32 = 0
+    for no in [WHETSTONE, NICKED_EDGE, LONG_REED, TWIN_CUT] {
+        if has_find(world, no) { held = no }
+    }
+    world.loot.blade = held
     if has_find(world, TWIN_CUT) {
         world.loot.sweeps += 1
         world.loot.round = world.loot.sweeps % 3 == 0
@@ -318,7 +343,9 @@ priv fn skill_hits(mut world: World) {
             let e = world.enemies[i]
             if e.life <= 0 || e.struck_by == p.swing_use || !in_arc(p, e, p.swing_x, p.swing_y, shape, world.dungeon) { continue }
             world.enemies[i].struck_by = p.swing_use
-            strike_enemy(mut world, i, SWEEP_LOW, SWEEP_HIGH, added, 0, SWEEP_PUSH)
+            let push = sweep_push_of(world)
+            let stands = stagger_of(world)
+            strike_enemy(mut world, i, SWEEP_LOW, SWEEP_HIGH, added, 0, push, stands)
         }
     }
     if p.flare_t != FLARE_WINDUP { return }
@@ -348,7 +375,7 @@ priv fn ring(mut world: World, reach: i32, percent: i32) {
         if e.life <= 0 || length(e.x - f.x, e.y - f.y) > reach + enemy_radius(e.kind)
             || !sees(world.dungeon, f.x, f.y, e.x, e.y) { continue }
         world.enemies[i].struck_by = use_no
-        strike_enemy(mut world, i, FLARE_LOW, FLARE_HIGH, 0, percent, push)
+        strike_enemy(mut world, i, FLARE_LOW, FLARE_HIGH, 0, percent, push, STAGGER)
     }
 }
 
@@ -391,7 +418,7 @@ priv fn wakes(mut world: World) {
             if world.loot.marked.contains(key) { continue }
             world.loot.marked.push(key)
             tell(mut world, Event.of(WAKED, e.id, e.x, e.y, 0, 0))
-            strike_enemy(mut world, i, WAKE_LOW, WAKE_HIGH, 0, 0, 0)
+            strike_enemy(mut world, i, WAKE_LOW, WAKE_HIGH, 0, 0, 0, STAGGER)
         }
     }
     let kept: Vec<Wake> = []
@@ -458,15 +485,35 @@ priv fn dash_finds(mut world: World, mut p: Player, started: bool) {
     }
 }
 
-// A click on a find sends Bob to it; any other target lets it be.
+// A click on a find sends Bob to it; any other target lets it be. A find asked
+// for where he is (E, or a press near it) touches no goal, target or chase.
 priv fn aim(mut world: World, mut p: Player, order: Order) {
     if !world.loot.on || p.down { return }
+    // Before the return of a walking Bob: asking does not steer him.
+    if order.take != 0 && order.take != order.find {
+        world.loot.taking = if in_reach(world, order.take) { order.take } else { 0 }
+    }
+    if walking(p) {
+        world.loot.wanted = 0
+        world.loot.lays = false
+        return
+    }
     if order.find == 0 {
-        if !order.stay { world.loot.wanted = 0 }
+        if !order.stay {
+            world.loot.wanted = 0
+            world.loot.lays = false
+        }
         return
     }
     let at = lying_at(world.loot, order.find)
     if at is .Some(spot) {
+        // Any ask with a press lays down: E may name another find in the same
+        // tick. With none, as before there was one.
+        if order.take != 0 {
+            world.loot.lays = true
+        } else if world.loot.wanted != order.find {
+            world.loot.lays = false
+        }
         world.loot.wanted = order.find
         p.goal_x = spot.x
         p.goal_y = spot.y
@@ -503,6 +550,8 @@ priv fn risen(old: Player, mut p: Player) {
     p.held = old.held
     p.stand = old.stand
     p.flare_held = old.flare_held
+    p.go_x = old.go_x
+    p.go_y = old.go_y
     if old.held {
         p.point_x = old.point_x
         p.point_y = old.point_y
@@ -543,7 +592,10 @@ priv fn rise(mut world: World) {
 pub fn fight(mut world: World, orders: [Order]) {
     world.events.clear()
     let tick = world.tick
-    let tune = world.tune
+    arrange(mut world, orders)
+    // After the changes of the backpack: a dash that begins now goes by what is
+    // worn now.
+    let tune = tune_of(world)
     for i in 0..world.players.len() {
         let p = world.players[i]
         pass_time(mut p)
@@ -562,7 +614,7 @@ pub fn fight(mut world: World, orders: [Order]) {
             }
         }
         for order in orders {
-            if order.player.to_u64() == i {
+            if order.player.to_u64() == i && order.bag == 0 {
                 take(mut p, order, tick, world.posts.view_of(), world.dungeon)
                 aim(mut world, mut p, order)
             }
@@ -576,7 +628,7 @@ pub fn fight(mut world: World, orders: [Order]) {
             let starts = p.pressed && tick - p.pressed_at <= DASH_EARLY && p.dash_left == 0 && tick >= p.ready_at
             choose(mut world, mut p, starts || p.dash_left > 0)
             let speed = run_speed_of(world, tune.run_speed, p.tide)
-            let slow = p.swing_t < SWEEP_SLOW || p.flare_t < FLARE_TICKS
+            let slow = (p.swing_t < SWEEP_SLOW && slows(world)) || p.flare_t < FLARE_TICKS
             let ready = p.ready_at
             move_player(
                 mut p, tick, tune, if slow { speed / 2 } else { speed }, world.posts.view_of(), mut world.dungeon,

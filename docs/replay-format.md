@@ -23,6 +23,8 @@ native program in `tools/replay/` and the browser file) and
 | `bodies` | whole number up to 5,000 | yes | how many bodies start |
 | `heap` | true or false | no, `false` | every body starts on one spot |
 | `loot` | true or false | no, `false` | finds drop and are taken. Left out, the run has none, and its state, chances and fingerprints are those of before there were finds |
+| `bag` | true or false | no, `false` | with `loot`: finds are carried in a backpack, and wearing gives no life. Left out, the older rule of wearing holds, and the fingerprints are those of before there was a backpack |
+| `gear` | whole number | no, 0 | with `loot`: the set of places. 0 or left out is three places and twelve finds, as before there were five; 1 is Sword, Armor, Gloves, Shoes and Charm with seventeen finds; 2 is the same, and Whetstone, Nicked Edge, Twin Cut, Spring Leg and Ink Wake also change the fight (`docs/fight.md`, "Finds"), with the running dash's step and the running sweep's sword in the fingerprint. A number above the known ones is refused. Written only when not 0 |
 | `dungeon` | whole number 1 to 999,999 | no, 0 | the number of the dungeon played, with `scene` `arena` (another scene with it is refused). 0 or left out is no dungeon: the state and fingerprints are those of before there were dungeons. A number above the range is clamped into it |
 | `inputs` | list of `{tick, x, y, …}` (below) | no, empty | what was asked, in tick order, only at ticks where something changed |
 | `expect` | list of `{tick, fingerprint}` | no, empty | the fingerprint after `tick` steps, in tick order |
@@ -55,6 +57,10 @@ as a JavaScript number. The Node side reads them with `BigInt`.
 | `flare_held` | false | the right button is down; it stays so until an input says otherwise |
 | `foe` | 0 | the number of the enemy the left press began on; 0 for the ground |
 | `find` | 0 | the serial of the find on the ground the left press began on; 0 for none |
+| `take` | 0 | the serial of a find asked to be taken, by E or by a press near it; the same as `find` for a press on a find farther off, which also lays the worn one down there. Written only when not 0 |
+| `bag` | 0 | a change of the backpack: 1 wear the carried find at `slot`, 2 drop it, 3 drop the find worn in the place `slot`. Such an input steers nothing. Written only when not 0 |
+| `slot` | 0 | the carried find's place in the list, or the worn place, from 0. Written only when not 0 |
+| `gx`, `gy` | 0 | the way the movement keys push, about 1024 long; both 0 for none; it stays so until an input says otherwise. Written only when one is not 0 |
 
 The game records its own run in this format (`src/web/record.blood`), with a
 fingerprint every 300 ticks, and stops after 30 minutes. One logged after a

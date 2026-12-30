@@ -1,0 +1,462 @@
+namespace rules
+
+// "Clearly faster than Diablo 2" (docs/fight.md, F31), measured by playing the
+// rules: a scripted player that decides at most once every 150 ms of game time,
+// uses only what a person can press and carries no finds. The four numbers it
+// prints are what tools/pace.sh shows beside the targets of docs/fight.md, which
+// is the one place a target or a Diablo 2 figure is written.
+
+/// 150 ms of game time.
+priv const PACE_REACTS: u32 = 9
+/// The pack size docs/fight.md compares.
+priv const PACE_PACK: u32 = 12
+/// Ten minutes of game time: no run here is longer.
+priv const PACE_LONGEST: u32 = 36000
+
+// The five fixed seeds: the first five dungeon numbers that hold a pack of
+// twelve in a middle or side room. A test below holds them to that rule.
+priv fn pace_seeds() -> Vec<u32> {
+    let out: Vec<u32> = []
+    for number in 1..1000u32 {
+        if out.len() == 5 { break }
+        if pace_pack_of(start_dungeon(number.to_u64(), number)) != 0 { out.push(number) }
+    }
+    out
+}
+
+// The number of the first pack of twelve outside the hall, or 0.
+priv fn pace_pack_of(w: World) -> u32 {
+    for pack in 1..(w.pack_no + 1) {
+        let n: u32 = 0
+        for e in w.enemies {
+            let kind = w.dungeon.rooms[home_of(w.dungeon, e.id).room.to_u64()].kind
+            if e.pack == pack && (kind == ROOM_MIDDLE || kind == ROOM_SIDE) { n += 1 }
+        }
+        if n == PACE_PACK { return pack }
+    }
+    0
+}
+
+priv fn pace_give(mut w: World, order: Order) {
+    let orders: Vec<Order> = []
+    orders.push(order)
+    step(mut w, orders)
+}
+
+priv fn pace_saw(w: World, kind: u32) -> bool {
+    for event in w.events {
+        if event.kind == kind { return true }
+    }
+    false
+}
+
+// The living enemy nearest to Bob, or the list's length. With `awake_within`
+// above 0, only one that is awake, seen and no farther than that.
+priv fn pace_nearest(w: World, awake_within: i32) -> u64 {
+    let p = w.players[0]
+    let best: i32 = std.i32.MAX
+    let at = w.enemies.len()
+    for i in 0..w.enemies.len() {
+        let e = w.enemies[i]
+        if e.life <= 0 { continue }
+        let far = length(e.x - p.x, e.y - p.y)
+        if awake_within > 0 && (!e.awake || far > awake_within || !sees(w.dungeon, p.x, p.y, e.x, e.y)) { continue }
+        if far < best {
+            best = far
+            at = i
+        }
+    }
+    at
+}
+
+// What a person does about one enemy: hold the button on it, dash when it is
+// far off, and sound the flare when enough stand in its circle.
+priv fn pace_attack(w: World, i: u64) -> Order {
+    let p = w.players[0]
+    let e = w.enemies[i]
+    let order = Order.to(e.x, e.y)
+    order.held = true
+    order.foe = e.id
+    order.aim_x = e.x
+    order.aim_y = e.y
+    let close: u32 = 0
+    let alive: u32 = 0
+    for other in w.enemies {
+        if other.life <= 0 || !other.awake { continue }
+        alive += 1
+        if length(other.x - p.x, other.y - p.y) <= FLARE_REACH - UNIT { close += 1 }
+    }
+    if p.flare_wait == 0 && close >= 3 {
+        order.flare = true
+    } else if length(e.x - p.x, e.y - p.y) > 7 * UNIT && w.tick >= p.ready_at && sees(w.dungeon, p.x, p.y, e.x, e.y) {
+        order.dash = true
+    }
+    order
+}
+
+// --- the outfit -----------------------------------------------------------
+
+// Wears these finds from here on. With none of them nothing changes, so the
+// four measures above are those of a player without finds.
+priv fn pace_dress(mut w: World, finds: [u32]) {
+    if finds.is_empty() { return }
+    loot_on(mut w)
+    gear_on(mut w, GEAR_WORN)
+    for no in finds {
+        wear(mut w, no, roll_low(no))
+    }
+}
+
+// The outfit is held: what an enemy drops is gone at once.
+priv fn pace_clear_ground(mut w: World) {
+    if !w.loot.ground.is_empty() { w.loot.ground = [] }
+}
+
+// --- the four measurements ------------------------------------------------
+
+// The distance covered from tick 60 to tick 180 of a straight run, no dash.
+priv fn pace_run(seed: u64, finds: [u32]) -> i32 {
+    let w = start_run(seed)
+    pace_dress(mut w, finds)
+    let order = Order.to(35 * UNIT, 20 * UNIT)
+    order.held = true
+    pace_give(mut w, order)
+    let none: Vec<Order> = []
+    while w.tick < 60 {
+        step(mut w, none)
+        pace_clear_ground(mut w)
+    }
+    let x = w.players[0].x
+    let y = w.players[0].y
+    while w.tick < 180 {
+        step(mut w, none)
+        pace_clear_ground(mut w)
+    }
+    length(w.players[0].x - x, w.players[0].y - y)
+}
+
+// The mean ticks between two sweeps, in thousandths, the sweep held 5 s.
+priv fn pace_swing(seed: u64, finds: [u32]) -> u32 {
+    let w = start_swing(seed)
+    pace_dress(mut w, finds)
+    let p = w.players[0]
+    let order = Order.to(p.x + 4000, p.y)
+    order.held = true
+    order.stand = true
+    let none: Vec<Order> = []
+    let first: u32 = 0
+    let last: u32 = 0
+    let swings: u32 = 0
+    for tick in 0..300u32 {
+        if tick == 0 {
+            pace_give(mut w, order)
+        } else {
+            step(mut w, none)
+        }
+        pace_clear_ground(mut w)
+        if pace_saw(w, SWEPT) {
+            if swings == 0 { first = tick }
+            last = tick
+            swings += 1
+        }
+    }
+    if swings < 2 { return PACE_NONE }
+    (last - first) * 1000 / (swings - 1)
+}
+
+// A dash toward +x from a straight run's start: how far it goes, and the ticks
+// from its start until the next may begin.
+priv fn pace_dash(seed: u64, finds: [u32]) -> (i32, u32) {
+    let w = start_run(seed)
+    pace_dress(mut w, finds)
+    let p = w.players[0]
+    let order = Order.to(p.x, p.y)
+    order.dash = true
+    order.aim_x = p.x + 4000
+    order.aim_y = p.y
+    let began = w.tick
+    pace_give(mut w, order)
+    let none: Vec<Order> = []
+    while w.players[0].dash_left > 0 {
+        step(mut w, none)
+        pace_clear_ground(mut w)
+    }
+    (length(w.players[0].x - p.x, w.players[0].y - p.y), w.players[0].ready_at - began)
+}
+
+// A measure that could not be taken: it misses every target.
+priv const PACE_NONE: u32 = 4294967295
+
+// Ticks from the first hit on the pack of twelve to its last death (0 when one
+// flare fells them all), or PACE_NONE when Bob falls or the pack outlives the
+// longest run.
+priv fn pace_clear(number: u32, finds: [u32]) -> u32 {
+    let w = start_dungeon(number.to_u64(), number)
+    pace_dress(mut w, finds)
+    let pack = pace_pack_of(w)
+    let kept: Vec<Enemy> = []
+    for e in w.enemies {
+        if e.pack == pack { kept.push(e) }
+    }
+    w.enemies = move kept
+    let none: Vec<Order> = []
+    let first: u32 = 0
+    for tick in 0..PACE_LONGEST {
+        if w.players[0].down { break }
+        if tick % PACE_REACTS == 0 {
+            pace_give(mut w, pace_attack(w, pace_nearest(w, 0)))
+        } else {
+            step(mut w, none)
+        }
+        pace_clear_ground(mut w)
+        if first == 0 && pace_saw(w, HIT) { first = tick }
+        if w.enemies.is_empty() { return tick - first }
+    }
+    PACE_NONE
+}
+
+// Ticks from the blow that fells him to the first tick he moves again, the
+// button held all along.
+priv fn pace_return(number: u32) -> u32 {
+    let w = start_dungeon(number.to_u64(), number)
+    strike_hero(mut w, 100000)
+    let order = Order.to(w.players[0].x + 3000, w.players[0].y)
+    order.held = true
+    let none: Vec<Order> = []
+    for tick in 1..600u32 {
+        if tick == 1 {
+            pace_give(mut w, order)
+        } else {
+            step(mut w, none)
+        }
+        let p = w.players[0]
+        if !p.down && (p.x != p.prev_x || p.y != p.prev_y) { return tick }
+    }
+    PACE_NONE
+}
+
+// --- the targets ----------------------------------------------------------
+
+// "5.49" as 5490.
+priv fn pace_thousandths(text: str) -> u64 {
+    let out: u64 = 0
+    let scale: u64 = 1000
+    let after = false
+    for c in text.chars() {
+        if c == '.' {
+            after = true
+        } else if c >= '0' && c <= '9' {
+            if after {
+                scale /= 10
+                out += (c - '0').to_u64() * scale
+            } else {
+                out = out * 10 + (c - '0').to_u64() * 1000
+            }
+        }
+    }
+    out
+}
+
+// Our target for one measure, in thousandths, from the table of docs/fight.md.
+priv fn pace_target(page: str, measure: str) -> u64 {
+    let ours: u64 = 0
+    for line in page.lines() {
+        let cells = line.split("|")
+        if cells.len() < 4 { continue }
+        let name = cells[1].trim()
+        if name == "Measure" {
+            for i in 0..cells.len() {
+                if cells[i].trim() == "Ours" { ours = i }
+            }
+        } else if ours != 0 && name.replace("`", "") == measure {
+            return pace_thousandths(cells[ours].trim())
+        }
+    }
+    0
+}
+
+@derive(Copy)
+priv struct Pace {
+    run: i32
+    swing: u32
+    clear: u32
+    back: u32
+}
+
+// The slowest of the five seeds for each measure. A measure that could not be
+// taken is 0.
+priv fn pace_measure() -> Pace {
+    let out = Pace { run: std.i32.MAX, swing: 0, clear: 0, back: 0 }
+    for number in pace_seeds() {
+        let run = pace_run(number.to_u64(), [])
+        let swing = pace_swing(number.to_u64(), [])
+        let clear = pace_clear(number, [])
+        let back = pace_return(number)
+        let _ = dbg("PACESEED $number run $run swing $swing clear $clear return $back")
+        if run < out.run { out.run = run }
+        if swing > out.swing { out.swing = swing }
+        if clear > out.clear { out.clear = clear }
+        if back > out.back { out.back = back }
+    }
+    out
+}
+
+test "pace: the four measures meet the targets of docs/fight.md on five seeds" {
+    provide { std.sys.Host } {
+        let page = std.sys.Fs.read_text("docs/fight.md") catch {
+            std.sys.IoError { .. } => dbg("pace: docs/fight.md cannot be read"),
+            std.Malformed { .. } => dbg("pace: docs/fight.md is not text"),
+        }
+        let got = pace_measure()
+        let _ = dbg("PACE move ${got.run}")
+        let _ = dbg("PACE attack ${got.swing}")
+        let _ = dbg("PACE pack ${got.clear}")
+        let _ = dbg("PACE death ${got.back}")
+        let speed = pace_target(page, "Move speed")
+        let attack = pace_target(page, "Time between attacks")
+        let pack = pace_target(page, "Time to clear a pack")
+        let death = pace_target(page, "Death back to play")
+        assert speed > 0 && attack > 0 && pack > 0 && death > 0
+        // Two seconds of run, in 1/1024 m, as metres a second in thousandths.
+        assert clamp_i32(got.run.to_i64(), 0, 1000000).to_u64() * 1000 / 2048 >= speed
+        // Thousandths of a tick against thousandths of a second.
+        assert got.swing.to_u64() <= attack * 60
+        assert got.clear.to_u64() * 1000 <= pack * 60
+        assert got.back.to_u64() * 1000 <= death * 60
+    }
+}
+
+test "pace: the five seeds are five, and the same seed gives the same ticks" {
+    let seeds = pace_seeds()
+    assert seeds.len() == 5
+    let number = seeds[0]
+    assert pace_clear(number, []) == pace_clear(number, [])
+    assert pace_return(number) == pace_return(number)
+}
+
+// --- every outfit ----------------------------------------------------------
+
+// The slowest of the five seeds for run, attack and pack, in these finds.
+priv fn pace_in(finds: [u32]) -> Pace {
+    let out = Pace { run: std.i32.MAX, swing: 0, clear: 0, back: 0 }
+    for number in pace_seeds() {
+        let run = pace_run(number.to_u64(), finds)
+        let swing = pace_swing(number.to_u64(), finds)
+        let clear = pace_clear(number, finds)
+        if run < out.run { out.run = run }
+        if swing > out.swing { out.swing = swing }
+        if clear > out.clear { out.clear = clear }
+    }
+    out
+}
+
+// Prints one outfit's line and answers how many of its measures are worse than
+// bare or miss their target: run, strike, pack, dash length and time between
+// dashes.
+priv fn pace_line(label: str, finds: [u32], bare: Pace, page: str) -> u32 {
+    let got = pace_in(finds)
+    let (dash, wait) = pace_dash(1, finds)
+    let (bare_dash, bare_wait) = pace_dash(1, [])
+    let _ = dbg("PACEOUTFIT $label|${got.run}|${got.swing}|${got.clear}|$dash|$wait")
+    let missed: u32 = 0
+    if dash < bare_dash { missed += 1 }
+    if wait > bare_wait { missed += 1 }
+    if got.run < bare.run { missed += 1 }
+    if got.swing > bare.swing { missed += 1 }
+    if clamp_i32(got.run.to_i64(), 0, 1000000).to_u64() * 1000 / 2048 < pace_target(page, "Move speed") { missed += 1 }
+    if got.swing.to_u64() > pace_target(page, "Time between attacks") * 60 { missed += 1 }
+    if got.clear.to_u64() * 1000 > pace_target(page, "Time to clear a pack") * 60 { missed += 1 }
+    missed
+}
+
+test "pace: every outfit meets the targets and none runs or strikes slower than bare" {
+    provide { std.sys.Host } {
+        let page = std.sys.Fs.read_text("docs/fight.md") catch {
+            std.sys.IoError { .. } => dbg("pace: docs/fight.md cannot be read"),
+            std.Malformed { .. } => dbg("pace: docs/fight.md is not text"),
+        }
+        assert pace_target(page, "Time to clear a pack") > 0
+        let bare = pace_in([])
+        let missed = pace_line("bare", [], bare, page)
+        for no in 1..(FINDS + 1) {
+            missed += pace_line(find_name(no), [no], bare, page)
+        }
+        missed += pace_line("outfit 1", [WHETSTONE, OLD_HIDE, REED_WRAPS, REED_CORD, DEEP_BREATH], bare, page)
+        missed += pace_line("outfit 2", [NICKED_EDGE, BEETLE_BACK, STONE_FISTS, SPRING_LEG, ECHO_THROAT], bare, page)
+        missed += pace_line("outfit 3", [TWIN_CUT, EBB_MAIL, WASP_HANDS, INK_WAKE, UNDERTOW], bare, page)
+        missed += pace_line("outfit 4", [LONG_REED, BEETLE_BACK, WASP_HANDS, INK_WAKE, HIGH_WATER], bare, page)
+        assert missed == 0
+    }
+}
+
+// --- it is still a fight --------------------------------------------------
+
+// Plays a whole dungeon: fights what comes near, then walks on to the hall,
+// clears it and lights its lamp. Answers the tick it finished on, or 0.
+priv fn pace_dungeon(number: u32) -> u32 {
+    let w = start_dungeon(number.to_u64(), number)
+    let none: Vec<Order> = []
+    for tick in 0..PACE_LONGEST {
+        if w.dungeon.finished {
+            let _ = dbg("PACERUN $number finished at $tick falls ${w.dungeon.falls}")
+            return tick
+        }
+        if tick % PACE_REACTS != 0 || w.players[0].down {
+            step(mut w, none)
+            continue
+        }
+        let lamp = w.dungeon.lamps[w.dungeon.lamps.len() - 1]
+        let at = pace_nearest(w, 9 * UNIT)
+        if at == w.enemies.len() {
+            // Nothing near: walk to the hall, or to what is left in it.
+            let p = w.players[0]
+            for i in 0..w.enemies.len() {
+                let e = w.enemies[i]
+                if e.life > 0 && home_of(w.dungeon, e.id).room == lamp.room
+                    && length(e.x - p.x, e.y - p.y) <= 12 * UNIT && length(lamp.x - p.x, lamp.y - p.y) <= 14 * UNIT {
+                    at = i
+                    break
+                }
+            }
+        }
+        if at == w.enemies.len() {
+            pace_give(mut w, Order.to(lamp.x, lamp.y))
+        } else {
+            pace_give(mut w, pace_attack(w, at))
+        }
+    }
+    let _ = dbg("PACERUN $number unfinished, ${w.enemies.len()} left, falls ${w.dungeon.falls}")
+    0
+}
+
+test "pace: the scripted player finishes the dungeon on all five seeds" {
+    let unfinished: u32 = 0
+    for number in pace_seeds() {
+        if pace_dungeon(number) == 0 { unfinished += 1 }
+    }
+    assert unfinished == 0
+}
+
+test "pace: a player who gives no input among enemies dies" {
+    let none: Vec<Order> = []
+    for number in pace_seeds() {
+        let w = start_dungeon(number.to_u64(), number)
+        let pack = pace_pack_of(w)
+        for e in w.enemies {
+            if e.pack == pack {
+                w.players[0].x = e.x
+                w.players[0].y = e.y
+                break
+            }
+        }
+        let down = false
+        for _ in 0..3600u32 {
+            step(mut w, none)
+            if w.players[0].down {
+                down = true
+                break
+            }
+        }
+        assert down
+    }
+}

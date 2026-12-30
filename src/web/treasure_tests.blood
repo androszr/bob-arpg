@@ -16,21 +16,22 @@ test "each rank has its own sound, longer the higher" {
 
 test "what is worn is listed, a taken find is named, and near ones are named" {
     let worn: [rules.Worn; 3] = [rules.Worn { no: 0, roll: 0 }, rules.Worn { no: 1, roll: 0 }, rules.Worn { no: 0, roll: 0 }]
-    assert worn_list(worn) == "Band: Ink Wake\n"
-    assert taken_line(1).starts_with("Ink Wake - ")
-    assert find_fact(1, 2) == 1 + 32 + 64 + 256
+    assert worn_list(worn) == "2 Band: Ink Wake\n"
+    assert taken_line(rules.GEAR_WORN, 1).starts_with("2 Ink Wake - Pearl: ")
+    assert find_fact(1, 2, 0) == 1 + 64 + 128 + 512
     let screen = Screen { vp: view_proj(1.6, 0.0, 0.0), width: 1600.0, height: 1000.0 }
     let ground: Vec<rules.Lying> = []
-    ground.push(rules.Lying { serial: 4, no: 7, roll: 2, x: rules.ARENA / 2 + 2000, y: rules.ARENA / 2, passed_over: false })
-    ground.push(rules.Lying { serial: 5, no: 2, roll: 0, x: rules.ARENA / 2 + 9000, y: rules.ARENA / 2, passed_over: false })
-    let said = name_labels(ground.view_of(), screen, 0.0, 0.0)
+    ground.push(rules.Lying { serial: 4, no: 7, roll: 2, x: rules.ARENA / 2 + 2000, y: rules.ARENA / 2, passed_over: false, dropped: false })
+    ground.push(rules.Lying { serial: 5, no: 2, roll: 0, x: rules.ARENA / 2 + 9000, y: rules.ARENA / 2, passed_over: false, dropped: false })
+    let said = name_labels(ground.view_of(), screen, 0.0, 0.0, 0, [])
     assert said.contains("Whetstone") && !said.contains("Twin Cut")
-    ground.push(rules.Lying { serial: 6, no: 9, roll: 6, x: rules.ARENA / 2 - 1000, y: rules.ARENA / 2, passed_over: false })
-    ground.push(rules.Lying { serial: 7, no: 10, roll: 20, x: rules.ARENA / 2 + 3000, y: rules.ARENA / 2, passed_over: false })
+    assert said.contains(" 0 0 Whetstone · Pebble\n")
+    ground.push(rules.Lying { serial: 6, no: 9, roll: 6, x: rules.ARENA / 2 - 1000, y: rules.ARENA / 2, passed_over: false, dropped: false })
+    ground.push(rules.Lying { serial: 7, no: 10, roll: 20, x: rules.ARENA / 2 + 3000, y: rules.ARENA / 2, passed_over: false, dropped: false })
     // Only the two nearest are named, so that names do not cover the fight.
-    let two = name_labels(ground.view_of(), screen, 0.0, 0.0)
+    let two = name_labels(ground.view_of(), screen, 0.0, 0.0, 0, [])
     assert two.contains("Reed Cord") && two.contains("Whetstone") && !two.contains("Old Hide")
-    let mid = project(screen.vp, metres(ground[0].x), 0.6, metres(ground[0].y))
+    let mid = project(screen.vp, metres(ground[0].x), 0.45, metres(ground[0].y))
     let spot = Spot { x: (mid.x + 1.0) * 800.0, y: (1.0 - mid.y) * 500.0 }
     assert find_at(ground.view_of(), screen, spot) == 4
 }
@@ -43,4 +44,36 @@ test "a game with loot records it, and the line of a click on a find says which"
     let o = rules.Order.to(1, 2)
     o.find = 7
     assert input_line(3, o).contains("\"find\":7")
+}
+
+test "pickup: each rank has its word, and the one E takes is marked and named" {
+    assert rank_word(rules.PEBBLE) == "Pebble" && rank_word(rules.SHELL) == "Shell" && rank_word(rules.PEARL) == "Pearl"
+    let screen = Screen { vp: view_proj(1.6, 0.0, 0.0), width: 1600.0, height: 1000.0 }
+    let ground: Vec<rules.Lying> = []
+    let middle = rules.ARENA / 2
+    ground.push(rules.Lying { serial: 1, no: 7, roll: 2, x: middle + 1000, y: middle, passed_over: false, dropped: false })
+    ground.push(rules.Lying { serial: 2, no: 3, roll: 0, x: middle - 2000, y: middle, passed_over: false, dropped: false })
+    ground.push(rules.Lying { serial: 3, no: 1, roll: 0, x: middle + 5500, y: middle, passed_over: false, dropped: false })
+    let said = name_labels(ground.view_of(), screen, 0.0, 0.0, 3, [])
+    assert said.contains(" 2 1 Ink Wake · Pearl\n") && said.contains("Whetstone · Pebble")
+    assert said.split("\n").len() <= 3 && !said.contains(" · Shell")
+}
+
+test "pickup: a press counts up to 48 pixels from the find" {
+    let screen = Screen { vp: view_proj(1.6, 0.0, 0.0), width: 1600.0, height: 1000.0 }
+    let ground: Vec<rules.Lying> = []
+    ground.push(rules.Lying { serial: 4, no: 7, roll: 2, x: rules.ARENA / 2, y: rules.ARENA / 2, passed_over: false, dropped: false })
+    let mid = project(screen.vp, 0.0, 0.45, 0.0)
+    let x = (mid.x + 1.0) * 800.0
+    let y = (1.0 - mid.y) * 500.0
+    assert find_at(ground.view_of(), screen, Spot { x: x + 47.0, y: y }) == 4
+    assert find_at(ground.view_of(), screen, Spot { x: x, y: y - 49.0 }) == 0
+}
+
+test "pickup: the fact of a find says who asked for it" {
+    assert find_fact(7, 1, 0) / 2048 == 0
+    assert find_fact(7, 1, 1) / 2048 == 1
+    assert find_fact(7, 3, 2) / 2048 == 2
+    assert find_fact(7, 5, 2) / 256 % 8 == 5
+    assert find_fact(17, 5, 2) % 32 == 17
 }

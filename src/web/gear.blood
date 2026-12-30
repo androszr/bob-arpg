@@ -1,0 +1,210 @@
+namespace game
+
+// What Bob wears (docs/look.md, "What he wears"): the outfit, the swords' drawings
+// on his 15 wide grid, and how shoes, armor, gloves and sword move him. The other
+// pieces are shapes laid over him (wear.blood). Picture only.
+
+/// The find worn in each place, 0 for none.
+@derive(Copy)
+pub struct Outfit {
+    pub sword: u32
+    pub armor: u32
+    pub gloves: u32
+    pub shoes: u32
+    pub charm: u32
+}
+
+pub fn Outfit.bare() -> Outfit {
+    Outfit { sword: 0, armor: 0, gloves: 0, shoes: 0, charm: 0 }
+}
+
+/// The outfit of what is worn, whatever set of places it was worn in.
+pub fn Outfit.of(worn: [rules.Worn]) -> Outfit {
+    let out = Outfit.bare()
+    for w in worn {
+        if w.no == 0 { continue }
+        let place = rules.gear_place(w.no)
+        if place == rules.SWORD {
+            out.sword = w.no
+        } else if place == rules.ARMOR {
+            out.armor = w.no
+        } else if place == rules.GLOVES {
+            out.gloves = w.no
+        } else if place == rules.SHOES {
+            out.shoes = w.no
+        } else {
+            out.charm = w.no
+        }
+    }
+    out
+}
+
+// Letters of the swords' drawings: `P` paper, `K` ink, `D` dark grey, `L` light
+// grey, `R` the rank's colour of the find, `.` nothing.
+priv fn letter(c: u8, no: u32) -> u32 {
+    if c == 'P' { return STEEL }
+    if c == 'K' { return OUTLINE }
+    if c == 'D' { return DARK }
+    if c == 'L' { return LIGHT }
+    if c == 'R' { return RANKS + rules.find_rank(no) }
+    BOB_COLOURS
+}
+
+// --- the swords --------------------------------------------------------------
+
+/// One pixel of a sword at rest, on his grid; rows above it are below 0.
+@derive(Copy)
+pub struct Cell {
+    pub row: i32
+    pub col: i32
+    pub colour: u32
+}
+
+/// A sword from its tip down to its guard, four pixels wide: the second stands in
+/// column 14 seen from the front.
+pub fn sword_rows(sword: u32) -> Vec<str> {
+    if sword == rules.WHETSTONE {
+        return ["..PP", ".PLP", ".PLP", ".PLP", ".PLP", ".PLP", ".PLP", ".PPP", ".RKK"]
+    }
+    if sword == rules.NICKED_EDGE {
+        return [".P..", ".PP.", ".PK.", ".PP.", ".PK.", ".PP.", ".PK.", ".P..", ".RK."]
+    }
+    if sword == rules.TWIN_CUT {
+        return [".P.P", ".P.P", ".P.P", ".P.P", ".P.P", ".P.P", ".P.P", ".P.P", ".PKP", ".KRK"]
+    }
+    if sword == rules.LONG_REED {
+        return [".P..", ".P..", ".PL.", ".P..", ".P..", ".PL.", ".P..", ".P..", ".PL.", ".P..", ".P..", ".RK."]
+    }
+    [".P..", ".P..", ".P..", ".P..", ".P..", ".P..", ".P..", ".K.."]
+}
+
+// The pixels of one row of a sword from column `col` on, the second letter at
+// `col`, and with `edged` ink beside them.
+priv fn row_cells(mut out: Vec<Cell>, sword: u32, line: str, row: i32, col: i32, edged: bool) {
+    let low: i32 = 100
+    let high: i32 = -100
+    for j in 0..4u64 {
+        let c = line.byte(j)
+        if c == '.' { continue }
+        let at = col + [-1i32, 0, 1, 2][j]
+        out.push(Cell { row: row, col: at, colour: letter(c, sword) })
+        if at < low { low = at }
+        if at > high { high = at }
+    }
+    if !edged || low > high { return }
+    out.push(Cell { row: row, col: low - 1, colour: OUTLINE })
+    out.push(Cell { row: row, col: high + 1, colour: OUTLINE })
+}
+
+/// The pixels of a sword at rest: upright beside him seen from the front,
+/// slanting over his shoulder from behind, both from the one drawing.
+pub fn sword_cells(sword: u32, back: bool) -> Vec<Cell> {
+    let rows = sword_rows(sword)
+    let out: Vec<Cell> = []
+    let long = rules.clamp_i32(rows.len().to_i64(), 0, 32)
+    if !back {
+        for i in 0..rows.len() {
+            row_cells(mut out, sword, rows[i], 8 - long + rules.clamp_i32(i.to_i64(), 0, 32), 14, false)
+        }
+        return out
+    }
+    // Slanting it shows two pixels longer, the lowest row of its blade repeated.
+    let blade = long - 1
+    for k in 1..(blade + 3) {
+        let from_guard = if k > 2 { k - 2 } else { 1 }
+        let at = (long - 1 - from_guard).to_u32().to_u64()
+        row_cells(mut out, sword, rows[at], 9 - k, 5 + k, k < blade + 2)
+    }
+    // The hilt: the guard, with the sword's own middle, and the grip.
+    let middle = letter(rows[rows.len() - 1].byte(1), sword)
+    out.push(Cell { row: 9, col: 3, colour: STEEL })
+    out.push(Cell { row: 9, col: 4, colour: middle })
+    out.push(Cell { row: 9, col: 5, colour: STEEL })
+    out.push(Cell { row: 9, col: 6, colour: OUTLINE })
+    out.push(Cell { row: 10, col: 2, colour: OUTLINE })
+    out.push(Cell { row: 10, col: 3, colour: OUTLINE })
+    out
+}
+
+/// How far the sword in his hand reaches from his grip, in metres: its tip stays
+/// within the reach of its own sweep.
+pub fn blade_long(sword: u32) -> f32 {
+    if sword == rules.WHETSTONE { return 1.35 }
+    if sword == rules.NICKED_EDGE { return 1.45 }
+    if sword == rules.TWIN_CUT { return 1.4 }
+    if sword == rules.LONG_REED { return 2.1 }
+    BLADE_LONG
+}
+
+/// How his shoes and armor move him (steps.blood): each number multiplies what
+/// bare Bob does, and none of it takes time: the hop's height and length, how
+/// deep he brakes, how far he leans and how high he dashes. `ball` folds him
+/// up in the middle of a dash. Picture only.
+@derive(Copy)
+pub struct Gait {
+    pub hop: f32
+    pub long: f32
+    pub brake: f32
+    pub lean: f32
+    pub dash: f32
+    pub ball: bool
+}
+
+pub fn Gait.bare() -> Gait {
+    Gait { hop: 1.0, long: 1.0, brake: 1.0, lean: 1.0, dash: 1.0, ball: false }
+}
+
+priv fn gait_piece(no: u32) -> Gait {
+    let out = Gait.bare()
+    if no == rules.REED_CORD {
+        return Gait { hop: 0.7, long: 1.2, brake: 1.0, lean: 1.2, dash: 0.8, ball: false }
+    }
+    if no == rules.SPRING_LEG {
+        return Gait { hop: 1.6, long: 1.0, brake: 0.9, lean: 0.9, dash: 1.0, ball: true }
+    }
+    if no == rules.INK_WAKE {
+        return Gait { hop: 0.45, long: 1.0, brake: 1.0, lean: 1.3, dash: 0.45, ball: false }
+    }
+    if no == rules.OLD_HIDE {
+        return Gait { hop: 0.9, long: 1.0, brake: 1.1, lean: 1.1, dash: 1.0, ball: false }
+    }
+    if no == rules.BEETLE_BACK {
+        return Gait { hop: 0.7, long: 1.0, brake: 1.35, lean: 1.4, dash: 0.85, ball: false }
+    }
+    if no == rules.EBB_MAIL {
+        return Gait { hop: 1.15, long: 1.0, brake: 0.8, lean: 0.85, dash: 1.0, ball: false }
+    }
+    out
+}
+
+/// Shoes times armor.
+pub fn gait_of(outfit: Outfit) -> Gait {
+    let a = gait_piece(outfit.shoes)
+    let b = gait_piece(outfit.armor)
+    Gait {
+        hop: a.hop * b.hop, long: a.long * b.long, brake: a.brake * b.brake, lean: a.lean * b.lean,
+        // Never above today's: he could not be followed (tools/check-steps.mjs).
+        dash: std.f32.min(1.0, a.dash * b.dash), ball: a.ball || b.ball,
+    }
+}
+
+/// How gloves and sword carry a strike through after it has landed
+/// (moves.blood): `follow` on body turn, squash and how far the blade runs on,
+/// and `lead` for a hand that goes on to where a next swing may begin.
+@derive(Copy)
+pub struct Grip {
+    pub follow: f32
+    pub lead: bool
+}
+
+pub fn Grip.bare() -> Grip {
+    Grip { follow: 1.0, lead: false }
+}
+
+pub fn grip_of(outfit: Outfit) -> Grip {
+    let whet = outfit.sword == rules.WHETSTONE
+    let fists = outfit.gloves == rules.STONE_FISTS
+    let follow: f32 = if whet && fists { 1.6 } else if whet || fists { 1.4 } else { 1.0 }
+    if outfit.sword == rules.TWIN_CUT { follow *= 0.8 }
+    Grip { follow: follow, lead: outfit.gloves == rules.REED_WRAPS || outfit.gloves == rules.WASP_HANDS }
+}

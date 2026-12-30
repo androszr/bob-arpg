@@ -1,0 +1,411 @@
+namespace rules
+
+// The backpack (docs/fight.md, "The backpack"): carrying, wearing, dropping and
+// no room. Worn, carried and lying finds are set by hand.
+
+priv fn bag_bench() -> World {
+    let w = start_swing(1)
+    loot_on(mut w)
+    bag_on(mut w)
+    w
+}
+
+priv fn bag_step(mut w: World, order: Order) {
+    let orders: Vec<Order> = []
+    orders.push(order)
+    step(mut w, orders)
+}
+
+priv fn bag_idle(mut w: World, ticks: u32) {
+    let none: Vec<Order> = []
+    for _ in 0..ticks {
+        step(mut w, none)
+    }
+}
+
+priv fn bag_change(what: u32, slot: u32) -> Order {
+    let o = Order.to(0, 0)
+    o.stay = true
+    o.bag = what
+    o.slot = slot
+    o
+}
+
+// A find lying dx, dy from Bob; answers its serial.
+priv fn bag_lay(mut w: World, no: u32, dx: i32, dy: i32) -> u32 {
+    let p = w.players[0]
+    lay(mut w, no, roll_low(no), p.x + dx, p.y + dy)
+}
+
+priv fn bag_ask(mut w: World, serial: u32) {
+    let o = Order.to(0, 0)
+    o.stay = true
+    o.take = serial
+    bag_step(mut w, o)
+}
+
+priv fn bag_fill(mut w: World, count: u64, no: u32) {
+    for _ in 0..count {
+        w.loot.bag.push(Worn { no: no, roll: roll_low(no) })
+    }
+}
+
+priv fn bag_said(w: World, kind: u32) -> u32 {
+    let n: u32 = 0
+    for e in w.events {
+        if e.kind == kind { n += 1 }
+    }
+    n
+}
+
+// Every find that is worn, carried or lying, sorted.
+priv fn bag_all(w: World) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for x in w.loot.worn {
+        if x.no != 0 { out.push(x.no) }
+    }
+    for x in w.loot.bag {
+        out.push(x.no)
+    }
+    for x in w.loot.ground {
+        out.push(x.no)
+    }
+    out.sort()
+    out
+}
+
+priv fn bag_same(a: [u32], b: [u32]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+test "bag: wearing a carried find puts the old one in its slot" {
+    let w = bag_bench()
+    wear(mut w, WHETSTONE, 2)
+    w.loot.bag.push(Worn { no: NICKED_EDGE, roll: 9 })
+    w.loot.bag.push(Worn { no: REED_CORD, roll: 7 })
+    bag_step(mut w, bag_change(BAG_WEAR, 0))
+    assert w.loot.worn[BLADE].no == NICKED_EDGE && w.loot.worn[BLADE].roll == 9
+    assert w.loot.bag.len() == 2 && w.loot.bag[0].no == WHETSTONE && w.loot.bag[0].roll == 2
+    assert w.loot.bag[1].no == REED_CORD
+}
+
+test "bag: wearing into an empty place closes the slot" {
+    let w = bag_bench()
+    w.loot.bag.push(Worn { no: REED_CORD, roll: 7 })
+    w.loot.bag.push(Worn { no: WHETSTONE, roll: 3 })
+    bag_step(mut w, bag_change(BAG_WEAR, 0))
+    assert w.loot.worn[BAND].no == REED_CORD
+    assert w.loot.bag.len() == 1 && w.loot.bag[0].no == WHETSTONE
+}
+
+test "bag: a carried find is dropped at his feet, and he leaves it" {
+    let w = bag_bench()
+    w.loot.bag.push(Worn { no: WHETSTONE, roll: 3 })
+    let p = w.players[0]
+    bag_step(mut w, bag_change(BAG_DROP, 0))
+    assert w.loot.bag.is_empty() && w.loot.ground.len() == 1
+    let f = w.loot.ground[0]
+    assert f.no == WHETSTONE && f.roll == 3 && f.passed_over && f.x == p.x && f.y == p.y
+    bag_idle(mut w, 120)
+    assert w.loot.ground.len() == 1 && w.loot.worn[BLADE].no == 0 && w.loot.bag.is_empty()
+}
+
+test "bag: a worn find is dropped and its place is empty" {
+    let w = bag_bench()
+    wear(mut w, WHETSTONE, 3)
+    bag_step(mut w, bag_change(BAG_DROP_WORN, 0))
+    assert w.loot.worn[BLADE].no == 0 && w.loot.ground.len() == 1 && w.loot.ground[0].passed_over
+    bag_idle(mut w, 30)
+    assert w.loot.worn[BLADE].no == 0
+}
+
+test "bag: a slot that does not exist does nothing" {
+    let w = bag_bench()
+    wear(mut w, WHETSTONE, 3)
+    w.loot.bag.push(Worn { no: REED_CORD, roll: 7 })
+    bag_step(mut w, bag_change(BAG_WEAR, 4))
+    bag_step(mut w, bag_change(BAG_DROP, 4))
+    bag_step(mut w, bag_change(BAG_DROP_WORN, 7))
+    bag_step(mut w, bag_change(BAG_DROP_WORN, 1))
+    bag_step(mut w, bag_change(9, 0))
+    assert w.loot.bag.len() == 1 && w.loot.worn[BLADE].no == WHETSTONE && w.loot.ground.is_empty()
+}
+
+test "bag: nothing changes while he is down" {
+    let w = bag_bench()
+    w.loot.bag.push(Worn { no: WHETSTONE, roll: 3 })
+    w.players[0].down = true
+    bag_step(mut w, bag_change(BAG_DROP, 0))
+    assert w.loot.bag.len() == 1 && w.loot.ground.is_empty()
+}
+
+test "bag: two changes in one tick run in their order" {
+    let w = bag_bench()
+    wear(mut w, WHETSTONE, 3)
+    w.loot.bag.push(Worn { no: NICKED_EDGE, roll: 9 })
+    let orders: Vec<Order> = []
+    orders.push(bag_change(BAG_WEAR, 0))
+    orders.push(bag_change(BAG_DROP, 0))
+    step(mut w, orders)
+    assert w.loot.worn[BLADE].no == NICKED_EDGE && w.loot.bag.is_empty()
+    assert w.loot.ground.len() == 1 && w.loot.ground[0].no == WHETSTONE
+}
+
+test "bag: an order for the backpack does not steer him" {
+    let w = bag_bench()
+    let go = Order.to(w.players[0].x + 5000, w.players[0].y)
+    go.held = true
+    bag_step(mut w, go)
+    let change = bag_change(BAG_WEAR, 0)
+    change.x = 0
+    change.stay = false
+    let goal = w.players[0].goal_x
+    bag_step(mut w, change)
+    assert w.players[0].goal_x == goal && w.players[0].held
+}
+
+test "bag: a better find is worn and the old one carried" {
+    let w = bag_bench()
+    wear(mut w, WHETSTONE, 3)
+    let _ = bag_lay(mut w, NICKED_EDGE, 1000, 0)
+    bag_idle(mut w, 1)
+    assert w.loot.worn[BLADE].no == NICKED_EDGE && w.loot.bag.len() == 1 && w.loot.bag[0].no == WHETSTONE
+    assert w.loot.ground.is_empty()
+}
+
+test "bag: a lower find asked for is carried, and the tongue leaves it" {
+    let w = bag_bench()
+    wear(mut w, NICKED_EDGE, 9)
+    let s = bag_lay(mut w, WHETSTONE, 1000, 0)
+    bag_idle(mut w, 5)
+    assert w.loot.ground.len() == 1 && w.loot.bag.is_empty()
+    bag_ask(mut w, s)
+    assert w.loot.bag.len() == 1 && w.loot.bag[0].no == WHETSTONE && w.loot.ground.is_empty()
+    assert w.loot.worn[BLADE].no == NICKED_EDGE
+}
+
+test "bag: full, a find for an empty place is still taken" {
+    let w = bag_bench()
+    bag_fill(mut w, MOST_CARRIED, DEEP_BREATH)
+    let _ = bag_lay(mut w, WHETSTONE, 1000, 0)
+    bag_idle(mut w, 1)
+    assert w.loot.worn[BLADE].no == WHETSTONE && w.loot.ground.is_empty() && w.loot.bag.len() == MOST_CARRIED
+}
+
+test "bag: full, a better find stays; asked for, it says so" {
+    let w = bag_bench()
+    wear(mut w, WHETSTONE, 3)
+    bag_fill(mut w, MOST_CARRIED, DEEP_BREATH)
+    let s = bag_lay(mut w, NICKED_EDGE, 1000, 0)
+    for _ in 0..5u32 {
+        bag_idle(mut w, 1)
+        assert bag_said(w, FULL) == 0
+    }
+    assert w.loot.ground.len() == 1 && w.loot.worn[BLADE].no == WHETSTONE
+    bag_ask(mut w, s)
+    assert bag_said(w, FULL) == 1
+    assert w.loot.ground.len() == 1 && !w.loot.ground[0].passed_over && w.loot.bag.len() == MOST_CARRIED
+}
+
+test "bag: full, a far press ends with the word and the find stays" {
+    let w = bag_bench()
+    wear(mut w, NICKED_EDGE, 9)
+    bag_fill(mut w, MOST_CARRIED, DEEP_BREATH)
+    let s = bag_lay(mut w, WHETSTONE, 8000, 0)
+    let at = w.loot.ground[0]
+    let o = Order.to(at.x, at.y)
+    o.find = s
+    o.take = s
+    bag_step(mut w, o)
+    assert w.loot.wanted == s
+    let told: u32 = 0
+    for _ in 0..240u32 {
+        bag_idle(mut w, 1)
+        told += bag_said(w, FULL)
+    }
+    assert told == 1 && w.loot.wanted == 0 && w.loot.ground.len() == 1 && w.loot.bag.len() == MOST_CARRIED
+}
+
+test "bag: a seventh find on the ground says which one went" {
+    let w = bag_bench()
+    for i in 0..6i32 {
+        let _ = bag_lay(mut w, OLD_HIDE, 8000, i * 100)
+    }
+    wear(mut w, WHETSTONE, 3)
+    bag_step(mut w, bag_change(BAG_DROP_WORN, 0))
+    assert bag_said(w, GONE) == 1 && w.loot.ground.len() == MOST_LYING
+    let passed: u32 = 0
+    for f in w.loot.ground {
+        if f.no == WHETSTONE && f.passed_over { passed += 1 }
+    }
+    assert passed == 1
+}
+
+test "bag: E after a drop takes the other find, not the dropped one" {
+    let w = bag_bench()
+    wear(mut w, NICKED_EDGE, 9)
+    bag_fill(mut w, MOST_CARRIED, DEEP_BREATH)
+    let other = bag_lay(mut w, WHETSTONE, 4500, 0)
+    assert nearest_find(w) == other
+    bag_step(mut w, bag_change(BAG_DROP, 0))
+    assert nearest_find(w) == other
+    bag_ask(mut w, other)
+    assert w.loot.bag.len() == MOST_CARRIED && nearest_find(w) != 0
+}
+
+test "bag: E takes the nearer of two passed over before a farther find" {
+    let w = bag_bench()
+    wear(mut w, NICKED_EDGE, 9)
+    let first = bag_lay(mut w, WHETSTONE, 3500, 0)
+    let second = bag_lay(mut w, WHETSTONE, 3600, 0)
+    let far = bag_lay(mut w, REED_CORD, 0, 5000)
+    wear(mut w, OLD_HIDE, 30)
+    assert nearest_find(w) == first
+    bag_ask(mut w, first)
+    assert w.loot.ground[0].serial == second && w.loot.ground[0].passed_over
+    assert nearest_find(w) == second && nearest_find(w) != far
+}
+
+test "bag: a find worn from the backpack is not replaced by one lying" {
+    let w = bag_bench()
+    wear(mut w, NICKED_EDGE, 9)
+    w.loot.bag.push(Worn { no: WHETSTONE, roll: 3 })
+    let _ = bag_lay(mut w, NICKED_EDGE, 1000, 0)
+    bag_step(mut w, bag_change(BAG_WEAR, 0))
+    bag_idle(mut w, 10)
+    assert w.loot.worn[BLADE].no == WHETSTONE && w.loot.bag.len() == 1 && w.loot.ground.len() == 1
+}
+
+test "bag: a place emptied by dropping is not refilled from what lies" {
+    let w = bag_bench()
+    wear(mut w, NICKED_EDGE, 9)
+    let _ = bag_lay(mut w, WHETSTONE, 1000, 0)
+    bag_step(mut w, bag_change(BAG_DROP_WORN, 0))
+    bag_idle(mut w, 10)
+    assert w.loot.worn[BLADE].no == 0 && w.loot.ground.len() == 2
+}
+
+test "bag: a dropped find is never the one pushed out by its own drop" {
+    let w = bag_bench()
+    for i in 0..6i32 {
+        let _ = bag_lay(mut w, INK_WAKE, 8000, i * 100)
+    }
+    wear(mut w, WHETSTONE, 3)
+    bag_step(mut w, bag_change(BAG_DROP_WORN, 0))
+    assert bag_said(w, GONE) == 1 && w.loot.ground.len() == MOST_LYING
+    assert w.loot.ground[MOST_LYING - 1].no == WHETSTONE && w.loot.ground[MOST_LYING - 1].dropped
+}
+
+test "bag: swapping Old Hide ten times gives no life" {
+    let w = bag_bench()
+    w.loot.bag.push(Worn { no: OLD_HIDE, roll: 30 })
+    bag_step(mut w, bag_change(BAG_WEAR, 0))
+    assert most_life(w) == HERO_LIFE + 30 && w.players[0].life == HERO_LIFE
+    w.players[0].life = 40
+    for _ in 0..10u32 {
+        bag_step(mut w, bag_change(BAG_DROP_WORN, 1))
+        bag_ask(mut w, w.loot.ground[0].serial)
+    }
+    assert w.loot.worn[BAND].no == OLD_HIDE && w.players[0].life == 40
+    w.players[0].life = HERO_LIFE + 30
+    bag_step(mut w, bag_change(BAG_DROP_WORN, 1))
+    assert w.players[0].life == HERO_LIFE
+}
+
+test "bag: a fall in the arena empties the backpack, in a dungeon it keeps it" {
+    let w = start_loot(1)
+    assert w.loot.bags
+    w.loot.bag.push(Worn { no: WHETSTONE, roll: 3 })
+    w.players[0].life = 0
+    w.players[0].down = true
+    bag_idle(mut w, RISE_AT + 1)
+    assert w.loot.bag.is_empty() && w.loot.bags
+    let d = start_dungeon_loot(1, 1)
+    assert d.loot.bags
+    d.loot.bag.push(Worn { no: WHETSTONE, roll: 3 })
+    d.players[0].life = 0
+    d.players[0].down = true
+    bag_idle(mut d, RISE_AT + 1)
+    assert d.loot.bag.len() == 1
+}
+
+test "bag: through every change worn, carried and lying stay the same finds" {
+    let w = bag_bench()
+    wear(mut w, WHETSTONE, 3)
+    w.loot.bag.push(Worn { no: NICKED_EDGE, roll: 9 })
+    w.loot.bag.push(Worn { no: REED_CORD, roll: 7 })
+    w.loot.bag.push(Worn { no: DEEP_BREATH, roll: 11 })
+    let want = bag_all(w)
+    let changes: [u32; 8] = [BAG_WEAR, BAG_WEAR, BAG_DROP, BAG_DROP_WORN, BAG_WEAR, BAG_DROP, BAG_DROP_WORN, BAG_WEAR]
+    let slots: [u32; 8] = [0, 2, 1, 0, 0, 0, 1, 5]
+    for i in 0..8u64 {
+        bag_step(mut w, bag_change(changes[i], slots[i]))
+        assert bag_same(bag_all(w).view_of(), want.view_of())
+    }
+}
+
+test "bag: rearrange goes over a list of six places" {
+    let w = bag_bench()
+    let none = Worn { no: 0, roll: 0 }
+    let worn: Vec<Worn> = []
+    for _ in 0..6u32 {
+        worn.push(none)
+    }
+    worn[5] = Worn { no: WHETSTONE, roll: 3 }
+    let bag: Vec<Worn> = []
+    let fell = rearrange(w.loot, mut worn, mut bag, BAG_DROP_WORN, 5)
+    assert fell.no == WHETSTONE && worn[5].no == 0
+}
+
+test "bag: a run without a backpack follows the older rule" {
+    let w = start_swing(1)
+    loot_on(mut w)
+    wear(mut w, WHETSTONE, 3)
+    let s = bag_lay(mut w, NICKED_EDGE, 1000, 0)
+    bag_ask(mut w, s)
+    assert w.loot.bag.is_empty() && w.loot.ground.len() == 1
+    bag_step(mut w, bag_change(BAG_DROP_WORN, 0))
+    assert w.loot.worn[BLADE].no == NICKED_EDGE
+}
+
+test "bag: the golden recording with a backpack reaches its answers" {
+    provide { std.sys.Host } {
+        let taken: [u32; 3] = [0; 3]
+        assert takes("replays/loot-4.json", mut taken)
+        assert taken[0] + taken[1] + taken[2] > MOST_CARRIED.to_u32()
+    }
+}
+
+// What a recording's ticks did: how often the backpack was full, and the most
+// it held.
+priv struct BagSeen {
+    full: u32
+    most: u64
+}
+
+priv fn bag_watch(path: str) -> BagSeen needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => Vec.new<u8>() }
+    let file = read(bytes) catch { ReplayError { .. } => Recording.empty() }
+    let world = begin(file) catch { ReplayError { .. } => start(0, 0) }
+    let orders: Vec<Order> = []
+    let next: u64 = 0
+    let seen = BagSeen { full: 0, most: 0 }
+    for tick in 0..file.ticks {
+        next = orders_at(file, tick, next, mut orders)
+        step(mut world, orders)
+        seen.full += bag_said(world, FULL)
+        if world.loot.bag.len() > seen.most { seen.most = world.loot.bag.len() }
+    }
+    seen
+}
+
+test "bag: that recording fills the backpack and is refused a find" {
+    provide { std.sys.Host } {
+        let seen = bag_watch("replays/loot-4.json")
+        assert seen.full >= 1 && seen.most == MOST_CARRIED
+    }
+}

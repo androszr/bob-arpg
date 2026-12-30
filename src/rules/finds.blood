@@ -1,16 +1,37 @@
 namespace rules
 
-// The twelve finds as data (docs/fight.md, "Finds"): a number that never changes
-// its meaning and is never used again, a rank, the place it is worn and, for six
-// of them, the range rolled when it drops.
+// The seventeen finds as data (docs/fight.md, "Finds"): a number that never
+// changes its meaning and is never used again, a rank, the place it is worn and,
+// for seven of them, the range rolled when it drops.
+//
+// A run has a set of places (`Loot.gear`): 0, of older recordings, has three
+// places and the first twelve finds; 1 has five places and all seventeen; 2 has
+// the same places and finds, and what some of them do in the fight is more.
 
 pub const PEBBLE: u32 = 0
 pub const SHELL: u32 = 1
 pub const PEARL: u32 = 2
 
+// The places of set 0.
 pub const BLADE: u64 = 0
 pub const BAND: u64 = 1
 pub const CHARM: u64 = 2
+/// How many places set 0 has, one find each; the list's length is the number
+/// of places everywhere else.
+pub const PLACES: u64 = 3
+
+// The places of set 1.
+pub const SWORD: u64 = 0
+pub const ARMOR: u64 = 1
+pub const GLOVES: u64 = 2
+pub const SHOES: u64 = 3
+pub const CHARM_PLACE: u64 = 4
+
+/// The set a run of today is made with, and the newest these rules know.
+pub const GEAR_WORN: u32 = 2
+pub const MOST_GEAR: u32 = 2
+/// The first set in which a sword and shoes change the fight (loot.blood).
+pub const GEAR_FELT: u32 = 2
 
 pub const INK_WAKE: u32 = 1
 pub const TWIN_CUT: u32 = 2
@@ -24,18 +45,45 @@ pub const REED_CORD: u32 = 9
 pub const OLD_HIDE: u32 = 10
 pub const DEEP_BREATH: u32 = 11
 pub const HIGH_WATER: u32 = 12
-pub const FINDS: u32 = 12
+pub const BEETLE_BACK: u32 = 13
+pub const EBB_MAIL: u32 = 14
+pub const REED_WRAPS: u32 = 15
+pub const STONE_FISTS: u32 = 16
+pub const WASP_HANDS: u32 = 17
+pub const FINDS: u32 = 17
+
+/// How many finds a set holds, numbered from 1.
+pub fn finds_of(gear: u32) -> u32 {
+    if gear == 0 { 12 } else { FINDS }
+}
+
+/// How many places a set has.
+pub fn places_of(gear: u32) -> u64 {
+    if gear == 0 { PLACES } else { 5 }
+}
 
 pub fn find_rank(no: u32) -> u32 {
-    if no == INK_WAKE || no == TWIN_CUT || no == ECHO_THROAT || no == UNDERTOW { return PEARL }
-    if no == LONG_REED || no == SPRING_LEG || no == NICKED_EDGE || no == HIGH_WATER { return SHELL }
+    if no == INK_WAKE || no == TWIN_CUT || no == ECHO_THROAT || no == UNDERTOW || no == EBB_MAIL
+        || no == WASP_HANDS { return PEARL }
+    if no == LONG_REED || no == SPRING_LEG || no == NICKED_EDGE || no == HIGH_WATER || no == BEETLE_BACK
+        || no == STONE_FISTS { return SHELL }
     PEBBLE
 }
 
+/// The place of a find in set 0.
 pub fn find_place(no: u32) -> u64 {
     if no == TWIN_CUT || no == LONG_REED || no == WHETSTONE || no == NICKED_EDGE { return BLADE }
     if no == INK_WAKE || no == SPRING_LEG || no == REED_CORD || no == OLD_HIDE { return BAND }
     CHARM
+}
+
+/// The place of a find in set 1.
+pub fn gear_place(no: u32) -> u64 {
+    if no == TWIN_CUT || no == LONG_REED || no == WHETSTONE || no == NICKED_EDGE { return SWORD }
+    if no == OLD_HIDE || no == BEETLE_BACK || no == EBB_MAIL { return ARMOR }
+    if no == REED_WRAPS || no == STONE_FISTS || no == WASP_HANDS { return GLOVES }
+    if no == INK_WAKE || no == SPRING_LEG || no == REED_CORD { return SHOES }
+    CHARM_PLACE
 }
 
 pub fn changes_move(no: u32) -> bool {
@@ -50,6 +98,7 @@ pub fn roll_low(no: u32) -> i32 {
     if no == OLD_HIDE { return 15 }
     if no == DEEP_BREATH { return 10 }
     if no == HIGH_WATER { return 30 }
+    if no == BEETLE_BACK { return 2 }
     0
 }
 
@@ -60,6 +109,7 @@ pub fn roll_high(no: u32) -> i32 {
     if no == OLD_HIDE { return 30 }
     if no == DEEP_BREATH { return 20 }
     if no == HIGH_WATER { return 60 }
+    if no == BEETLE_BACK { return 3 }
     0
 }
 
@@ -76,6 +126,11 @@ pub fn find_name(no: u32) -> str {
     if no == OLD_HIDE { return "Old Hide" }
     if no == DEEP_BREATH { return "Deep Breath" }
     if no == HIGH_WATER { return "High Water" }
+    if no == BEETLE_BACK { return "Beetle Back" }
+    if no == EBB_MAIL { return "Ebb Mail" }
+    if no == REED_WRAPS { return "Reed Wraps" }
+    if no == STONE_FISTS { return "Stone Fists" }
+    if no == WASP_HANDS { return "Wasp Hands" }
     ""
 }
 
@@ -93,12 +148,39 @@ pub fn find_line(no: u32) -> str {
     if no == OLD_HIDE { return "more life" }
     if no == DEEP_BREATH { return "your flare is ready sooner" }
     if no == HIGH_WATER { return "falls fill your tide faster" }
+    if no == BEETLE_BACK { return "blows hurt you less" }
+    if no == EBB_MAIL { return "each fall gives back more life" }
+    if no == REED_WRAPS { return "you strike a little faster" }
+    if no == STONE_FISTS { return "heavy hits are heavier" }
+    if no == WASP_HANDS { return "you strike fast and run on" }
     ""
 }
 
-/// The place's name.
+/// The same line in a set: from set 2 five finds do more.
+pub fn find_line_in(gear: u32, no: u32) -> str {
+    if gear >= GEAR_FELT {
+        if no == WHETSTONE { return "your sweep hits and pushes harder" }
+        if no == NICKED_EDGE { return "more heavy hits and longer stuns" }
+        if no == TWIN_CUT { return "wider sweeps, every third goes all round" }
+        if no == SPRING_LEG { return "a longer dash; through three, dash again" }
+        if no == INK_WAKE { return "your dash leaves cutting ink, ready sooner" }
+    }
+    find_line(no)
+}
+
+/// The place's name in set 0.
 pub fn place_name(place: u64) -> str {
     if place == BLADE { return "Blade" }
     if place == BAND { return "Band" }
+    "Charm"
+}
+
+/// The place's name in a set.
+pub fn place_name_in(gear: u32, place: u64) -> str {
+    if gear == 0 { return place_name(place) }
+    if place == SWORD { return "Sword" }
+    if place == ARMOR { return "Armor" }
+    if place == GLOVES { return "Gloves" }
+    if place == SHOES { return "Shoes" }
     "Charm"
 }

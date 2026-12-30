@@ -16,7 +16,10 @@ pub const RECORD_TICKS: u32 = 108000
 
 pub fn head_line(seed: u64, scene: str, loot: bool) -> str {
     let out = "\"format\":1,\"name\":\"live\",\"scene\":\"$scene\",\"content\":\"${rules.MOVE_CONTENT}\",\"seed\":\"$seed\",\"bodies\":0"
-    if loot { out.push(",\"loot\":true") }
+    if loot {
+        out.push(",\"loot\":true,\"bag\":true,\"gear\":")
+        std.text.push_u64(mut out, rules.GEAR_WORN.to_u64())
+    }
     out
 }
 
@@ -42,6 +45,24 @@ pub fn input_line(tick: u32, o: rules.Order) -> str {
     if o.find != 0 {
         out.push(",\"find\":")
         std.text.push_u64(mut out, o.find.to_u64())
+    }
+    if o.take != 0 {
+        out.push(",\"take\":")
+        std.text.push_u64(mut out, o.take.to_u64())
+    }
+    if o.go_x != 0 || o.go_y != 0 {
+        out.push(",\"gx\":")
+        std.text.push_i64(mut out, o.go_x.to_i64())
+        out.push(",\"gy\":")
+        std.text.push_i64(mut out, o.go_y.to_i64())
+    }
+    if o.bag != 0 {
+        out.push(",\"bag\":")
+        std.text.push_u64(mut out, o.bag.to_u64())
+    }
+    if o.slot != 0 {
+        out.push(",\"slot\":")
+        std.text.push_u64(mut out, o.slot.to_u64())
     }
     if o.dash { out.push(",\"dash\":true") }
     if o.dash || o.flare || o.flare_held {

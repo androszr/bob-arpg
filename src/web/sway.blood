@@ -1,0 +1,104 @@
+namespace game
+
+// How what Bob wears trails him (docs/look.md, "What he wears"): a small spring
+// fed once a tick by where his picture draws him. All of it is picture only: it
+// reads a `Shown`, writes nothing back and draws no chance of the rules.
+
+// The farthest it trails, in metres: two thirds of one of his pixels.
+priv const SWAY_MOST: f32 = 0.1
+// The share of a change of speed that pushes, along the ground and in height.
+// Height pushes less, so that a steady run does not wobble.
+priv const SWAY_PUSH: f32 = 0.6
+priv const SWAY_PUSH_UP: f32 = 0.25
+// The spring: what pulls back, and what is left of the swing's speed each tick.
+priv const SWAY_PULL: f32 = 0.16
+priv const SWAY_KEEP: f32 = 0.74
+// Below this it is still.
+priv const SWAY_STILL: f32 = 0.002
+// Farther than this in one tick is not a movement: he stands elsewhere now.
+priv const LEAPT: f32 = 1.0
+// The point of him that is followed: this far before his middle, so that a turn
+// moves it, and this high, so that a squash does.
+priv const PROBE_OUT: f32 = 0.2
+priv const PROBE_UP: f32 = 0.8
+
+/// What the swing remembers from tick to tick.
+@derive(Copy)
+pub struct Sway {
+    // Ticks heard since it began anew: a speed needs two, a push three.
+    heard: u32
+    // Where he stood, the point followed and how it moved in the last tick.
+    x: f32
+    z: f32
+    point: [f32; 3]
+    went: [f32; 3]
+    // The swing now and a tick ago, and its speed.
+    swing: [f32; 3]
+    was: [f32; 3]
+    by: [f32; 3]
+}
+
+pub fn Sway.new() -> Sway {
+    Sway {
+        heard: 0, x: 0.0, z: 0.0, point: [0.0, 0.0, 0.0], went: [0.0, 0.0, 0.0], swing: [0.0, 0.0, 0.0],
+        was: [0.0, 0.0, 0.0], by: [0.0, 0.0, 0.0],
+    }
+}
+
+priv fn size_of(v: [f32; 3]) -> f32 {
+    std.f32.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+}
+
+/// Once after each tick, never once a picture, after the steps and the moves:
+/// `shown` is him as that tick leaves him. A fall (`down`) starts it anew at
+/// rest, as does a jump of more than a metre.
+pub fn Sway.hear(mut s: Sway, shown: Shown, down: bool) {
+    if down {
+        s = Sway.new()
+        return
+    }
+    let pose = shown.pose
+    let x = pose.x + shown.bend_x
+    let z = pose.z + shown.bend_z
+    let dx = x - s.x
+    let dz = z - s.z
+    if s.heard > 0 && dx * dx + dz * dz > LEAPT * LEAPT { s = Sway.new() }
+    let way = YAW + pose.turn + if pose.back { std.f32.PI } else { 0.0 }
+    let point: [f32; 3] = [
+        x + PROBE_OUT * std.f32.sin(way), pose.height + PROBE_UP * pose.tall - 0.3 * shown.fold,
+        z + PROBE_OUT * std.f32.cos(way),
+    ]
+    s.was = s.swing
+    let pushed: f32 = 0.0
+    for i in 0..3u64 {
+        let went = point[i] - s.point[i]
+        if s.heard >= 2 {
+            let change = went - s.went[i]
+            pushed = std.f32.max(pushed, std.f32.abs(change))
+            let share = if i == 1 { SWAY_PUSH_UP } else { SWAY_PUSH }
+            s.by[i] = (s.by[i] - change * share - s.swing[i] * SWAY_PULL) * SWAY_KEEP
+            s.swing[i] += s.by[i]
+        }
+        if s.heard >= 1 { s.went[i] = went }
+    }
+    s.x = x
+    s.z = z
+    s.point = point
+    if s.heard < 2 { s.heard += 1 }
+    let far = size_of(s.swing)
+    if far > SWAY_MOST {
+        for i in 0..3u64 { s.swing[i] *= SWAY_MOST / far }
+    }
+    if far < SWAY_STILL && size_of(s.by) < SWAY_STILL && pushed < SWAY_STILL {
+        s.swing = [0.0, 0.0, 0.0]
+        s.by = [0.0, 0.0, 0.0]
+    }
+}
+
+/// The swing in the picture `blend` of a tick after the last one, in metres of
+/// the ground's x, height and z.
+pub fn Sway.at(s: Sway, blend: f32) -> [f32; 3] {
+    let out: [f32; 3] = [0.0, 0.0, 0.0]
+    for i in 0..3u64 { out[i] = s.was[i] + (s.swing[i] - s.was[i]) * blend }
+    out
+}

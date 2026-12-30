@@ -1,4 +1,4 @@
-// The one event wrapper: track(event, props). It counts on this Mac only, in the
+// The one event wrapper: track(event, props). It counts only in the playing
 // browser's local storage, and holds no way to send anything anywhere.
 //
 // It is JavaScript, not Blood, because the project's catalogue check
@@ -25,7 +25,7 @@ const allowed = (value) => (typeof value === 'string' && value.length <= LONGEST
   || (typeof value === 'number' && Number.isFinite(value))
   || typeof value === 'boolean';
 
-// The day on this Mac, as YYYY-MM-DD.
+// The day where the game is played, as YYYY-MM-DD.
 function dayOf(date) {
   const two = (n) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;

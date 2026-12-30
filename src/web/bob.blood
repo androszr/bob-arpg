@@ -18,11 +18,17 @@ priv const BELLY: u32 = 1
 priv const CHEEK: u32 = 2
 priv const EYE: u32 = 3
 priv const PUPIL: u32 = 4
-priv const STEEL: u32 = 5
-priv const OUTLINE: u32 = 6
+pub const STEEL: u32 = 5
+pub const OUTLINE: u32 = 6
 /// His tongue, only while it is out.
 pub const TONGUE: u32 = 7
-pub const BOB_COLOURS: u32 = 8
+/// What he wears: two greys, and the three ranks' colours from RANKS on.
+pub const DARK: u32 = 8
+pub const LIGHT: u32 = 9
+pub const RANKS: u32 = 10
+/// Paper on cloth: lit and shaded, where the sword's paper stays flat.
+pub const PALE: u32 = 13
+pub const BOB_COLOURS: u32 = 14
 
 /// `g` body, `b` belly, `s` cheek or back line, `e` eye, `K` ink, `P` the
 /// sword's paper, `.` nothing. Column 14 above the arm is the sword at rest.
@@ -73,11 +79,13 @@ priv fn rgb(r: u32, g: u32, b: u32) -> Rgb {
     Rgb { r: r.to_f32() / 255.0, g: g.to_f32() / 255.0, b: b.to_f32() / 255.0 }
 }
 
-// Shade never takes a colour below three quarters of its brightness.
+// Shade never takes a colour of his own below three quarters of its brightness.
 priv const SHADE: f32 = 0.89
+// What he wears is half as bright on its sides, so that its thickness shows.
+priv const WORN_SHADE: f32 = 0.5
 
-/// Colour `i` of his (body, belly, cheek, eye, pupil, sword paper, outline, tongue), in
-/// full light or in shade.
+/// Colour `i` of his (body, belly, cheek, eye, pupil, sword paper, outline,
+/// tongue, then what he wears), in full light or in shade.
 pub fn bob_colour(i: u32, shaded: bool) -> Rgb {
     let c = if i == BODY {
         rgb(46, 125, 58)
@@ -93,9 +101,22 @@ pub fn bob_colour(i: u32, shaded: bool) -> Rgb {
         Rgb { r: PAPER, g: PAPER, b: PAPER }
     } else if i == TONGUE {
         rgb(232, 122, 156)
+    } else if i == DARK {
+        Rgb { r: GREY_DARK, g: GREY_DARK, b: GREY_DARK }
+    } else if i == LIGHT {
+        Rgb { r: GREY_LIGHT, g: GREY_LIGHT, b: GREY_LIGHT }
+    } else if i == RANKS {
+        Rgb { r: PEBBLE_COLOUR[0], g: PEBBLE_COLOUR[1], b: PEBBLE_COLOUR[2] }
+    } else if i == RANKS + 1 {
+        Rgb { r: SHELL_COLOUR[0], g: SHELL_COLOUR[1], b: SHELL_COLOUR[2] }
+    } else if i == RANKS + 2 {
+        Rgb { r: PEARL_COLOUR[0], g: PEARL_COLOUR[1], b: PEARL_COLOUR[2] }
+    } else if i == PALE {
+        Rgb { r: PAPER, g: PAPER, b: PAPER }
     } else {
         Rgb { r: INK, g: INK, b: INK }
     }
+    if shaded && i >= DARK { return Rgb { r: c.r * WORN_SHADE, g: c.g * WORN_SHADE, b: c.b * WORN_SHADE } }
     if !shaded || i > EYE { return c }
     Rgb { r: c.r * SHADE, g: c.g * SHADE, b: c.b * SHADE }
 }
@@ -108,7 +129,11 @@ priv fn amount(v: f32) -> f32 {
 
 /// The colour as the amounts the scene is drawn in.
 pub fn bob_amounts(i: u32, shaded: bool) -> Rgb {
-    let c = bob_colour(i, shaded)
+    colour_amounts(bob_colour(i, shaded))
+}
+
+/// Any colour as the amounts the scene is drawn in.
+pub fn colour_amounts(c: Rgb) -> Rgb {
     Rgb { r: amount(c.r), g: amount(c.g), b: amount(c.b) }
 }
 
@@ -122,9 +147,9 @@ priv fn is_sword(rows: [str], back: bool, row: u64, col: u64) -> bool {
     col == 14 && row < 8 && p != '.'
 }
 
-// The colour a body pixel has, or BOB_COLOURS for none. Where the back picture
-// has the sword over him, the body carries on underneath.
-priv fn body_colour(rows: [str], back: bool, row: u64, col: u64) -> u32 {
+// The colour a body pixel has without anything worn, or BOB_COLOURS for none.
+// Where the back picture has the sword over him, the body carries on underneath.
+priv fn bare_colour(rows: [str], back: bool, row: u64, col: u64) -> u32 {
     let p = pixel_at(rows, row, col)
     if is_sword(rows, back, row, col) {
         let front = FRONT[row].byte(col)
@@ -139,10 +164,32 @@ priv fn body_colour(rows: [str], back: bool, row: u64, col: u64) -> u32 {
     BOB_COLOURS
 }
 
+/// Where column `col` of his grid stands, in metres.
+pub fn grid_x(col: f32) -> f32 {
+    (col - MIDDLE) * PIXEL
+}
+
+/// How high line `line` of his grid lies, in metres.
+pub fn grid_y(line: f32) -> f32 {
+    (FLOOR - line) * PIXEL
+}
+
+/// The material of his own body at (row, col) of his picture, whatever he
+/// wears; BOB_COLOURS for none.
+pub fn body_colour(back: bool, row: u64, col: u64) -> u32 {
+    bare_colour(grid(back), back, row, col)
+}
+
+// The same from whole numbers that may lie outside the grid.
+priv fn body_at(back: bool, row: i32, col: i32) -> u32 {
+    if row < 0 || row >= 15 || col < 0 || col >= 15 { return BOB_COLOURS }
+    body_colour(back, row.to_u32().to_u64(), col.to_u32().to_u64())
+}
+
 // The pixel at (row, col) as a box from depth z0 to z1, grown by `grow`.
-priv fn block(mut m: Mesh, row: u64, col: u64, z0: f32, z1: f32, grow: f32, colour: u32) {
-    let x = (col.to_f32() - MIDDLE) * PIXEL
-    let y = (FLOOR - row.to_f32() - 1.0) * PIXEL
+priv fn block(mut m: Mesh, row: i32, col: i32, z0: f32, z1: f32, grow: f32, colour: u32) {
+    let x = grid_x(col.to_f32())
+    let y = grid_y(row.to_f32() + 1.0)
     slab(mut m, x - grow, y - grow, z0, x + PIXEL + grow, y + PIXEL + grow, z1, KIND_BOB + colour.to_f32())
 }
 
@@ -150,54 +197,88 @@ priv fn grid(back: bool) -> [str; 15] {
     if back { BACK } else { FRONT }
 }
 
-/// His body seen from the front or from behind, with an ink edge behind it.
-pub fn bob_body(back: bool) -> Mesh {
-    let rows = grid(back)
+// How far a pixel of his body stands forward: his eyes a little more.
+priv fn front_of(colour: u32) -> f32 {
+    if colour == EYE || colour == PUPIL { HALF_DEPTH + 0.04 } else { HALF_DEPTH }
+}
+
+// Whether the side of a pixel toward the one at (row, col) can be seen: not
+// where that one is there and stands as far forward.
+priv fn side_shows(back: bool, row: i32, col: i32, front: f32) -> bool {
+    let next = body_at(back, row, col)
+    next == BOB_COLOURS || front_of(next) != front
+}
+
+/// His body seen from the front or from behind, with an ink edge behind it and
+/// what he wears laid over it. Sides between two pixels of one depth are left
+/// out, and so is the ink behind a pixel with neighbours on every side.
+pub fn bob_body(back: bool, outfit: Outfit) -> Mesh {
     let m = Mesh.empty()
-    for row in 0..15u64 {
-        for col in 0..15u64 {
-            let colour = body_colour(rows, back, row, col)
+    for row in 0i32..15 {
+        for col in 0i32..15 {
+            let colour = body_at(back, row, col)
             if colour == BOB_COLOURS { continue }
-            // His eyes stand out a little.
-            let front = if colour == EYE || colour == PUPIL { HALF_DEPTH + 0.04 } else { HALF_DEPTH }
-            block(mut m, row, col, -HALF_DEPTH, front, 0.0, colour)
-            block(mut m, row, col, -HALF_DEPTH - 0.03, -HALF_DEPTH - 0.01, PIXEL / 3.0, OUTLINE)
+            let front = front_of(colour)
+            let sides = Sides {
+                left: side_shows(back, row, col - 1, front),
+                right: side_shows(back, row, col + 1, front),
+                below: side_shows(back, row + 1, col, front),
+                above: side_shows(back, row - 1, col, front),
+            }
+            open_slab(
+                mut m, grid_x(col.to_f32()), grid_y(row.to_f32() + 1.0), -HALF_DEPTH, grid_x(col.to_f32() + 1.0),
+                grid_y(row.to_f32()), front, KIND_BOB + colour.to_f32(), sides,
+            )
+            if body_at(back, row - 1, col) == BOB_COLOURS || body_at(back, row + 1, col) == BOB_COLOURS
+                || body_at(back, row, col - 1) == BOB_COLOURS || body_at(back, row, col + 1) == BOB_COLOURS {
+                block(mut m, row, col, -HALF_DEPTH - 0.03, -HALF_DEPTH - 0.01, PIXEL / 3.0, OUTLINE)
+            }
         }
     }
+    add_pieces(mut m, outfit, back)
     m
 }
 
-// Whether (row, col) belongs to the shape asked for: his body, without the
-// sword, or the sword alone.
-priv fn filled(rows: [str], back: bool, sword: bool, row: u64, col: u64) -> bool {
-    if sword { return is_sword(rows, back, row, col) }
-    body_colour(rows, back, row, col) != BOB_COLOURS
+// Whether his bare body, or with `sword` the sword alone, has a pixel at
+// (row, col).
+priv fn filled(back: bool, sword: bool, cells: [Cell], row: i32, col: i32) -> bool {
+    if sword {
+        for cell in cells {
+            if cell.row == row && cell.col == col { return true }
+        }
+        return false
+    }
+    body_at(back, row, col) != BOB_COLOURS
 }
 
 // Thin green strips just outside one of the two shapes. The sword's edge is left
 // out where it lies against him.
-priv fn outline_of(back: bool, sword: bool) -> Mesh {
-    let rows = grid(back)
+priv fn outline_of(back: bool, sword: bool, outfit: Outfit) -> Mesh {
+    let cells: Vec<Cell> = if sword { sword_cells(outfit.sword, back) } else { [] }
     let m = Mesh.empty()
     let thick = PIXEL * 0.35
-    let z0 = HALF_DEPTH + 0.05
-    let z1 = HALF_DEPTH + 0.06
+    // The edge of the sword over his shoulder goes where the sword goes.
+    let near = if sword && back { sword_forward(outfit) } else { 0.0 }
+    let rise = rise_of(near)
+    let z0 = HALF_DEPTH + 0.05 + near
+    let z1 = HALF_DEPTH + 0.06 + near
     let kind = KIND_BOB + BODY.to_f32()
-    for row in 0..15u64 {
-        for col in 0..15u64 {
-            if !filled(rows, back, sword, row, col) { continue }
-            let x = (col.to_f32() - MIDDLE) * PIXEL
-            let y = (FLOOR - row.to_f32() - 1.0) * PIXEL
-            if row == 0 || open_at(rows, back, sword, row - 1, col) {
+    // A long sword reaches above his grid and past its side.
+    for row in -8i32..15 {
+        for col in 0i32..20 {
+            if !filled(back, sword, cells.view_of(), row, col) { continue }
+            let x = grid_x(col.to_f32())
+            let y = grid_y(row.to_f32() + 1.0) + rise
+            if open_at(back, sword, cells.view_of(), row - 1, col) {
                 slab(mut m, x, y + PIXEL, z0, x + PIXEL, y + PIXEL + thick, z1, kind)
             }
-            if row == 14 || open_at(rows, back, sword, row + 1, col) {
+            if open_at(back, sword, cells.view_of(), row + 1, col) {
                 slab(mut m, x, y - thick, z0, x + PIXEL, y, z1, kind)
             }
-            if col == 0 || open_at(rows, back, sword, row, col - 1) {
+            if open_at(back, sword, cells.view_of(), row, col - 1) {
                 slab(mut m, x - thick, y, z0, x, y + PIXEL, z1, kind)
             }
-            if col == 14 || open_at(rows, back, sword, row, col + 1) {
+            if open_at(back, sword, cells.view_of(), row, col + 1) {
                 slab(mut m, x + PIXEL, y, z0, x + PIXEL + thick, y + PIXEL, z1, kind)
             }
         }
@@ -205,48 +286,235 @@ priv fn outline_of(back: bool, sword: bool) -> Mesh {
     m
 }
 
-// Whether the shape's edge runs along its side toward (row, col).
-priv fn open_at(rows: [str], back: bool, sword: bool, row: u64, col: u64) -> bool {
-    if filled(rows, back, sword, row, col) { return false }
-    !sword || !filled(rows, back, false, row, col)
+// Whether the shape's edge runs along its side toward (row, col). The sword's
+// edge is worked out against his bare body.
+priv fn open_at(back: bool, sword: bool, cells: [Cell], row: i32, col: i32) -> bool {
+    if filled(back, sword, cells, row, col) { return false }
+    !sword || !filled(back, false, cells, row, col)
 }
 
-/// The edge of his body, feet included, to be drawn over whatever stands in
-/// front of him.
-pub fn bob_outline(back: bool) -> Mesh {
-    outline_of(back, false)
+// The dressed edge is walked in steps of a third of a pixel, over lines 0 to 16
+// and columns -3 to 18.
+priv const STEPS: i32 = 3
+priv const DOWN: i32 = 51
+priv const ACROSS: i32 = 63
+priv const LEFTMOST: i32 = -9
+// A cell of that walk: nothing, his own body, or a piece.
+priv const NOTHING: u8 = 0
+priv const HIS: u8 = 1
+priv const WORN: u8 = 2
+
+priv fn cell_of(cells: [u8], row: i32, col: i32) -> u8 {
+    if row < 0 || row >= DOWN || col < 0 || col >= ACROSS { return NOTHING }
+    cells[(row * ACROSS + col).to_u32().to_u64()]
+}
+
+// The depth the dressed edge is drawn at.
+priv const EDGE_DEPTH: f32 = 0.21
+
+// Whether piece `p` holds a cell at `line` instead of `had`: it swings less, or
+// as much and is inked where `had` is a mark, whose few lines the edge would
+// otherwise follow.
+priv fn holds_over(p: Piece, had: Piece, line: f32) -> bool {
+    let (own, other) = (share_at(p, line), share_at(had, line))
+    own < other || (own == other && p.edge && !had.edge)
+}
+
+// What his body and the pieces, their ink with them, fill as seen from the edge's
+// depth. A cell a piece so
+// much as touches is its own, so that the edge lies outside the ink.
+priv fn silhouette(back: bool, all: [Piece], mut hangs: Vec<u8>) -> Vec<u8> {
+    let cells: Vec<u8> = []
+    for r in 0i32..DOWN {
+        for c in 0i32..ACROSS {
+            let col = c + LEFTMOST
+            let his = col >= 0 && body_at(back, r / STEPS, col / STEPS) != BOB_COLOURS
+            cells.push(if his { HIS } else { NOTHING })
+            hangs.push(0)
+        }
+    }
+    let each = STEPS.to_f32()
+    for n in 0..all.len() {
+        let p = all[n]
+        let cover = seen_cover(p, back, EDGE_DEPTH)
+        for r in 0i32..DOWN {
+            let top = r.to_f32() / each
+            if top + 1.0 / each <= cover.top + 0.02 || top >= cover.bottom - 0.02 { continue }
+            for c in 0i32..ACROSS {
+                let left = (c + LEFTMOST).to_f32() / each
+                if left + 1.0 / each <= cover.left + 0.02 || left >= cover.right - 0.02 { continue }
+                let at = (r * ACROSS + c).to_u32().to_u64()
+                // A cell of his own body keeps the edge with him. Where pieces
+                // lie over each other the one that swings least holds the edge.
+                let col = c + LEFTMOST
+                let his = col >= 0 && body_at(back, r / STEPS, col / STEPS) != BOB_COLOURS
+                let line = top + 0.5 / each
+                if !his && (cells[at] != WORN
+                    || (hangs[at] != 0 && holds_over(p, all[hangs[at].to_u64() - 1], line))) {
+                    hangs[at] = if p.loose > 0.0 { (n + 1).to_u32().to_u8() } else { 0 }
+                }
+                cells[at] = WORN
+            }
+        }
+    }
+    cells
+}
+
+// One plate of the dressed edge, hanging with the piece `with`, plus 1, or
+// with him for 0.
+priv fn edge_plate(mut m: Mesh, x0: f32, y0: f32, x1: f32, y1: f32, z: f32, kind: f32, all: [Piece], with: u8) {
+    if with == 0 {
+        plate(mut m, x0, y0, x1, y1, z, kind)
+    } else {
+        hung_plate(mut m, x0, y0, x1, y1, z, kind, all[with.to_u64() - 1])
+    }
+}
+
+// The strips of one side of every line (`lines` true: above or below, along the
+// columns) or of every column, joined where they run on into one plate. `toward`
+// is -1 or 1, the side looked at.
+priv fn strips(mut m: Mesh, cells: [u8], hangs: [u8], all: [Piece], lines: bool, toward: i32) {
+    let outer = if lines { DOWN } else { ACROSS }
+    let inner = if lines { ACROSS } else { DOWN }
+    let cell = PIXEL / STEPS.to_f32()
+    let z = EDGE_DEPTH
+    let kind = KIND_BOB + BODY.to_f32()
+    for a in 0i32..outer {
+        let from: i32 = 0
+        let run = NOTHING
+        // The piece, plus 1, the run swings with; 0 for none.
+        let with: u8 = 0
+        for b in 0i32..inner + 1 {
+            let row = if lines { a } else { b }
+            let col = if lines { b } else { a }
+            let own = cell_of(cells, row, col)
+            let beside = if lines { cell_of(cells, row + toward, col) } else { cell_of(cells, row, col + toward) }
+            let here = if beside == NOTHING { own } else { NOTHING }
+            let next: u8 = if here == NOTHING { 0 } else { hangs[(row * ACROSS + col).to_u32().to_u64()] }
+            if here == run && next == with { continue }
+            if run != NOTHING {
+                // Thinner along a piece than along his body.
+                let thick = if run == WORN { PIXEL * 0.2 } else { PIXEL * 0.35 }
+                if lines {
+                    let x0 = grid_x((from + LEFTMOST).to_f32() / STEPS.to_f32())
+                    let x1 = grid_x((b + LEFTMOST).to_f32() / STEPS.to_f32())
+                    let y = grid_y(a.to_f32() / STEPS.to_f32())
+                    if toward < 0 {
+                        edge_plate(mut m, x0, y, x1, y + thick, z, kind, all, with)
+                    } else {
+                        edge_plate(mut m, x0, y - cell - thick, x1, y - cell, z, kind, all, with)
+                    }
+                } else {
+                    let y1 = grid_y(from.to_f32() / STEPS.to_f32())
+                    let y0 = grid_y(b.to_f32() / STEPS.to_f32())
+                    let x = grid_x((a + LEFTMOST).to_f32() / STEPS.to_f32())
+                    if toward < 0 {
+                        edge_plate(mut m, x - thick, y0, x, y1, z, kind, all, with)
+                    } else {
+                        edge_plate(mut m, x + cell, y0, x + cell + thick, y1, z, kind, all, with)
+                    }
+                }
+            }
+            with = next
+            run = here
+            from = b
+        }
+    }
+}
+
+/// The edge of his body and of what he wears, to be drawn over whatever stands
+/// in front of him: unbroken all round, and outside every piece's ink. Bare, and
+/// from a side where nothing he wears shows, it is his own.
+pub fn bob_outline(back: bool, outfit: Outfit) -> Mesh {
+    let all = pieces(outfit, back)
+    if all.is_empty() { return outline_of(back, false, Outfit.bare()) }
+    let hangs: Vec<u8> = []
+    let cells = silhouette(back, all.view_of(), mut hangs)
+    let m = Mesh.empty()
+    for toward in [-1i32, 1] {
+        strips(mut m, cells.view_of(), hangs.view_of(), all.view_of(), true, toward)
+        strips(mut m, cells.view_of(), hangs.view_of(), all.view_of(), false, toward)
+    }
+    m
 }
 
 /// The edge of his sword at rest, drawn only when the sword is.
-pub fn sword_outline(back: bool) -> Mesh {
-    outline_of(back, true)
+pub fn sword_outline(back: bool, outfit: Outfit) -> Mesh {
+    outline_of(back, true, outfit)
+}
+
+// Whether a piece lies under a pixel of the sword over his shoulder.
+priv fn under_sword(p: Piece, cells: [Cell]) -> bool {
+    let cover = seen_cover(p, true, HALF_DEPTH)
+    for cell in cells {
+        let left = cell.col.to_f32()
+        let top = cell.row.to_f32()
+        if left < cover.right && left + 1.0 > cover.left && top < cover.bottom && top + 1.0 > cover.top { return true }
+    }
+    false
+}
+
+// How far the sword over his shoulder comes forward to lie over what he wears
+// under it, the armor or a glove: 0 with nothing there.
+priv fn sword_forward(outfit: Outfit) -> f32 {
+    let cells = sword_cells(outfit.sword, true)
+    let thick: f32 = 0.0
+    for p in pieces(outfit, true) {
+        if under_sword(p, cells.view_of()) { thick = std.f32.max(thick, p.z1) }
+    }
+    if thick == 0.0 { return 0.0 }
+    // Its ink reaches 0.03 behind it.
+    thick + 0.03 - HALF_DEPTH
+}
+
+// How far up a mesh goes as it comes `near` forward, along the way to the camera,
+// so that it stays where it was on the picture.
+priv fn rise_of(near: f32) -> f32 {
+    // He leans toward the camera, which leaves this much of its tilt.
+    let climb = PITCH - LEAN
+    near * std.f32.sin(climb) / std.f32.cos(climb)
 }
 
 /// His sword at rest: beside him seen from the front, over his shoulder from
-/// behind.
-pub fn bob_sword(back: bool) -> Mesh {
-    let rows = grid(back)
+/// behind, where it lies over what he wears. Its edge comes forward with it
+/// (sword_outline), so the two stay together however he turns.
+pub fn bob_sword(back: bool, outfit: Outfit) -> Mesh {
     let m = Mesh.empty()
-    for row in 0..15u64 {
-        for col in 0..15u64 {
-            if !is_sword(rows, back, row, col) { continue }
-            let colour = if pixel_at(rows, row, col) == 'P' { STEEL } else { OUTLINE }
-            block(mut m, row, col, HALF_DEPTH, HALF_DEPTH + 0.08, 0.0, colour)
-            if colour == STEEL {
-                block(mut m, row, col, HALF_DEPTH - 0.03, HALF_DEPTH - 0.01, PIXEL / 3.0, OUTLINE)
-            }
+    let near = if back { sword_forward(outfit) } else { 0.0 }
+    let rise = rise_of(near)
+    for cell in sword_cells(outfit.sword, back) {
+        let x = grid_x(cell.col.to_f32())
+        let y = grid_y(cell.row.to_f32() + 1.0) + rise
+        let front = HALF_DEPTH + near
+        slab(mut m, x, y, front, x + PIXEL, y + PIXEL, front + 0.08, KIND_BOB + cell.colour.to_f32())
+        if cell.colour != OUTLINE {
+            let grow = PIXEL / 3.0
+            slab(
+                mut m, x - grow, y - grow, front - 0.03, x + PIXEL + grow, y + PIXEL + grow, front - 0.01,
+                KIND_BOB + OUTLINE.to_f32(),
+            )
         }
     }
     m
 }
 
-/// The sword trailing behind him in a hop: it lies along -x of the way it faces.
-pub fn bob_trail() -> Mesh {
+/// His eyes shut: over each eye a lid of his cheek's green, round its sides
+/// too, with a bold line of ink along the bottom.
+pub fn bob_lids() -> Mesh {
     let m = Mesh.empty()
-    // It starts past his arm, so that the grip never shows through him.
-    slab(mut m, -2.15, 0.56, -0.05, -1.15, 0.70, 0.05, KIND_BOB + STEEL.to_f32())
-    slab(mut m, -2.18, 0.53, -0.04, -1.12, 0.73, 0.04, KIND_BOB + OUTLINE.to_f32())
-    slab(mut m, -1.15, 0.48, -0.10, -1.00, 0.78, 0.10, KIND_BOB + OUTLINE.to_f32())
+    // Each eye is 4 pixels wide and 3 high, from rows 5 to 7.
+    let over: f32 = 0.015
+    let low = (FLOOR - 8.0) * PIXEL - over
+    let high = (FLOOR - 5.0) * PIXEL + over
+    let back = HALF_DEPTH - 0.02
+    let front = HALF_DEPTH + 0.055
+    for col in [2.0f32, 9.0] {
+        let left = (col - MIDDLE) * PIXEL - over
+        let right = (col + 4.0 - MIDDLE) * PIXEL + over
+        slab(mut m, left, low, back, right, high, front, KIND_BOB + CHEEK.to_f32())
+        let line = low + 0.1 * PIXEL
+        slab(mut m, left, line, front, right, line + 0.8 * PIXEL, front + 0.012, KIND_BOB + OUTLINE.to_f32())
+    }
     m
 }
 
@@ -268,37 +536,4 @@ pub fn turn_offset(right: f32, moving: bool, back: bool) -> f32 {
     if !moving { return 0.0 }
     let turn = std.f32.clamp(right, -1.0, 1.0) * std.f32.PI / 4.0
     if back { -turn } else { turn }
-}
-
-/// The angle `t` of the way from `a` to `b` along the shorter way round.
-pub fn shortest(a: f32, b: f32, t: f32) -> f32 {
-    let d = b - a
-    if d > std.f32.PI { d -= std.f32.TAU }
-    if d < -std.f32.PI { d += std.f32.TAU }
-    a + d * t
-}
-
-/// A hop: how high he is and how tall he is drawn.
-@derive(Copy)
-pub struct Hop {
-    pub height: f32
-    pub tall: f32
-}
-
-/// `length` of ground a running hop covers, its height, and the dash's.
-pub const HOP_LENGTH: f32 = 2.25
-priv const HOP_HEIGHT: f32 = 0.3
-priv const DASH_HEIGHT: f32 = 1.3
-
-/// A running hop, `phase` 0 to 1 from landing to landing.
-pub fn run_hop(phase: f32) -> Hop {
-    let near_ground = std.f32.min(phase, 1.0 - phase)
-    let squash = std.f32.max(0.0, 1.0 - near_ground / 0.12)
-    Hop { height: HOP_HEIGHT * std.f32.sin(std.f32.PI * phase), tall: 1.0 - 0.14 * squash }
-}
-
-/// The one big hop of a dash, `part` 0 to 1 of it done.
-pub fn dash_hop(part: f32) -> Hop {
-    let p = std.f32.clamp(part, 0.0, 1.0)
-    Hop { height: DASH_HEIGHT * std.f32.sin(std.f32.PI * p), tall: 1.0 + 0.08 * std.f32.sin(std.f32.PI * p) }
 }

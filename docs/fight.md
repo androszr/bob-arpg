@@ -1,12 +1,12 @@
 # Fight: how Bob: Total Debug plays
 
-Written 29 December 2026. The later steps build and tune the fight from this file.
+Written 29 December 2026. The fight was built and tuned from this file.
 [`architecture.md`](architecture.md) wins where the two differ. This file decides
 when something happens and how long it lasts; [`look.md`](look.md) decides how it
 appears inside that time. Built so far: running, the dash, the sweep, the flare,
 the three bugs, falls and coming back, and the arena they are played in (step 09;
-champions are not built). `Move speed` is held by a test; the other figures of ours are not
-measured: they are starting targets. Desktop Chrome only; there is no mobile
+champions are not built). All four figures of ours are measured (step 13, below).
+Desktop Chrome only; there is no mobile
 behaviour.
 
 Time is counted in ticks, 60 a second. Places and distances are whole numbers in
@@ -20,30 +20,39 @@ for the other three. For `Move speed`, `Times faster` is ours over Diablo 2; for
 the three times it is Diablo 2 over ours. A target may be made faster; a factor is
 never lowered.
 
-| Measure | Unit | Diablo 2 | Ours | Times faster | Source |
-|---|---|---|---|---|---|
-| Move speed | metres a second | 5.49 | 9.0 | 1.64 | https://tommigustafsson.narod.ru/movementspeed.html |
-| Time between attacks | seconds | 0.60 | 0.25 | 2.40 | https://maxroll.gg/d2/resources/attack-speed |
-| Time to clear a pack | seconds | 6.6 | 3.0 | 2.20 | https://www.purediablo.com/items/hand-axe |
-| Death back to play | seconds | 2.22 | 1.0 | 2.22 | https://tommigustafsson.narod.ru/movementspeed.html |
+| Measure | Unit | Diablo 2 | Ours | Measured, before and after tuning | Times faster | Source |
+|---|---|---|---|---|---|---|
+| Move speed | metres a second | 5.49 | 9.0 | 9.02, 9.02 | 1.64 | https://tommigustafsson.narod.ru/movementspeed.html |
+| Time between attacks | seconds | 0.60 | 0.25 | 0.25, 0.25 | 2.40 | https://maxroll.gg/d2/resources/attack-speed |
+| Time to clear a pack | seconds | 6.6 | 3.0 | 2.30, 2.30 | 2.20 | https://www.purediablo.com/items/hand-axe |
+| Death back to play | seconds | 2.22 | 1.0 | 1.00, 1.00 | 2.22 | https://tommigustafsson.narod.ru/movementspeed.html |
 
 The last two Diablo 2 figures are worked out, not published. The link in their row
 holds published parts of the sum; all parts and the sums are in the next section.
 
-How ours are measured, each from a recording and never from the numbers in a
+How ours are measured: `bash tools/pace.sh` plays the rules with a scripted
+player that decides at most once every 150 ms of game time, carries no finds and
+presses only what a person can (`src/rules/pace_tests.blood`). It takes five fixed
+seeds, the first five dungeon numbers with a pack of twelve outside the hall (1,
+2, 3, 5 and 6), and reports the slowest of the five. Never from the numbers in a
 table:
 
-- **`Move speed`**, `replays/fight-run.json`, scene `run`: Bob runs straight, no
-  dash, no strike. Read: the distance covered from tick 60 to tick 180, divided
-  by 2 seconds.
-- **`Time between attacks`**, `replays/fight-swing.json`, scene `swing`: the sweep
-  is held for 5 seconds. Read: the mean ticks between the starts of two sweeps,
-  divided by 60.
-- **`Time to clear a pack`**, `replays/fight-pack.json`, scene `pack`: Bob attacks
-  twelve ants. Read: from the first hit on one of them to the twelfth fall.
-- **`Death back to play`**, `replays/fight-fall.json`, scene `fall`: Bob's life
-  reaches 0 while the left button is held. Read: from that tick to the first tick
-  he moves again.
+- **`Move speed`**, scene `run`: Bob runs straight, no dash, no strike. Read: the
+  distance covered from tick 60 to tick 180, divided by 2 seconds.
+- **`Time between attacks`**, scene `swing`: the sweep is held for 5 seconds.
+  Read: the mean ticks between the starts of two sweeps, divided by 60.
+- **`Time to clear a pack`**, a dungeon's own pack of twelve, alone in the
+  dungeon, Bob walking to it from the start lamp and using the sweep, the flare
+  and the dash. Read: from the first hit on one of them to the last fall. The
+  flare is ready when he arrives, and one flare fells every ant it reaches. The
+  five took 0 to 2.30 s.
+- **`Death back to play`**, a dungeon: Bob's life reaches 0 and the left button is
+  held. Read: from that tick to the first tick he moves again.
+
+No number of the game was changed: all four targets were met as built on
+29 December 2026, so before and after are the same. In Chrome on this Mac the
+same day, `bash tools/pace.sh --chrome` read 8.99 m a second on the real clock
+and 1.00 s from the last blow to the first movement.
 
 **Trial scenes.** A recording names its scene in a key, `scene`. A scene is the
 40 m square with no walls, no arriving packs, no champions, no finds, the tide
@@ -177,19 +186,33 @@ For orientation only; nothing is judged by it.
 
 ## Steering
 
-Click or hold to move. Every input goes to the next tick. Bob runs 154 a tick,
-9.0 m a second.
+Click or hold to move, or push with W, A, S and D. Every input goes to the next
+tick. Bob runs 154 a tick, 9.0 m a second.
 
 | Press | What happens | Details |
 |---|---|---|
 | Left click on ground | Bob runs there | full speed at once; he stops when what is left is one tick of movement or less |
 | Left held, begun on ground | Bob keeps running toward the pointer | the target follows the pointer; while an enemy is within sweep reach and in the arc toward the pointer, he sweeps toward it as he runs |
 | Left click or hold on an enemy | Bob sweeps it | out of reach he runs into reach first, then stands and sweeps facing that enemy, wherever the pointer is; held, he keeps to it, then takes the nearest to the pointer, on any side of him |
-| Left click on a find | Bob runs to it and takes it | swaps it with the worn find of that place |
+| E | Bob takes the nearest find within 6 m that no wall hides | at once, where he is: running, sweeping, the flare, the dash and a chase go on; once a press |
+| Left click on a find within 6 m | the same as E, for that find | the click does not take the steering from the keys; held for 0.2 s it steers like any held press; an enemy under it wins, and with Shift he strikes |
+| Left click on a find farther off | Bob runs to it and takes it | swaps it with the worn find of that place, which lies down where the new one lay |
 | Shift held with left | Bob sweeps toward the pointer where he stands | he does not walk |
 | Right button | the flare | centred on Bob; he turns to the pointer; held, it goes again when ready |
-| Space | dash toward the pointer | always the full length; with the pointer on Bob, the way he faces |
+| Space | dash the way the movement keys push, or with none, toward the pointer | always the full length; with the pointer on Bob, the way he faces |
+| W, A, S, D | Bob runs up, left, down or right on the screen | two give a slant at the same speed; opposite keys cancel; he stops on the next tick after letting go; no way is found round a wall, he slides along it |
+| 1 | the same as Shift with the left button | while a movement key is held he keeps running and sweeps toward the pointer |
+| 2 | the same as the right button | the flare |
 
+- **Keys or mouse:** the one used last to move him decides where he goes.
+  Pressing a movement key takes over from the mouse; pressing the left button
+  takes over from the keys. What was overruled stays so until pressed again.
+  Space is the one exception: it dashes the way of the movement keys still down,
+  and they steer again from there.
+  Command, Control, Option, leaving the window and hiding the tab let go of every
+  key.
+- **Before the pointer was ever seen,** 1 and 2 aim 8 m ahead: the way the keys
+  push, else the way he faces.
 - **With the pointer on Bob** (within his radius), a sweep from held ground or
   Shift faces the way he last faced.
 - **While sweeping** Bob runs at half speed for the first 10 ticks of each sweep
@@ -432,24 +455,32 @@ Choices made while building step 12 (each cheap to change):
 ## Finds
 
 Three ranks with our own names: **Pebble** (lowest), **Shell** (middle),
-**Pearl** (highest). Bob has three places to wear them: **Blade**, **Band** and
-**Charm**. Twelve finds, six of which change a move. A range is rolled once, when
-the find drops.
+**Pearl** (highest). Bob has five places to wear them: **Sword**, **Armor**,
+**Gloves**, **Shoes** and **Charm**. Seventeen finds, six of which change a move.
+A range is rolled once, when the find drops.
 
 | No | Find | Rank | Place | What it does | Changes a move |
 |---|---|---|---|---|---|
-| 1 | Ink Wake | Pearl | Band | A dash leaves a line that strikes each enemy touching it in the next 30 ticks once for 10 to 14. | yes |
-| 2 | Twin Cut | Pearl | Blade | Every third sweep strikes all the way round. | yes |
-| 3 | Long Reed | Shell | Blade | The sweep reaches 1.2 m farther and is 120 degrees wide. | yes |
+| 1 | Ink Wake | Pearl | Shoes | A dash leaves a line that strikes each enemy touching it in the next 30 ticks once for 10 to 14. From set 2 the next dash is ready after 20 ticks, not 25. | yes |
+| 2 | Twin Cut | Pearl | Sword | Every third sweep strikes all the way round. From set 2 the others are 240 degrees wide, not 200. | yes |
+| 3 | Long Reed | Shell | Sword | The sweep reaches 1.2 m farther and is 120 degrees wide. | yes |
 | 4 | Echo Throat | Pearl | Charm | The flare sounds again 30 ticks later with half its damage. | yes |
-| 5 | Spring Leg | Shell | Band | A dash that passes through 3 or more enemies is ready again as it ends, but not twice in a row. | yes |
+| 5 | Spring Leg | Shell | Shoes | A dash that passes through 3 or more enemies is ready again as it ends, but not twice in a row. From set 2 its dash goes 15 in 100 farther (860 units a tick, not 748). | yes |
 | 6 | Undertow | Pearl | Charm | The flare pulls enemies 2.0 m toward Bob instead of pushing them away. | yes |
-| 7 | Whetstone | Pebble | Blade | Adds 2 to 4 to sweep damage. | no |
-| 8 | Nicked Edge | Shell | Blade | Adds 8 to 12 in 100 to the chance of a heavy hit. | no |
-| 9 | Reed Cord | Pebble | Band | Adds 6 to 10% run speed. | no |
-| 10 | Old Hide | Pebble | Band | Adds 15 to 30 to most life. | no |
+| 7 | Whetstone | Pebble | Sword | Adds 2 to 4 to sweep damage. From set 2 a sweep pushes 0.7 m, not 0.35 m; a beetle takes 40 in 100 of it. | no |
+| 8 | Nicked Edge | Shell | Sword | Adds 8 to 12 in 100 to the chance of a heavy hit. From set 2 a bug its sweep strikes stands for 10 ticks, not 5; its white flash stays 5. | no |
+| 9 | Reed Cord | Pebble | Shoes | Adds 6 to 10% run speed. | no |
+| 10 | Old Hide | Pebble | Armor | Adds 15 to 30 to most life. | no |
 | 11 | Deep Breath | Pebble | Charm | Takes 10 to 20% off the flare's wait. | no |
 | 12 | High Water | Shell | Charm | Adds 30 to 60% to the tide that falls give. | no |
+| 13 | Beetle Back | Shell | Armor | Takes 2 to 3 off each blow; at least 1 stays. | no |
+| 14 | Ebb Mail | Pearl | Armor | A fall gives back 3 life, not 1, up to the most. | no |
+| 15 | Reed Wraps | Pebble | Gloves | 14 ticks from sweep to sweep, not 15. | no |
+| 16 | Stone Fists | Shell | Gloves | A heavy hit counts 3 times, not 2. | no |
+| 17 | Wasp Hands | Pearl | Gloves | 13 ticks from sweep to sweep, and no half speed during one. | no |
+
+13 ticks is the least: a movement shows for 13. The blow of a sweep falls on
+ticks 3 and 4 with every glove.
 
 **Loot table**, in chances of 1,000 for each fall; each row adds up to 1,000.
 
@@ -461,28 +492,55 @@ the find drops.
 | Champion | 0 | 500 | 350 | 150 |
 | Last enemy of the side room | 0 | 0 | 700 | 300 |
 
-Within a rank the four finds are equally likely. One fall uses one row: the last
+Within a rank each find of the set is equally likely: 5 Pebbles, 6 Shells and 6
+Pearls. One fall uses one row: the last
 enemy of the side room uses that row even when it is a champion.
 
 - **Promises**, each counted per run, the forced find picked from the finds
   stream, every find of the named set equally likely, one find at most per fall:
   - If the 30th fall comes with no find dropped yet and its table gives nothing,
-    it drops a Pebble (one of the four).
+    it drops a Pebble.
   - If neither of the first two finds dropped changes a move, the third dropped is
     one of the six that do, whatever rank its table rolled.
   - If no Shell or Pearl has dropped when the last enemy of the hall falls, that
-    fall drops a Shell (one of the four). If the previous promise applies to the
+    fall drops a Shell. If the previous promise applies to the
     same fall, it wins: all six moving finds are Shell or Pearl.
 - **Taking:** Bob's tongue takes, from 3.0 m and without a click, a find for an
   empty place, a find of a higher rank than the worn one, or the same find with a
-  better roll. It is worn at once and the old one is gone. Another find of the
-  same or a lower rank stays; its name shows, and a click on it swaps.
+  better roll. It is worn at once and the old one goes into the backpack (below).
+  Another find of the same or a lower rank stays; its name shows.
+- **Asking:** E takes the nearest find within 6.0 m with no wall between, and so
+  does a click on a find within that reach; a click farther off runs him there.
+  A find asked for is worn when its place is empty or it is better, and else it
+  is carried. Nothing Bob is doing is stopped by it, and a change of move holds
+  from the next tick. E takes the nearest find, but one dropped from the
+  backpack only when there is no other.
+- **Ranks:** the word, a colour and a mark, shown on the find, its name, the line
+  after a pick-up and the list of what he wears (`docs/look.md`). Pebble is slate
+  blue, Shell amber, Pearl violet.
 - **What makes the next one worth it:** a move changes in a way you feel at once;
   better or worse is clear at pick-up; and at most 6 finds lie on the ground. A
   seventh removes the oldest of the lowest rank.
+- **In a recording with no backpack** (every one made before it), the older
+  rule holds: a find asked for is worn at once, the one worn before lies down
+  where the new one lay, and more most life is felt at once.
 - **Stash:** 24 places to keep finds between dungeons. After the proof.
 
-**As built (step 11).** The twelve are data in `src/rules/finds.blood`, the
+**Sets of places.** A run says which places it has: set 0 is the older three
+(Blade, Band, Charm) with finds 1 to 12, set 1 these five with all seventeen,
+set 2 the same places and finds with what "From set 2" says in the table above.
+Every new run uses set 2. A recording without the number plays as set 0, and one
+with 1 as set 1, as they did when they were made. The third drop's promise stays
+with the six finds that change a move.
+
+**What set 2 reads, and when.** A strike's push, stand and width and a dash's
+length and wait go by what is worn as they begin: a swap in the middle of one
+changes the next. What a sword adds to damage and to the chance of a heavy hit
+is read as the strike lands, as in every set. Nothing of set 2 holds with
+every find on at once. Only gains are real: how heavy a thing looks never makes
+Bob slower, and with nothing on he is at his slowest.
+
+**As built (step 11).** The finds are data in `src/rules/finds.blood`, the
 drops and the taking in `src/rules/loot.blood`, with their tests in
 `loot_tests.blood`. Finds drop in the arena. There is no champion, side room or
 hall yet: their rows and the hall promise are built and tested, and step 12 says
@@ -490,14 +548,58 @@ which fall is which. The counts behind the promises start again when the arena
 does. Ink Wake's line is at most 12 at a time; neither it nor the echo sets off
 another find.
 
+**As built (worn things felt).** The five rules of set 2 are in
+`src/rules/loot.blood` (`sweep_shape`, `sweep_push_of`, `stagger_of`,
+`tune_of`), with their tests in `gear_tests.blood`. The world's own numbers are
+never written to: `tune_of` gives a changed copy, the running dash keeps its step
+and the running sweep its sword, and both are in the fingerprint from set 2 only.
+The longer stand and the longer push are the sweep's alone; the flare and Ink
+Wake's line are as before. How an outfit looks as it moves is in `docs/look.md`.
+
 A find can drop more than once in one run, as the rules above say: the loot
 card's plan asked that the same find never drop twice, and that was not built. A
-click that takes a find leaves the others then lying for the same place to a
-click, so that none of them undoes the choice.
+find taken by a click or by E leaves the others then lying for the same place to
+a click or E, so that none of them undoes the choice.
 `node tools/check-loot.mjs play` shows it in Chrome.
 
 All names and rules here are our own. That they are not taken from Diablo or
 another game was checked from memory only, not by a search.
+
+## The backpack
+
+B opens it and closes it again, and Escape closes it. While it is open no tick
+runs: nothing moves and nothing can hurt Bob. Bob stands beside the list, larger,
+dressed as the list says. It lists the five he wears and up
+to **12** he carries, each with its mark, colour, rank word, name, place and what
+it does with its own number.
+
+| Press, while it is open | What happens |
+|---|---|
+| W, S or the arrows | move the chosen row |
+| E, or a click on a carried find | wear it; the one worn takes its row |
+| X, or its Drop button | drop the chosen one, carried or worn |
+| B or Escape | close |
+
+- A change shows at once. It is made in the first tick after closing, in the
+  order pressed, and is part of the recording; the pause itself is not.
+- **Life:** with a backpack, wearing Old Hide raises the most Bob can have and
+  gives none. A lamp or falls fill it. Taking it off takes what is above the new
+  most.
+- **Dropped** finds lie at his feet. The tongue never takes one back; a press or
+  E does. A seventh find on the ground removes the oldest of the lowest rank,
+  never the one just dropped, and a line names what went, or says how many.
+- **Chosen places:** after he wears a carried find, or drops a worn one, the
+  tongue leaves what already lies for that place; a press or E takes it.
+- **Full:** with 12 carried, a find that needs a place (its place on Bob is taken)
+  stays where it lies. Its name says "backpack full" in place of E, and asking for
+  it says "Backpack full: press B to make room". A find for an empty place is
+  still taken.
+- **The tongue** takes by itself only what is better, as before; the rest waits
+  for E or a press.
+- **After a fall** he keeps the backpack in a dungeon; the arena and each new
+  dungeon start with it empty.
+- Presses made while it is open are only the backpack's. A key still held at
+  closing counts again.
 
 ## Falling and coming back
 
@@ -510,7 +612,7 @@ From the fall to control again takes 60 ticks, 1.0 s.
 | 36 to 59 | he stands up |
 | 60 | full control; a button still held counts at once |
 
-- **Kept:** worn finds, the dungeon and its number, fallen enemies (they stay
+- **Kept:** worn and carried finds, the dungeon and its number, fallen enemies (they stay
   fallen), finds on the ground, the run's clock.
 - **Lost:** the tide.
 - **Enemies:** at tick 36 every living enemy, awake or not, is put back asleep,
@@ -538,7 +640,8 @@ unknown fields are ignored and missing ones get a default.
 | seed | the run's seed, for fights and finds | 1 |
 | dungeon number | where Bob is | 1 |
 | hero | most life; later, more heroes | 100 |
-| worn finds | for each of Blade, Band and Charm: find number and its roll | nothing worn |
+| set of places | 0 the older three, 1 the five | 0 |
+| worn finds | for each place of the set: find number and its roll | nothing worn |
 | stash | up to 24 finds, each a number and a roll | empty |
 | best time | ticks of the quickest finished dungeon | none |
 
@@ -578,7 +681,7 @@ The proof keeps settings only, apart from the save; no save of a run is written.
 | F28 | What a fall keeps | numbers 1 to 1,000, a fall at each lamp; finds and fallen kept, tide 0, every living enemy asleep, 12 m or more from the lamp, in its own room; in the arena nothing worn and the same first pack as at the first start | 12 |
 | F29 | Proof keeps settings | a finished run; the only thing written is the settings, and no save of the run | 12 |
 | F30 | Turned numbers | a replay with a number turned at tick 300; same fingerprints in tests and browser, and different ones without the turn | 07 |
-| F31 | Compared with Diablo 2 | the four replays in; each measure meets its factor against the table at the top | 13 |
+| F31 | Compared with Diablo 2 | the scripted player on five seeds in; each measure meets its target in the table at the top; he finishes the dungeon, and a player who gives no input dies | 13 |
 | F32 | Beetle up close | Bob touching a beetle and standing still; a butt warning, then 10 damage 24 ticks later, also while the charge is resting | 09 |
 | F33 | Pack waking | Bob 1 unit beyond 10 m, then at 10 m; asleep and still, then the whole pack awake; a hit on one wakes all | 09 |
 | F34 | Champion changes | one champion of each change; life and armour, speed and warnings as written, a burst of 20 after 36 ticks within 2 m and none in a dash | 09 |
@@ -590,6 +693,26 @@ The proof keeps settings only, apart from the save; no save of a run is written.
 | F40 | Unharmed after standing | blows on ticks 20, 40, 119 and 120 after a fall; only the last hurts; after a sweep on tick 70 a blow on tick 71 hurts | 12 |
 | F41 | Heavy chance | 100,000 seeded strikes; 15 in 100 heavy within half a point, 25 with a Nicked Edge of 10 | 09 |
 | F42 | Bodies and Bob | Bob runs through 20 ants; 154 a tick throughout, and no ant left overlapping him | 09 |
+| F43 | Keys move him | each of the eight ways, 152 to 154 a tick; on the next tick after letting go, still (`src/rules/keys_tests.blood`) | keys |
+| F44 | Last used steers | a push ends a click's run, an attack and a wanted find; a click takes over from a push (`src/rules/keys_tests.blood`) | keys |
+| F45 | 1 and 2 | 1 ends where Shift with the left button ends, 2 where the right button ends; a push goes on while sweeping (`src/web/keys_tests.blood`) | keys |
+| F46 | Keys let go | focus lost, a hidden tab, Command, Control or Option: no push and no held key after (`src/web/keys_tests.blood`) | keys |
+| F47 | Safe start | numbers 1 to 1,000 start with every enemy asleep 12 m or more off; pushing about within 2 m costs no life (`src/rules/keys_tests.blood`) | keys |
+| F48 | Asking for a find | taken at 6 m and not beyond, not through a wall; of two as near the older; none while he is down (`src/rules/loot_tests.blood`) | finds |
+| F49 | Asking stops nothing | pushing, striking, flaring, dashing and chasing, Bob's place, goal and target equal those of a run without it (`src/rules/loot_tests.blood`) | finds |
+| F50 | The old find stays | it lies where the new one lay, the tongue leaves it, one more press takes it back, and no more than 6 lie (`src/rules/loot_tests.blood`) | finds |
+| F51 | Rarer falls less | 1,000 seeded runs of 180 falls give more Pebbles than Shells and more Shells than Pearls (`src/rules/loot_tests.blood`) | finds |
+| F52 | Carrying and wearing | wear, swap and both drops, a missing slot and two changes in one tick; worn, carried and lying stay the same finds (`src/rules/bag_tests.blood`) | bag |
+| F53 | No room | twelve carried: a find that needs a place stays and asking says so; one for an empty place is taken (`src/rules/bag_tests.blood`) | bag |
+| F54 | No free life | Old Hide swapped ten times gives none (`src/rules/bag_tests.blood`) | bag |
+| F55 | Open, no time passes | 300 pictures open are no tick; keys held count again, presses are forgotten (`src/web/bag_tests.blood`) | bag |
+| F56 | Changes are recorded | a golden run with wear, swap, drop and a full backpack (`replays/loot-4.json`) | bag |
+| F57 | Five places | each find has one place, the older set stays as it was, a find the set does not hold never drops (`src/rules/gear_tests.blood`) | gear |
+| F58 | The new finds | Beetle Back, Ebb Mail, Reed Wraps, Stone Fists and Wasp Hands do what the table says and no more (`src/rules/gear_tests.blood`) | gear |
+| F59 | Sets in recordings | a golden run with swaps and five places (`replays/loot-5.json`); a set these rules do not know is refused (`src/rules/gear_tests.blood`) | gear |
+| F60 | No outfit is slower | bare, each find alone and four full outfits meet the targets and run and strike no slower than bare (`bash tools/pace.sh --outfits`) | gear |
+| F61 | What is worn is felt | each rule of set 2 exactly, and none of it in sets 0 and 1; a swap in a dash and in a strike; a golden run (`replays/loot-6.json`, `src/rules/gear_tests.blood`) | felt |
+| F62 | No outfit dashes less or later | dash length and the time between dashes in no outfit worse than bare (`bash tools/pace.sh --outfits`) | felt |
 
 ## Numbers to turn while playing
 
@@ -623,7 +746,8 @@ A pack's size is drawn from the usual size minus 5 to plus 5, kept within 5 to 1
 
 **In the proof:**
 
-- click or hold to move, the dash, the sweep and the flare;
+- click or hold to move, W, A, S and D, the dash, the sweep and the flare, and
+  four short lines on a first run;
 - ants and beetles, then wasps; packs; champions if time allows;
 - one dungeon by number, with lamps and walls;
 - finds of three ranks, twelve of them;

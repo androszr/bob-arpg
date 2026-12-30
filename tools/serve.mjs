@@ -84,8 +84,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.argv.includes('--open')) {
     console.log(`counts at ${address(server)}counts.html (open it in the game's own Chrome window)`);
     const { startChrome } = await import('./chrome.mjs');
+    // This is a person playing, so the only Chrome we start that may be heard.
     const chrome = await startChrome({
-      headless: false, profile: PLAY_PROFILE, args: ['--window-size=1600,1000'],
+      window: 'play', sound: true, profile: PLAY_PROFILE, args: ['--window-size=1600,1000'],
     });
     try {
       await chrome.goto(address(server));

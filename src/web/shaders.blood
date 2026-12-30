@@ -21,6 +21,9 @@ flat out float v_kind;
 flat out float v_flash;
 uniform vec2 u_squash;                  // height, width
 uniform vec3 u_lean;                    // leaning back: angle, the way to the camera (x, z)
+uniform vec3 u_bend;                    // Bob: sideways for each metre up (x, z), legs folded 0 to 1
+uniform vec3 u_sway;                    // Bob: how far what he wears trails him, in metres
+uniform vec3 u_lift;                    // over walls: Bob's x, his z, how much
 void main() {
   vec2 f = a_place.zw;
   mat3 turn = mat3(vec3(f.x, 0.0, f.y), vec3(0.0, 1.0, 0.0), vec3(-f.y, 0.0, f.x));
@@ -33,12 +36,28 @@ void main() {
   mat3 lean = frame * mat3(vec3(1.0, 0.0, 0.0), vec3(0.0, c, -t), vec3(0.0, t, c)) * transpose(frame);
   // A size below 0 is a body that flashes.
   v_flash = a_form.x < 0.0 ? 1.0 : 0.0;
-  vec3 posed = lean * (turn * (a_pos * vec3(u_squash.y, u_squash.x, u_squash.y) * abs(a_form.x)));
+  // His legs, the lowest 0.3 m, fold, and the squash spreads only what is above
+  // them, so that his feet stay where they stand.
+  vec3 at = a_pos;
+  at.y -= u_bend.z * clamp(at.y, 0.0, 0.3);
+  float wide = mix(1.0, u_squash.y, smoothstep(0.15, 0.45, a_pos.y));
+  vec3 turned = turn * (at * vec3(wide, u_squash.x, wide) * abs(a_form.x));
+  turned.xz += u_bend.xy * turned.y;
+  vec3 posed = lean * turned;
+  // A corner of his clothing that hangs loose carries its share, times 0.45, in
+  // its kind after the point; all else has a whole kind.
+  if (a_kind > 2.5 && a_kind < 19.0) posed += u_sway * (max(fract(a_kind + 0.001) - 0.001, 0.0) / 0.45);
   v_world = posed + vec3(a_place.x, a_form.y, a_place.y);
   v_local = a_pos;
   v_normal = lean * (turn * a_normal);
   v_kind = a_kind;
   gl_Position = u_view_proj * vec4(v_world, 1.0);
+  // What is near Bob counts as nearer to the eye (u_lift: his x, his z, how much).
+  float away = length(a_place.xy - u_lift.xy);
+  // A charge's warning (kind -0.75, foes.blood) reaches far from its beetle,
+  // so each part of it also counts by where it lies.
+  if (a_kind > -0.9 && a_kind < -0.6) away = min(away, length(v_world.xz - u_lift.xy));
+  gl_Position.z -= u_lift.z * (1.0 - smoothstep(4.0, 5.0, away)) * gl_Position.w;
 }
 "
 
@@ -55,8 +74,9 @@ uniform vec3 u_pale;                    // Bob's x and z: where the paper is pal
 uniform vec3 u_spot;                    // the dark spot under him: x, z, radius
 uniform vec3 u_mark;                    // where a click landed: x, z, age 0 to 1
 uniform float u_half;                   // half the arena's width; 0 for none
-uniform vec3 u_bob_full[8];
-uniform vec3 u_bob_dim[8];
+uniform vec3 u_bob_full[14];
+uniform vec3 u_bob_dim[14];
+uniform vec3 u_rank[3];                 // the colours of the three ranks of finds
 out vec4 out_light;
 
 // The share of this spot that a set of pen lines of the given width covers.
@@ -70,6 +90,12 @@ float pen(float c, float width) {
 }
 
 void main() {
+  // A find's inside and mark (kinds 20 to 22, treasure.blood): flat, in its
+  // rank's colour, and never glowing. Before Bob's kinds, which are all above 2.5.
+  if (v_kind > 19.5) {
+    out_light = vec4(u_rank[int(v_kind - 19.5)], 1.0);
+    return;
+  }
   if (v_kind < -2.5) {
     // Stone: a cross-hatched top with a pale lip, near solid sides, fading into
     // ink with distance from Bob.
@@ -147,9 +173,9 @@ void main() {
   float paper = 1.0 - cover;
   if (bob) {
     int i = int(v_kind - 2.5);
-    // Lines run over his greens and never cross his eyes; a hatched green stays
-    // at its shaded colour.
-    float lit = i < 3 ? paper : 1.0;
+    // Lines run over his greens and over what he wears (8 and on), and never
+    // cross his eyes; a hatched colour stays at its shaded one.
+    float lit = i < 3 || i > 7 ? paper : 1.0;
     out_light = vec4(mix(u_bob_dim[i], u_bob_full[i], lit), 1.0);
     return;
   }

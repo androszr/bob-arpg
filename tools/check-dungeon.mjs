@@ -8,16 +8,22 @@
 //   node tools/check-dungeon.mjs fall     with a find worn he falls among
 //                                         enemies; the button held, the real
 //                                         time until he moves again
-//   node tools/check-dungeon.mjs smooth   pictures a second in the full hall,
-//                                         three runs of 20 s in a visible window
+//   node tools/check-dungeon.mjs smooth   the full hall, three runs, hidden: how
+//                                         fast pictures are finished, not the
+//                                         screen's rate (tools/smooth.mjs).
+//                                         --take-the-screen after it opens a window
+//                                         for three runs of 20 s and takes the
+//                                         screen and keyboard: only the person
+//                                         asks for that
 //   node tools/check-dungeon.mjs events   the four counted events, nothing sent
 //
 // Exit 0 or 1.
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { startChrome, unlessGone } from './chrome.mjs';
+import { screenAsked, startChrome, TAKE_SCREEN, unlessGone } from './chrome.mjs';
 import { address, serve } from './serve.mjs';
+import { smooth as measureSmooth } from './smooth.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const OUT = `${ROOT}build/dungeon-check`;
@@ -51,7 +57,8 @@ function decode(a) {
     const [id, kind, x, y, life] = a.slice(43 + 5 * i, 48 + 5 * i);
     enemies.push({ id, kind, x, y, life });
   }
-  const worn = a.slice(43 + 5 * count + 12, 43 + 5 * count + 15);
+  const places = 43 + 5 * count + 12;
+  const worn = a.slice(places + 1, places + 1 + a[places]);
   const [number, finished, lamps, falls, low, high, doneAt] = a.slice(-7);
   return {
     enemies, worn, number, finished: finished === 1, lamps, falls, doneAt, tick: a[1], x: a[2], y: a[3],
@@ -125,7 +132,7 @@ async function playThrough(chrome, draw, number) {
 const summary = () => "document.getElementById('summary').hidden ? '' : document.getElementById('summary').textContent";
 
 async function play(base) {
-  const chrome = await startChrome({ args: [`--window-size=${WIDTH},${HEIGHT + 100}`] });
+  const chrome = await startChrome({ args: [`--window-size=${WIDTH},${HEIGHT + 200}`] });
   try {
     let draw = await stopped(chrome, base, '?dungeon=1');
     const first = await draw(30);
@@ -193,7 +200,7 @@ const WATCH = `(() => {
 })()`;
 
 async function fall(base) {
-  const chrome = await startChrome({ args: [`--window-size=${WIDTH},${HEIGHT + 100}`] });
+  const chrome = await startChrome({ args: [`--window-size=${WIDTH},${HEIGHT + 200}`] });
   try {
     await open(chrome, base, `?dungeon=1&seed=1&worn=${WHETSTONE}`);
     await chrome.run(`(window.game.setSize(${WIDTH}, ${HEIGHT}))`);
@@ -260,113 +267,13 @@ async function fall(base) {
 
 // --- smooth ----------------------------------------------------------------
 
-const read = (command, args) => execFileSync(command, args, { encoding: 'utf8' }).trim();
-const locked = () => /CGSSessionScreenIsLocked<\/key>\s*<true\/>/.test(
-  read('/usr/sbin/ioreg', ['-n', 'Root', '-d1', '-a']));
-const asleep = () => /Display Asleep: Yes/.test(read('/usr/sbin/system_profiler', ['SPDisplaysDataType']));
-
-const WARM_MS = 3000;
-const COUNT_MS = 20000;
-// The kinds of input, src/web/input.blood: standing sweeps a second out of every
-// four, a turn further each time, and a flare every eight seconds, by the
-// rules' tick.
-const MEASURE = `new Promise((done) => {
-  const game = window.game;
-  const middle = [game.canvas.clientWidth / 2, game.canvas.clientHeight / 2];
-  const toward = (turn) => [middle[0] + 220 * Math.cos(turn), middle[1] + 220 * Math.sin(turn)];
-  let asked = -1;
-  let tick = 0;
-  const give = () => {
-    while (asked < tick) {
-      asked += 1;
-      const turn = Math.floor(asked / 240) * 1.9;
-      if (asked % 240 === 0) { game.input(11, 0, 0); game.input(1, ...toward(turn)); }
-      if (asked % 240 === 60) { game.input(3, ...toward(turn)); game.input(12, 0, 0); }
-      if (asked % 480 === 150) game.input(9, ...toward(turn));
-      if (asked % 480 === 152) game.input(10, ...toward(turn));
-    }
-  };
-  const gaps = [], inside = [];
-  let first, last, from, hidden = false, latest = performance.now();
-  const end = (stalled) => {
-    clearInterval(watch);
-    hidden ||= document.visibilityState !== 'visible';
-    if (stalled || gaps.length === 0) return done({ stopped: true, hidden });
-    const sorted = [...gaps].sort((a, b) => a - b);
-    done({
-      hidden, fps: gaps.length / ((last - from) / 1000),
-      gap99: sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.99))],
-      within: gaps.filter((g) => g <= 18).length / gaps.length, inLow: Math.min(...inside),
-      canvas: game.canvas.width + 'x' + game.canvas.height,
-    });
-  };
-  const watch = setInterval(() => { if (performance.now() - latest > 2000) end(true); }, 500);
-  const step = (now) => {
-    latest = performance.now();
-    hidden ||= document.visibilityState !== 'visible';
-    first ??= now;
-    give();
-    game.draw(now);
-    const a = game.state();
-    tick = a[1];
-    if (now - first >= ${WARM_MS}) {
-      if (from === undefined) from = now;
-      else { gaps.push(now - last); inside.push(a[33]); }
-    }
-    last = now;
-    if (from !== undefined && now - from >= ${COUNT_MS}) return end(false);
-    requestAnimationFrame(step);
-  };
-  requestAnimationFrame(step);
-})`;
-
-async function smooth(base) {
-  if (locked() || asleep()) {
-    report('smooth', false, 'NOT MEASURED: the screen is locked or the display asleep');
-    return;
-  }
-  console.log(`power ${read('/usr/bin/pmset', ['-g', 'batt']).split('\n')[0].replace(/^Now drawing from /, '')}`);
-  const awake = spawn('/usr/bin/caffeinate', ['-di', '-w', String(process.pid)], { stdio: 'ignore' });
-  const runs = [];
-  const [width, height] = [1600, 1000];
-  try {
-    for (let n = 1; n <= 3; n += 1) {
-      const chrome = await startChrome({
-        headless: false, args: ['--window-position=0,0', `--window-size=${width},${height + 100}`],
-      });
-      try {
-        await open(chrome, base, '?dungeon=1&seed=1&measure=1');
-        await chrome.send('Page.bringToFront');
-        await chrome.run(`(window.game.stop(), window.game.setSize(${width}, ${height}), window.game.draw(performance.now()))`);
-        const got = await chrome.run(MEASURE);
-        if (chrome.errors.length) throw new Error(chrome.errors.join(' | '));
-        if (got.stopped || got.hidden || locked() || asleep()) {
-          const why = got.hidden ? 'the window was hidden' : got.stopped ? 'pictures stopped for 2 s' : 'the screen slept';
-          report('smooth', false, `run ${n} NOT MEASURED: ${why}`);
-          return;
-        }
-        runs.push(got);
-        console.log(`run ${n}: drawn ${got.canvas} pixels; enemies in view lowest ${got.inLow}; `
-          + `${got.fps.toFixed(1)} pictures a second; 99th percentile between pictures ${got.gap99.toFixed(1)} ms, `
-          + `${(got.within * 100).toFixed(2)}% within 18 ms`);
-      } finally {
-        await chrome.close();
-      }
-    }
-  } finally {
-    awake.kill();
-  }
-  const middle = [...runs].sort((a, b) => a.fps - b.fps)[1];
-  report('crowd', middle.inLow >= 100, `middle run never fewer than ${middle.inLow} enemies in view`);
-  report('rate', Math.round(middle.fps) >= 60, `middle run ${Math.round(middle.fps)} pictures a second`);
-  report('steady', middle.within >= 0.99, `${(middle.within * 100).toFixed(2)}% of pictures within 18 ms`);
-  console.log(`aim 120: ${Math.round(middle.fps) >= 120 ? 'met' : 'not met'}`);
-}
+let takeScreen = false;
+const smooth = (base) => measureSmooth(base, { scene: '?dungeon=1&seed=1&measure=1', onScreen: takeScreen, report });
 
 // --- events -----------------------------------------------------------------
 
 async function events(base) {
-  const chrome = await startChrome({ args: [`--window-size=${WIDTH},${HEIGHT + 100}`] });
+  const chrome = await startChrome({ args: [`--window-size=${WIDTH},${HEIGHT + 200}`] });
   try {
     const asked = [];
     chrome.listen((method, params) => {
@@ -409,10 +316,19 @@ async function events(base) {
 
 const CASES = { play, fall, smooth, events };
 const asked = process.argv[2];
-if (!Object.hasOwn(CASES, asked ?? '')) {
-  console.error('use: node tools/check-dungeon.mjs play|fall|smooth|events');
+const usage = (why = '') => {
+  console.error(`use: node tools/check-dungeon.mjs play|fall|smooth [${TAKE_SCREEN}]|events${why}`);
   process.exit(1);
-}
+};
+if (!Object.hasOwn(CASES, asked ?? '')) usage();
+const more = process.argv.slice(3);
+if (asked === 'smooth') {
+  try {
+    takeScreen = screenAsked(more);
+  } catch (error) {
+    usage(` (${error.message})`);
+  }
+} else if (more.length) usage();
 const built = spawnSync('bash', ['tools/build.sh'], { cwd: ROOT, stdio: 'inherit' });
 if (built.status !== 0) process.exit(1);
 rmSync(OUT, { recursive: true, force: true });

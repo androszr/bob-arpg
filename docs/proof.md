@@ -94,81 +94,16 @@ back off (`brew developer off`) right after.
 
 ### `brew list --versions` before and after
 
-Before: the 71 lines below. After: the same, plus `lld 23.1.8`, `llvm 23.1.8` and
-`z3 5.5.0`. Pinned before: nothing. Pinned after: `lld`, `llvm`, `z3`.
+This list is shortened to the programs the game needs; other programs on this Mac
+are left out, and the install did not change them. Before: the four lines below.
+After: the same, plus `lld 23.1.8`, `llvm 23.1.8` and `z3 5.5.0`. Pinned before:
+nothing. Pinned after: `lld`, `llvm`, `z3`.
 
 ```
-abseil 20260817.0
-ada-url 4.1.1_1
-autoconf 2.73
-brotli 1.2.1
-c-ares 1.34.9
-ca-certificates 2026-12-03
-certifi 2026.11.20
-cffi 2.1.1_1
-cmake 4.5.2
-curl-impersonate 2.4.2
-dav1d 1.5.5
-deno 2.9.9
-ffmpeg 9.1_1
-flyctl 0.5.27
-fmt 12.2.1
-gettext 1.0
 gh 2.108.0
-giflib 6.1.3
-git 2.56.1
-hdrhistogram_c 0.12.1
-icu4c@79 79.1
-jpeg-turbo 3.2.2
-json-c 0.19
-lame 4.1
-libffi 3.8.3
-libnghttp2 1.71.0
-libpng 1.6.59
-libtiff 4.7.2
-libunistring 1.5
-libuv 1.53.0
-libvmaf 3.2.1
-libvpx 1.17.0
-little-cms2 2.20
-llhttp 9.5.0
 lz4 1.11.1
-m4 1.4.21
-merve 1.2.2_6
-mlx 0.33.0
-mlx-c 0.8.0_3
-mpdecimal 4.0.1
-mpg123 1.34.1
-nbytes 0.1.5
 node 26.14.0_2
-ollama 0.40.25
-openssl@3 3.5.10
-openssl@4 4.1.1
-opus 1.6.1
-pcre2 10.49
-pkgconf 3.0.11
-pnpm 12.29.0
-pycparser 3.12
-pyenv 2.8.15
-pyenv-virtualenv 1.4.1
-python@3.12 3.12.16
-python@3.15 3.15.3
-readline 8.3.6
-sdl2-compat 2.32.76
-sdl3 3.4.22
-simdjson 5.4.1
-simdutf 9.5.1
-sqlite 3.54.1 3.55.0
-svt-av1 4.3.0
-trafilatura 2.4.0
-uvwasi 0.0.23
-webp 1.6.0
-x264 r3222
-x265 4.4
-xz 5.8.5
-yt-dlp 2026.12.12
 zstd 1.6.0
-claude-code 2.1.352
 ```
 
 ### Removing what was installed
@@ -347,7 +282,8 @@ Apple M5 Max)`. Other programs were running (load average about 7).
 Run A is a visible window at the display's rate. Run B is no window, no rate
 limit, one tick of the rules in every picture and one pixel read back. Run A is
 "not measured" only for a locked or sleeping display or a hidden window (Run B
-alone must then reach 90); pictures that stop otherwise fail the run.
+alone must then reach 90); pictures that stop otherwise fail the run. Run A is
+now made only when asked for, with `node tools/measure.mjs --take-the-screen`.
 
 | Bodies | Run A a second | Run A 99th gap ms | Run A gaps over 20 ms | Run B a second | Run B 99th gap ms | Blood ms (A / B) | Browser side ms |
 |---|---|---|---|---|---|---|---|

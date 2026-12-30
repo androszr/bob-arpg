@@ -255,8 +255,8 @@ pub fn band(inner: f32, outer: f32, half: f32) -> Mesh {
     m
 }
 
-/// The line of a charge: two ink edges `long` metres along +x, `half` to each
-/// side.
+/// A line of two ink edges `long` metres along +x, `half` to each side, with a
+/// bar across its end: a dash's wake. A charge's is `charge_strip` (foes.blood).
 pub fn strip(long: f32, half: f32) -> Mesh {
     let m = Mesh.empty()
     slab(mut m, 0.0, -0.01, half - 0.06, long, 0.0, half, KIND_INK)
@@ -336,6 +336,20 @@ pub fn ground() -> Mesh {
 
 /// A box from (x0, y0, z0) to (x1, y1, z1): 12 triangles.
 pub fn slab(mut m: Mesh, x0: f32, y0: f32, z0: f32, x1: f32, y1: f32, z1: f32, kind: f32) {
+    open_slab(mut m, x0, y0, z0, x1, y1, z1, kind, Sides { left: true, right: true, below: true, above: true })
+}
+
+/// Which of the four sides of a box are drawn; its front and back always are.
+@derive(Copy)
+pub struct Sides {
+    pub left: bool
+    pub right: bool
+    pub below: bool
+    pub above: bool
+}
+
+/// A box without the sides left out, for where nobody can ever see them.
+pub fn open_slab(mut m: Mesh, x0: f32, y0: f32, z0: f32, x1: f32, y1: f32, z1: f32, kind: f32, sides: Sides) {
     let first = vertices(m)
     let a = at(x0, y0, z0)
     let b = at(x1, y0, z0)
@@ -347,11 +361,18 @@ pub fn slab(mut m: Mesh, x0: f32, y0: f32, z0: f32, x1: f32, y1: f32, z1: f32, k
     let h = at(x0, y1, z1)
     quad(mut m, e, f, g, h, kind)
     quad(mut m, b, a, d, c, kind)
-    quad(mut m, f, b, c, g, kind)
-    quad(mut m, a, e, h, d, kind)
-    quad(mut m, h, g, c, d, kind)
-    quad(mut m, a, b, f, e, kind)
+    if sides.right { quad(mut m, f, b, c, g, kind) }
+    if sides.left { quad(mut m, a, e, h, d, kind) }
+    if sides.above { quad(mut m, h, g, c, d, kind) }
+    if sides.below { quad(mut m, a, b, f, e, kind) }
     close_part(mut m, first, at((x0 + x1) / 2.0, (y0 + y1) / 2.0, (z0 + z1) / 2.0))
+}
+
+/// One flat rectangle at depth z, facing forward: 2 triangles.
+pub fn plate(mut m: Mesh, x0: f32, y0: f32, x1: f32, y1: f32, z: f32, kind: f32) {
+    let first = vertices(m)
+    quad(mut m, at(x0, y0, z), at(x1, y0, z), at(x1, y1, z), at(x0, y1, z), kind)
+    close_part(mut m, first, at((x0 + x1) / 2.0, (y0 + y1) / 2.0, z - 0.01))
 }
 
 // Four corners, anticlockwise seen from outside.

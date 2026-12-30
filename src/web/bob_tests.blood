@@ -27,6 +27,15 @@ test "his body stands out from paper and ink, also in shade" {
     }
 }
 
+test "a worn colour in shade is darker and not greener" {
+    for i in DARK..BOB_COLOURS {
+        let lit = bob_colour(i, false)
+        let dim = bob_colour(i, true)
+        assert luminance(dim) < 0.6 * luminance(lit)
+        assert dim.g - std.f32.max(dim.r, dim.b) <= std.f32.max(lit.g - std.f32.max(lit.r, lit.b), 0.0) + 0.001
+    }
+}
+
 test "no colour of his glows: one channel of each is at or below paper" {
     for i in 0..5u32 {
         let c = bob_colour(i, false)
@@ -50,17 +59,58 @@ test "he turns at most a quarter of the way" {
     assert turn_offset(1.0, false, false) == 0.0
 }
 
-test "facing blends along the shorter way round" {
-    let half = shortest(3.0, -3.0, 0.5)
-    assert std.f32.abs(std.f32.abs(half) - std.f32.PI) < 0.01
-    assert std.f32.abs(shortest(0.2, 0.6, 0.5) - 0.4) < 0.001
-}
-
 test "both pictures of him are one body with a sword" {
     for back in [false, true] {
-        let body = bob_body(back)
-        let sword = bob_sword(back)
+        let body = bob_body(back, Outfit.bare())
+        let sword = bob_sword(back, Outfit.bare())
         assert vertices(body) > 0 && vertices(sword) > 0
     }
-    assert vertices(bob_trail()) > 0
+    assert vertices(bob_lids()) > 0
+}
+
+// Whether a box of the lids, seen from the front, holds the whole of the pixel.
+priv fn lid_covers(m: Mesh, row: u64, col: u64) -> bool {
+    let left = (col.to_f32() - 7.5) * PIXEL
+    let low = (14.0 - row.to_f32() - 1.0) * PIXEL
+    for part in m.parts {
+        let x0: f32 = 100.0
+        let x1: f32 = -100.0
+        let y0: f32 = 100.0
+        let y1: f32 = -100.0
+        for i in part.first..part.first + part.count {
+            let at = i.to_u64() * STRIDE
+            x0 = std.f32.min(x0, m.data[at])
+            x1 = std.f32.max(x1, m.data[at])
+            y0 = std.f32.min(y0, m.data[at + 1])
+            y1 = std.f32.max(y1, m.data[at + 1])
+        }
+        if x0 <= left && x1 >= left + PIXEL && y0 <= low && y1 >= low + PIXEL { return true }
+    }
+    false
+}
+
+test "the lids cover every pixel of both eyes, in his cheek's green and ink" {
+    let lids = bob_lids()
+    let eyes: u32 = 0
+    // Rows 5 to 7 of his front picture hold both eyes, at columns 2 to 5 and 9
+    // to 12.
+    for row in 5..8u64 {
+        for col in [2u64, 3, 4, 5, 9, 10, 11, 12] {
+            assert lid_covers(lids, row, col)
+            eyes += 1
+        }
+    }
+    assert eyes == 24
+    let cheek: u32 = 0
+    let ink: u32 = 0
+    for i in 0..vertices(lids) {
+        let kind = lids.data[i.to_u64() * STRIDE + 6]
+        if kind == KIND_BOB + 2.0 {
+            cheek += 1
+        } else {
+            assert kind == KIND_BOB + 6.0
+            ink += 1
+        }
+    }
+    assert cheek > 0 && ink > 0
 }

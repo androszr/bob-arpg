@@ -2,20 +2,25 @@
 //
 //   node tools/measure.mjs               100, 300, 600 and 1,200 bodies
 //   node tools/measure.mjs --bodies 300  one size
+//   ... --take-the-screen                Run A too: it opens a window and takes
+//                                        the screen and keyboard, so only the
+//                                        person asks for it
 //
 // Run A: a visible window at the display's own rate. Run B: no window, Chrome's
 // rate limit off, each picture finished by reading one pixel. The canvas is
-// 1600 by 1000 at the display's pixel density. Exits 1 unless 300 bodies (or
-// the size asked for) pass: Run A averages at least 59.5 with a 99th percentile
-// gap of at most 20 ms and Run B averages at least 60; if the screen is locked
-// or asleep, or the window hidden, Run A is not measured and Run B alone must
-// reach 90. Pictures that stop for any other reason fail the run.
+// 1600 by 1000 at the display's pixel density. Run A is made only when asked for.
+// Exits 1 unless 300 bodies (or the size asked for) pass: Run A averages at
+// least 59.5 with a 99th percentile gap of at most 20 ms and Run B averages at
+// least 60; if Run A was not asked for, the screen is locked or asleep, or the
+// window hidden, Run A is not measured and Run B alone must reach 90. Pictures
+// that stop for any other reason fail the run.
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { passes, runA } from './check-rules.mjs';
-import { startChrome } from './chrome.mjs';
+import { HIDDEN_NOTE, passes, runA } from './check-rules.mjs';
+import { startChrome, TAKE_SCREEN } from './chrome.mjs';
 import { address, serve } from './serve.mjs';
+import { graphics } from './smooth.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const WIDTH = 1600;
@@ -23,7 +28,10 @@ const HEIGHT = 1000;
 const WARM_MS = 5000;
 const COUNT_MS = 20000;
 
-const { values: options } = parseArgs({ options: { bodies: { type: 'string' } } });
+const { values: options } = parseArgs({
+  options: { bodies: { type: 'string' }, 'take-the-screen': { type: 'boolean' } },
+});
+const onScreen = options['take-the-screen'] === true;
 const sizes = options.bodies === undefined ? [100, 300, 600, 1200] : [Number(options.bodies)];
 if (!sizes.every((n) => Number.isInteger(n) && n >= 0 && n <= 5000)) {
   console.error('measure: --bodies is a whole number up to 5000');
@@ -43,17 +51,12 @@ const asleep = () => /Display Asleep: Yes/.test(
   read('/usr/sbin/system_profiler', ['SPDisplaysDataType']));
 const screen = (hidden = false) => ({ locked: locked(), asleep: asleep(), hidden });
 
-// Keeps this Mac and its display awake while we measure.
-const awake = spawn('/usr/bin/caffeinate', ['-di', '-w', String(process.pid)], { stdio: 'ignore' });
+// Keeps this Mac awake while we measure, and its display too for Run A.
+const awake = spawn('/usr/bin/caffeinate', [onScreen ? '-di' : '-i', '-w', String(process.pid)], { stdio: 'ignore' });
 
 const server = await serve(`${ROOT}build/web`);
 
 const PAGE = `
-  window.rendererName = () => {
-    const gl = window.game.context();
-    const info = gl.getExtension('WEBGL_debug_renderer_info');
-    return gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
-  };
   window.summary = (gaps, blood, browser, seconds) => {
     const sorted = (a) => [...a].sort((x, y) => x - y);
     const at = (a, q) => sorted(a)[Math.min(a.length - 1, Math.floor(a.length * q))];
@@ -142,27 +145,20 @@ async function open(chrome, bodies) {
   })()`);
 }
 
-async function graphics(chrome) {
-  const name = await chrome.run('window.rendererName()');
-  if (!name.includes(chip) || /swiftshader|software|llvmpipe/i.test(name)) {
-    throw new Error(`the graphics Chrome uses are not this Mac's ${chip}: ${name}`);
-  }
-  return name;
-}
-
 const facts = () => `({ inner: innerWidth + 'x' + innerHeight, density: devicePixelRatio,
   canvas: window.game.canvas.width + 'x' + window.game.canvas.height })`;
 
 async function visible(bodies) {
+  if (!onScreen) return runA({ stopped: true }, { asked: false });
   const before = screen();
   if (before.locked || before.asleep) return runA({ stopped: true }, before);
   const chrome = await startChrome({
-    headless: false, args: ['--window-position=0,0', `--window-size=${WIDTH},${HEIGHT + 100}`],
+    window: 'measure', args: ['--window-position=0,0', `--window-size=${WIDTH},${HEIGHT + 100}`],
   });
   try {
     await chrome.goto(address(server) + '?bodies=0&freeze=0');
     await chrome.run('window.ready.then(() => window.game.stop())');
-    await chrome.send('Page.bringToFront');
+    await chrome.front();
     const display = await chrome.run(DISPLAY);
     if (display.stopped) return runA(display, screen(display.hidden));
     await open(chrome, bodies);
@@ -198,6 +194,9 @@ let passed = false;
 let stopped = false;
 try {
   console.log(`measure: ${chip}, power ${power}`);
+  if (onScreen) {
+    console.log(`This run takes the screen and the keyboard for about ${sizes.length * 30} seconds: leave this Mac alone.`);
+  }
   let density = 2;
   for (const bodies of sizes) {
     const a = await visible(bodies);
@@ -214,11 +213,12 @@ try {
         + `${a.over20} gaps over 20 ms of ${a.pictures}; ${times(a)}; window ${a.inner}, canvas ${a.canvas}, `
         + `density ${a.density}, display ${a.display} Hz`);
     }
-    console.log(`  Run B: ${b.fps.toFixed(1)} pictures a second, 99th percentile gap ${ms(b.gap99)} ms; `
+    console.log(`  Run B: ${b.fps.toFixed(1)} finished a second, hidden, 99th percentile gap ${ms(b.gap99)} ms; `
       + `${times(b)}; canvas ${b.canvas}, density ${b.density}`);
     console.log(`  graphics: ${b.renderer}`);
     if (bodies === gate) passed = passes(a, b);
   }
+  if (!onScreen) console.log(`\n${HIDDEN_NOTE}`);
   passed &&= !stopped;
   console.log(`\n${gate} bodies: ${passed ? 'passed' : 'FAILED'}`);
 } finally {

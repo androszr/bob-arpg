@@ -1,0 +1,296 @@
+namespace game
+
+// The backpack on the screen: the pause, the panel, what is asked of it and
+// the recording.
+
+priv fn bag_scene() -> Scene {
+    open_scene(1, 0, -1, false, true, true, false)
+}
+
+priv fn bag_paint(mut s: Scene, now_ms: f64) {
+    let _ = s.picture(now_ms, 1280.0, 800.0, 1.0)
+}
+
+// `count` pictures at 60 a second from the picture number `from`.
+priv fn bag_pictures(mut s: Scene, from: u32, count: u32) -> u32 {
+    for i in 0..count {
+        bag_paint(mut s, (from + i).to_f64() * 1000.0 / 60.0)
+    }
+    from + count
+}
+
+priv fn bag_key(mut s: Scene, kind: u32, x: f32) {
+    s.input(kind, x, 0.0)
+}
+
+priv fn bag_carry(mut s: Scene, no: u32) {
+    s.world.loot.bag.push(rules.Worn { no: no, roll: rules.roll_low(no) })
+}
+
+// The recording as web/gap.js joins it.
+priv fn bag_joined(k: Kept) -> str {
+    let out = "{"
+    out.push(k.head)
+    out.push(",\"ticks\":")
+    std.text.push_u64(mut out, k.end_tick.to_u64())
+    out.push(",\"inputs\":[")
+    let inputs = std.text.join(k.inputs, ",")
+    out.push(inputs)
+    out.push("],\"expect\":[")
+    out.push(k.end)
+    out.push("]}")
+    out
+}
+
+test "bag: open, the fight stands still" {
+    let s = bag_scene()
+    let n = bag_pictures(mut s, 0, 30)
+    let tick = s.world.tick
+    let print = rules.fingerprint(s.world)
+    bag_key(mut s, INPUT_BAG, 0.0)
+    assert s.bag.open
+    n = bag_pictures(mut s, n, 300)
+    assert s.world.tick == tick && rules.fingerprint(s.world) == print && s.seconds == 0.0
+    bag_key(mut s, INPUT_BAG, 0.0)
+    assert !s.bag.open
+    let _ = bag_pictures(mut s, n, 1)
+    assert s.world.tick == tick + 1
+}
+
+test "bag: Escape closes and does not open" {
+    let s = bag_scene()
+    let _ = bag_pictures(mut s, 0, 2)
+    bag_key(mut s, INPUT_BAG_KEY, 0.0)
+    assert !s.bag.open
+    bag_key(mut s, INPUT_BAG, 0.0)
+    bag_key(mut s, INPUT_BAG_KEY, 0.0)
+    assert !s.bag.open
+}
+
+test "bag: what the panel shows is what the fight holds after closing" {
+    let s = bag_scene()
+    let n = bag_pictures(mut s, 0, 2)
+    rules.wear(mut s.world, 7, 3)
+    bag_carry(mut s, 8)
+    bag_carry(mut s, 9)
+    bag_key(mut s, INPUT_BAG, 0.0)
+    // The first carried row is chosen: E wears it, then X drops the next.
+    bag_key(mut s, INPUT_TAKE, 0.0)
+    let shown = forecast_worn(s.world, s.bag.waiting.view_of())
+    assert shown[0].no == 8
+    let text = panel_text(s.world, s.bag.waiting.view_of(), s.bag.chosen)
+    assert text.contains("Nicked Edge · Shell") && text.contains("2 of 12 carried")
+    assert s.world.loot.worn[0].no == 7
+    bag_key(mut s, INPUT_GO, 2.0)
+    s.input(INPUT_GO, 2.0, 1.0)
+    s.input(INPUT_GO, 2.0, 0.0)
+    bag_key(mut s, INPUT_BAG_DROP, 0.0)
+    bag_key(mut s, INPUT_BAG, 0.0)
+    let _ = bag_pictures(mut s, n, 1)
+    assert s.world.loot.worn[0].no == shown[0].no && s.world.loot.worn[0].no == 8
+    assert s.world.loot.bag.len() == 1 && s.world.loot.ground.len() == 1
+    assert s.kept.inputs.len() == 2
+}
+
+test "bag: each row says its rank, its place and what it does" {
+    let s = bag_scene()
+    let _ = bag_pictures(mut s, 0, 2)
+    bag_carry(mut s, 10)
+    bag_carry(mut s, 1)
+    let none: Vec<rules.Order> = []
+    let text = panel_text(s.world, none.view_of(), 3)
+    assert text.contains("Old Hide · Pebble · Armor") && text.contains("Adds 15 to most life")
+    assert text.contains("Ink Wake · Pearl · Shoes") && text.contains("your dash leaves cutting ink, ready sooner")
+    assert text.contains("Sword: empty") && text.contains("Charm: empty")
+    assert text.contains("2 of 12 carried")
+}
+
+test "bag: an empty backpack says how to take a find" {
+    let s = bag_scene()
+    let none: Vec<rules.Order> = []
+    let text = panel_text(s.world, none.view_of(), 0)
+    assert text.contains("Nothing carried yet: E takes a find") && text.contains("0 of 12 carried")
+}
+
+test "bag: the panel goes over a list of six places" {
+    let s = bag_scene()
+    s.world.loot.worn.push(rules.Worn { no: 7, roll: 3 })
+    let waiting: Vec<rules.Order> = []
+    let text = panel_text(s.world, waiting.view_of(), 0)
+    let rows: u32 = 0
+    for line in text.lines() {
+        if line.starts_with("w|") || line.starts_with("e|") { rows += 1 }
+    }
+    assert rows == 6 && text.contains("w|5|")
+}
+
+test "bag: keys held through the pause count again, presses are forgotten" {
+    let s = bag_scene()
+    let n = bag_pictures(mut s, 0, 2)
+    s.input(INPUT_GO, 3.0, 1.0)
+    n = bag_pictures(mut s, n, 10)
+    bag_key(mut s, INPUT_BAG, 0.0)
+    bag_key(mut s, INPUT_DASH_DOWN, 0.0)
+    bag_key(mut s, INPUT_DASH_UP, 0.0)
+    bag_key(mut s, INPUT_TAKE, 0.0)
+    s.input(INPUT_DOWN, 100.0, 100.0)
+    n = bag_pictures(mut s, n, 20)
+    let at = s.world.players[0].x
+    bag_key(mut s, INPUT_BAG, 0.0)
+    let _ = bag_pictures(mut s, n, 10)
+    assert s.dashes == 0 && s.world.players[0].x != at && !s.controls.down
+}
+
+test "bag: a key let go while open does not run on" {
+    let s = bag_scene()
+    let n = bag_pictures(mut s, 0, 2)
+    s.input(INPUT_GO, 3.0, 1.0)
+    n = bag_pictures(mut s, n, 10)
+    bag_key(mut s, INPUT_BAG, 0.0)
+    s.input(INPUT_GO, 3.0, 0.0)
+    bag_key(mut s, INPUT_BAG, 0.0)
+    n = bag_pictures(mut s, n, 10)
+    let at = s.world.players[0].x
+    let _ = bag_pictures(mut s, n, 10)
+    assert s.world.players[0].x == at
+}
+
+test "bag: closed with no change records nothing" {
+    let s = bag_scene()
+    let n = bag_pictures(mut s, 0, 10)
+    let inputs = s.kept.inputs.len()
+    bag_key(mut s, INPUT_BAG, 0.0)
+    n = bag_pictures(mut s, n, 60)
+    bag_key(mut s, INPUT_BAG, 0.0)
+    let _ = bag_pictures(mut s, n, 2)
+    assert s.kept.inputs.len() == inputs
+}
+
+test "bag: a change is written in the recording and read back" {
+    let o = bag_order(rules.BAG_DROP, 3)
+    let line = input_line(5, o)
+    assert line.contains("\"bag\":2") && line.contains("\"slot\":3")
+    let text = "{\"format\":1,\"scene\":\"arena\",\"content\":\"${rules.MOVE_CONTENT}\",\"seed\":\"1\",\"bodies\":0,\"ticks\":6,\"loot\":true,\"bag\":true,\"inputs\":[$line]}"
+    let file = rules.read(std.bytes.of_str(text)) catch { rules.ReplayError { .. } => rules.Recording.empty() }
+    let orders: Vec<rules.Order> = []
+    let _ = rules.orders_at(file, 5, 0, mut orders)
+    assert orders.len() == 1 && orders[0].bag == rules.BAG_DROP && orders[0].slot == 3
+    let world = rules.begin(file) catch { rules.ReplayError { .. } => rules.start(0, 0) }
+    assert world.loot.bags
+}
+
+test "bag: a run with changes plays back the same" {
+    let s = bag_scene()
+    // Carried from the start, here and in the world that plays it back.
+    bag_carry(mut s, 7)
+    bag_carry(mut s, 9)
+    let n = bag_pictures(mut s, 0, 10)
+    // Wear the first, then drop the one left.
+    bag_key(mut s, INPUT_BAG, 0.0)
+    bag_key(mut s, INPUT_TAKE, 0.0)
+    bag_key(mut s, INPUT_BAG_DROP, 0.0)
+    bag_key(mut s, INPUT_BAG, 0.0)
+    s.input(INPUT_GO, 3.0, 1.0)
+    let _ = bag_pictures(mut s, n, 100)
+    assert s.world.loot.worn[0].no == 7 && s.world.loot.bag.is_empty() && s.world.loot.ground.len() == 1
+    let text = bag_joined(s.kept)
+    assert text.contains("\"bag\":1") && text.contains("\"bag\":2")
+    let file = rules.read(std.bytes.of_str(text)) catch { rules.ReplayError { .. } => rules.Recording.empty() }
+    let world = rules.begin(file) catch { rules.ReplayError { .. } => rules.start(0, 0) }
+    world.loot.bag.push(rules.Worn { no: 7, roll: rules.roll_low(7) })
+    world.loot.bag.push(rules.Worn { no: 9, roll: rules.roll_low(9) })
+    let orders: Vec<rules.Order> = []
+    let next: u64 = 0
+    for tick in 0..file.ticks {
+        next = rules.orders_at(file, tick, next, mut orders)
+        rules.step(mut world, orders)
+    }
+    assert world.tick == s.world.tick && world.loot.worn[0].no == 7 && world.loot.ground.len() == 1
+    assert rules.fingerprint(world) == rules.fingerprint(s.world)
+}
+
+test "bag: not while down" {
+    let s = bag_scene()
+    let _ = bag_pictures(mut s, 0, 2)
+    s.world.players[0].down = true
+    bag_key(mut s, INPUT_BAG, 0.0)
+    assert !s.bag.open
+}
+
+test "bag: not without a backpack, nor in a played-back run" {
+    let quiet = open_scene(1, 0, -1, false, true, true, true)
+    quiet.input(INPUT_BAG, 0.0, 0.0)
+    assert !quiet.bag.open
+    let s = bag_scene()
+    s.scripted = true
+    s.input(INPUT_BAG, 0.0, 0.0)
+    assert !s.bag.open
+}
+
+test "bag: a full backpack is named on the find and the line says it" {
+    let s = bag_scene()
+    let _ = bag_pictures(mut s, 0, 2)
+    rules.wear(mut s.world, 7, 3)
+    for _ in 0..rules.MOST_CARRIED {
+        bag_carry(mut s, 11)
+    }
+    let p = s.world.players[0]
+    let serial = rules.lay(mut s.world, 7, 4, p.x + 4000, p.y)
+    let _ = bag_pictures(mut s, 3, 2)
+    assert s.said_labels.contains("Whetstone · Pebble · backpack full")
+    s.input(INPUT_TAKE, 0.0, 0.0)
+    let _ = bag_pictures(mut s, 6, 3)
+    assert s.said_line.contains("Backpack full: press B to make room")
+    assert s.world.loot.ground.len() == 1 && s.world.loot.ground[0].serial == serial
+}
+
+test "bag: finds pushed out in one tick are all said, over a find taken then" {
+    let s = bag_scene()
+    let n = bag_pictures(mut s, 0, 2)
+    let p = s.world.players[0]
+    for i in 0..5i32 {
+        let _ = rules.lay(mut s.world, 10, 20, p.x + 8000, p.y + i * 100)
+    }
+    bag_carry(mut s, 7)
+    bag_carry(mut s, 9)
+    bag_key(mut s, INPUT_BAG, 0.0)
+    bag_key(mut s, INPUT_BAG_DROP, 0.0)
+    bag_key(mut s, INPUT_BAG_DROP, 0.0)
+    // Lying by him as the fight goes on, for an empty place: the tongue's.
+    let _ = rules.lay(mut s.world, 4, 0, p.x + 1000, p.y)
+    bag_key(mut s, INPUT_BAG, 0.0)
+    let _ = bag_pictures(mut s, n, 1)
+    assert s.taken == 1
+    assert s.said_line.contains("Old Hide and Old Hide are gone")
+    assert gone_line([10, 9, 7]).contains("3 finds are gone")
+}
+
+test "bag: a rolled armor shows its number" {
+    let s = bag_scene()
+    s.world.loot.bag.push(rules.Worn { no: rules.BEETLE_BACK, roll: 3 })
+    let waiting: Vec<rules.Order> = []
+    assert panel_text(s.world, waiting.view_of(), 0).contains("Takes 3 off each blow")
+}
+
+test "bag: opened in a blink, his eyes are open" {
+    let s = bag_scene()
+    let n: u32 = 0
+    while !s.eyes.shut() && n < 3000 {
+        n = bag_pictures(mut s, n, 1)
+    }
+    assert s.eyes.shut() && s.bob(0.0).lids
+    bag_key(mut s, INPUT_BAG, 0.0)
+    let _ = bag_pictures(mut s, n, 5)
+    assert s.bag.open && !s.bob(0.0).lids
+}
+
+test "bag: opened while running, the camera looks straight at him" {
+    let s = bag_scene()
+    s.world.waves = false
+    s.input(INPUT_GO, 3.0, 1.0)
+    let n = bag_pictures(mut s, 0, 90)
+    assert std.f32.abs(s.camera.x - s.pose.x) + std.f32.abs(s.camera.z - s.pose.z) > 0.5
+    bag_key(mut s, INPUT_BAG, 0.0)
+    let _ = bag_pictures(mut s, n, 2)
+    assert s.camera.x == s.pose.x && s.camera.z == s.pose.z
+}

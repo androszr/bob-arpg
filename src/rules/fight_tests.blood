@@ -127,9 +127,11 @@ test "crowd: at least 100 alive by tick 600 and never over 300" {
     }
 }
 
-test "crowd: 100 seeded runs keep every enemy inside, clear of posts and apart" {
+// The 100 seeded runs of the crowd, 25 to a test: together they come too near a
+// test case's time limit on a busy Mac.
+priv fn seeded_runs_hold(from: u64) {
     let none: Vec<Order> = []
-    for seed in 0..100u64 {
+    for seed in from..from + 25 {
         let w = start_arena(seed)
         w.players[0].unharmed = 1000000
         for _ in 0..600u32 {
@@ -139,6 +141,22 @@ test "crowd: 100 seeded runs keep every enemy inside, clear of posts and apart" 
         assert all_on_floor(w)
         assert stuck(mut w) == 0
     }
+}
+
+test "crowd: seeded runs 0 to 24 keep every enemy inside, clear of posts and apart" {
+    seeded_runs_hold(0)
+}
+
+test "crowd: seeded runs 25 to 49 keep every enemy inside, clear of posts and apart" {
+    seeded_runs_hold(25)
+}
+
+test "crowd: seeded runs 50 to 74 keep every enemy inside, clear of posts and apart" {
+    seeded_runs_hold(50)
+}
+
+test "crowd: seeded runs 75 to 99 keep every enemy inside, clear of posts and apart" {
+    seeded_runs_hold(75)
 }
 
 test "crowd: 300 on one spot come apart, 8 strike at once, 6 neighbours, decisions on the sixth tick" {

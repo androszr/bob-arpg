@@ -1,8 +1,9 @@
 namespace game
 
 // Finds as they are shown: on the ground, the tongue that takes one, the line of
-// ink a dash leaves, and the words. A find is told without any colour
-// (docs/look.md): its outline, the height of its light and the mark under it.
+// ink a dash leaves, and the words. A find's rank is told by its colour and,
+// without colour, by its outline, the height of its light and the mark under it
+// (docs/look.md).
 
 priv const PEBBLE_MESH: u32 = 46
 priv const SHELL_MESH: u32 = 47
@@ -15,19 +16,24 @@ priv const TONGUE_PLACES: u32 = 53
 priv const WAKE_MESH: u32 = 54
 priv const WAKE_PLACES: u32 = 55
 
+/// The first rank's kind of surface; the others follow (shaders.blood draws
+/// each flat in its rank's colour).
+pub const KIND_RANK: f32 = 20.0
+
 /// The height of each rank's light, in metres.
 pub const COLUMN: [f32; 3] = [1.0, 2.5, 5.0]
 // Where each light begins: just above its outline.
 priv const ABOVE: [f32; 3] = [1.25, 1.55, 1.7]
-/// A find's name shows when Bob is this near, in metres, and no more than the
-/// nearest two are named: more would cover what is about to strike.
-pub const NAMED_WITHIN: f32 = 4.0
+/// A find's name shows when Bob is this near, in metres, and no more than two
+/// are named, the one E takes and the nearest besides: more would cover what is
+/// about to strike.
+pub const NAMED_WITHIN: f32 = 6.0
 pub const MOST_NAMED: u32 = 2
 /// How long the line about a taken find shows, and the tongue is out.
 pub const LINE_SECONDS: f32 = 2.0
 pub const TONGUE_SECONDS: f32 = 0.15
 
-priv const TONGUE_BEADS: u32 = 12
+priv const TONGUE_BEADS: u32 = 24
 priv const WAKE_DASHES: u64 = 240
 // The outline's middle above the ground, and the thickness of its strokes.
 priv const HIGH: f32 = 0.95
@@ -63,6 +69,16 @@ priv fn stroke(mut m: Mesh, x0: f32, y0: f32, x1: f32, y1: f32) {
     let d = at(x0 * LARGE + ox, HIGH + y0 * LARGE + oy, 0.0)
     quad(mut m, a, b, c, d, KIND_INK)
     quad(mut m, d, c, b, a, KIND_INK)
+}
+
+// A triangle of the sign's inside, in the rank's colour, just behind its
+// strokes; corners as the strokes'.
+priv fn fill(mut m: Mesh, x0: f32, y0: f32, x1: f32, y1: f32, x2: f32, y2: f32, kind: f32) {
+    let a = at(x0 * LARGE, HIGH + y0 * LARGE, -0.02)
+    let b = at(x1 * LARGE, HIGH + y1 * LARGE, -0.02)
+    let c = at(x2 * LARGE, HIGH + y2 * LARGE, -0.02)
+    flat(mut m, a, b, c, kind)
+    flat(mut m, c, b, a, kind)
 }
 
 // An upright strip from x0 to x1, seen from both sides.
@@ -101,19 +117,20 @@ priv fn ring_of(mut m: Mesh, inner: f32, outer: f32, y: f32, kind: f32) {
 
 // Bare paper, one or two rings, and for the highest four spikes.
 priv fn ground_mark(mut m: Mesh, rank: u32) {
+    let kind = KIND_RANK + rank.to_f32()
     let wide: f32 = if rank == rules.PEBBLE { 0.42 } else { 0.58 }
     ring_of(mut m, 0.0, wide, 0.01, KIND_PAPER)
-    ring_of(mut m, 0.29, 0.36, 0.012, KIND_INK)
+    ring_of(mut m, 0.29, 0.36, 0.012, kind)
     if rank == rules.PEBBLE { return }
-    ring_of(mut m, 0.46, 0.53, 0.012, KIND_INK)
+    ring_of(mut m, 0.46, 0.53, 0.012, kind)
     if rank != rules.PEARL { return }
     for k in 0..4u32 {
         let turn = std.f32.TAU * k.to_f32() / 4.0
         let tip = on_ground(turn, 0.95, 0.012)
         let left = on_ground(turn - 0.22, 0.53, 0.012)
         let right = on_ground(turn + 0.22, 0.53, 0.012)
-        flat(mut m, left, tip, right, KIND_INK)
-        flat(mut m, right, tip, left, KIND_INK)
+        flat(mut m, left, tip, right, kind)
+        flat(mut m, right, tip, left, kind)
     }
 }
 
@@ -121,12 +138,17 @@ priv fn ground_mark(mut m: Mesh, rank: u32) {
 /// star with four points, with its light and its mark.
 pub fn find_mesh(rank: u32) -> Mesh {
     let m = Mesh.empty()
+    let kind = KIND_RANK + rank.to_f32()
     if rank == rules.PEBBLE {
+        fill(mut m, -0.2, 0.0, 0.0, -0.2, 0.2, 0.0, kind)
+        fill(mut m, -0.2, 0.0, 0.2, 0.0, 0.0, 0.2, kind)
         stroke(mut m, 0.0, -0.2, 0.2, 0.0)
         stroke(mut m, 0.2, 0.0, 0.0, 0.2)
         stroke(mut m, 0.0, 0.2, -0.2, 0.0)
         stroke(mut m, -0.2, 0.0, 0.0, -0.2)
     } else if rank == rules.SHELL {
+        fill(mut m, -0.2, 0.0, 0.0, -0.42, 0.2, 0.0, kind)
+        fill(mut m, -0.2, 0.0, 0.2, 0.0, 0.0, 0.42, kind)
         stroke(mut m, 0.0, -0.42, 0.2, 0.0)
         stroke(mut m, 0.2, 0.0, 0.0, 0.42)
         stroke(mut m, 0.0, 0.42, -0.2, 0.0)
@@ -135,6 +157,9 @@ pub fn find_mesh(rank: u32) -> Mesh {
     } else {
         let xs: [f32; 8] = [0.0, 0.12, 0.5, 0.12, 0.0, -0.12, -0.5, -0.12]
         let ys: [f32; 8] = [0.5, 0.12, 0.0, -0.12, -0.5, -0.12, 0.0, 0.12]
+        for k in 0..8u64 {
+            fill(mut m, 0.0, 0.0, xs[k], ys[k], xs[(k + 1) % 8], ys[(k + 1) % 8], kind)
+        }
         for k in 0..8u64 {
             stroke(mut m, xs[k], ys[k], xs[(k + 1) % 8], ys[(k + 1) % 8])
         }
@@ -221,7 +246,7 @@ pub fn wake_places(wakes: [rules.Wake]) -> Vec<f32> {
 }
 
 /// The finds, the ink lines and, while it is out, the tongue from Bob's mouth.
-pub fn draw_finds(mut k: web.GpuBuf, s: Scene) {
+pub fn draw_finds(mut k: web.GpuBuf, s: Scene, height: f32) {
     let corners = s.find_corners
     let pebbles = find_places(s.world.loot.ground.view_of(), rules.PEBBLE)
     show(mut k, PEBBLE_MESH, PEBBLE_PLACES, corners.pebble, mut pebbles, rules.MOST_LYING)
@@ -240,11 +265,15 @@ pub fn draw_finds(mut k: web.GpuBuf, s: Scene) {
         let along = out * i.to_f32() / TONGUE_BEADS.to_f32()
         put_place(
             mut tongue, s.pose.x + (s.tongue_x - s.pose.x) * along, s.pose.z + (s.tongue_z - s.pose.z) * along,
-            1.0, 0.0, 1.0, s.pose.height + 0.75 - 0.2 * along,
+            1.0, 0.0, 1.0, height + 0.75 - 0.2 * along,
         )
     }
     show(mut k, TONGUE_MESH, TONGUE_PLACES, corners.tongue, mut tongue, TONGUE_BEADS.to_u64())
 }
+
+// A press counts within PRESS_WIDE CSS pixels of the point PRESS_HIGH metres up.
+priv const PRESS_HIGH: f32 = 0.45
+priv const PRESS_WIDE: f32 = 48.0
 
 /// The find under a spot of the screen, by its serial; 0 for none.
 pub fn find_at(ground: [rules.Lying], screen: Screen, spot: Spot) -> u32 {
@@ -252,16 +281,25 @@ pub fn find_at(ground: [rules.Lying], screen: Screen, spot: Spot) -> u32 {
     let best: f32 = 1.0
     let found: u32 = 0
     for f in ground {
-        let mid = project(screen.vp, metres(f.x), HIGH, metres(f.y))
+        // Halfway up, so that the sign, the mark under it and the gap between
+        // them all count.
+        let mid = project(screen.vp, metres(f.x), PRESS_HIGH, metres(f.y))
         let dx = (mid.x + 1.0) * screen.width / 2.0 - spot.x
         let dy = (1.0 - mid.y) * screen.height / 2.0 - spot.y
-        let share = std.f32.sqrt(dx * dx + dy * dy) / 34.0
+        let share = std.f32.sqrt(dx * dx + dy * dy) / PRESS_WIDE
         if share <= best {
             best = share
             found = f.serial
         }
     }
     found
+}
+
+priv fn among(serials: [u32], serial: u32) -> bool {
+    for s in serials {
+        if s == serial { return true }
+    }
+    false
 }
 
 // How far a find lies from (x, z), squared.
@@ -271,51 +309,101 @@ priv fn apart_sq(f: rules.Lying, x: f32, z: f32) -> f32 {
     dx * dx + dz * dz
 }
 
-/// The nearest finds by Bob, a line each: where on the canvas, in CSS pixels,
-/// and the name.
-pub fn name_labels(ground: [rules.Lying], screen: Screen, x: f32, z: f32) -> str {
+/// The word for a rank.
+pub fn rank_word(rank: u32) -> str {
+    if rank == rules.PEBBLE {
+        "Pebble"
+    } else if rank == rules.SHELL {
+        "Shell"
+    } else {
+        "Pearl"
+    }
+}
+
+/// The finds by Bob that are named, a line each: where on the canvas, in CSS
+/// pixels, the rank, 1 on the one E takes (`near`, its serial; 0 for none), the
+/// name and the rank's word. The one E takes is always named. A find in
+/// `blocked` (by serial) has no room in the backpack: it says so, and E is not
+/// marked on it.
+pub fn name_labels(ground: [rules.Lying], screen: Screen, x: f32, z: f32, near: u32, blocked: [u32]) -> str {
+    let marked: u32 = 0
+    for f in ground {
+        if f.serial == near { marked = 1 }
+    }
     let out: str = ""
     for i in 0..ground.len() {
         let f = ground[i]
+        let taken = f.serial == near
         let far = apart_sq(f, x, z)
-        if far > NAMED_WITHIN * NAMED_WITHIN { continue }
-        // How many are nearer; of two as near, the one that lay first.
-        let nearer: u32 = 0
-        for j in 0..ground.len() {
-            let other = apart_sq(ground[j], x, z)
-            if other < far || (other == far && j < i) { nearer += 1 }
+        if !taken {
+            if far > NAMED_WITHIN * NAMED_WITHIN { continue }
+            // How many others are nearer; of two as near, the one that lay first.
+            let nearer: u32 = 0
+            for j in 0..ground.len() {
+                if ground[j].serial == near { continue }
+                let other = apart_sq(ground[j], x, z)
+                if other < far || (other == far && j < i) { nearer += 1 }
+            }
+            if nearer + marked >= MOST_NAMED { continue }
         }
-        if nearer >= MOST_NAMED { continue }
         let mid = project(screen.vp, metres(f.x), 0.0, metres(f.y))
         let px = std.f32.clamp((mid.x + 1.0) * screen.width / 2.0, -1000.0, 100000.0).to_i32()
         let py = std.f32.clamp((1.0 - mid.y) * screen.height / 2.0, -1000.0, 100000.0).to_i32()
+        let rank = rules.find_rank(f.no)
+        let full = among(blocked, f.serial)
+        let key: u32 = if taken && !full { 1 } else { 0 }
         let name = rules.find_name(f.no)
-        out.push("$px $py $name\n")
+        let word = rank_word(rank)
+        let tail = if full { " · backpack full" } else { "" }
+        out.push("$px $py $rank $key $name · $word$tail\n")
     }
     out
 }
 
-/// What is worn, a line a place; empty with nothing.
+/// What is worn, a line a place, each after its rank; empty with nothing.
 pub fn worn_list(worn: [rules.Worn]) -> str {
     let out: str = ""
+    // Three places are an older run's.
+    let gear: u32 = if worn.len() > 3 { rules.GEAR_WORN } else { 0 }
     for i in 0..worn.len() {
         if worn[i].no == 0 { continue }
-        let place = rules.place_name(i)
+        let rank = rules.find_rank(worn[i].no)
+        let place = rules.place_name_in(gear, i)
         let name = rules.find_name(worn[i].no)
-        out.push("$place: $name\n")
+        out.push("$rank $place: $name\n")
     }
     out
 }
 
-pub fn taken_line(no: u32) -> str {
+/// The line after a pick-up, after its rank.
+pub fn taken_line(gear: u32, no: u32) -> str {
+    let rank = rules.find_rank(no)
+    let word = rank_word(rank)
     let name = rules.find_name(no)
-    let does = rules.find_line(no)
-    "$name - $does"
+    let does = rules.find_line_in(gear, no)
+    "$rank $name - $word: $does"
 }
 
-/// The number of a find's fact (web/facts.js): its number, then 16 for each
-/// rank, 64 when it changes a move and 128 for each find worn.
-pub fn find_fact(no: u32, held: u32) -> u32 {
+/// The line about finds a seventh one pushed off the ground, after the rank of
+/// the first: one or two by name, more by their count.
+pub fn gone_line(gone: [u32]) -> str {
+    if gone.is_empty() { return "" }
+    let rank = rules.find_rank(gone[0])
+    let first = rules.find_name(gone[0])
+    let why = "only six finds can lie on the ground"
+    if gone.len() == 1 { return "$rank $first is gone: $why" }
+    if gone.len() == 2 {
+        let second = rules.find_name(gone[1])
+        return "$rank $first and $second are gone: $why"
+    }
+    let count = gone.len()
+    "$rank $count finds are gone: $why"
+}
+
+/// The number of a find's fact (web/facts.js): its number, then 32 for each
+/// rank, 128 when it changes a move, 256 for each find worn and 2,048 for who
+/// asked (`by`: 0 the tongue, 1 E, 2 a press).
+pub fn find_fact(no: u32, held: u32, by: u32) -> u32 {
     let moves: u32 = if rules.changes_move(no) { 1 } else { 0 }
-    no + 16 * rules.find_rank(no) + 64 * moves + 128 * held
+    no + 32 * rules.find_rank(no) + 128 * moves + 256 * held + 2048 * by
 }

@@ -1,0 +1,695 @@
+namespace game
+
+// The movements of an attack (docs/look.md, "Attack movements"): which one
+// shows, how Bob and his sword stand in it, and the sword in his hand. All of
+// it is picture only: the rules' clock of an attack is read, nothing is written,
+// and no chance of the rules is drawn from.
+
+/// The sweeps of a bare sword, movements 1 to 4, and the flares, 5 to 7. A
+/// find's sword has its own list, with the thrust, the low mow and the upward
+/// cut, 8 to 10.
+pub const SWEEPS_SHOWN: u32 = 4
+pub const FLARES_SHOWN: u32 = 3
+pub const THRUST: u32 = 8
+pub const LOW_MOW: u32 = 9
+pub const UPWARD_CUT: u32 = 10
+// The spin, which a strike that goes all round always shows.
+priv const SPIN: u32 = 4
+// After the blow, in ticks: when the grip's factor begins, is whole and ends,
+// and from when a leading hand goes on.
+priv const CARRY_FROM: f32 = 5.0
+priv const CARRY_WHOLE: f32 = 8.0
+priv const CARRY_EASES: f32 = 11.0
+priv const LEAD_FROM: f32 = 8.0
+// The least he squashes to in a strike.
+priv const LEAST_STRIKE: f32 = 0.6
+/// How long a movement shows, in ticks. A sweep's ends two ticks before the
+/// next can begin; a flare's lasts as long as the flare.
+pub const SWEEP_SHOWN: u32 = 13
+pub const FLARE_SHOWN: u32 = 21
+
+const BLADE_MESH: u32 = 64
+const BLADE_EDGE_MESH: u32 = 65
+const STREAK_MESH: u32 = 66
+const BLADE_PLACES: u32 = 67
+
+// The two kinds of attack, as they are mixed into the choice.
+priv const SWEEP: u64 = 0
+priv const FLARE: u64 = 1
+
+// How far the grip to the blade's tip is, in metres. The grip stands where the
+// blade's reach over the ground ends within 2.4 m of him.
+pub const BLADE_LONG: f32 = 1.45
+
+// Past this he would be seen nearly edge on.
+pub const MOST_TURN: f32 = 1.2
+
+/// The attacks of the run so far, and the movement of each kind now showing:
+/// `sweep` is its number less 1 and `flare` its number less 5 (SWEEPS_SHOWN and
+/// FLARES_SHOWN for none yet).
+@derive(Copy)
+pub struct Moves {
+    pub start: u64
+    pub sweeps: u32
+    pub flares: u32
+    pub sweep: u32
+    pub flare: u32
+    // The last picked from a sword's list, which the all-round spin is not.
+    last: u32
+    // The running strike's sword and grip, kept through a swap, and what is
+    // worn for the next one, with whether it goes all round.
+    sword: u32
+    grip: Grip
+    worn_sword: u32
+    worn_grip: Grip
+    round: bool
+}
+
+pub fn Moves.new(start: u64) -> Moves {
+    Moves {
+        start: start, sweeps: 0, flares: 0, sweep: SWEEPS_SHOWN, flare: FLARES_SHOWN, last: SWEEPS_SHOWN, sword: 0,
+        grip: Grip.bare(), worn_sword: 0, worn_grip: Grip.bare(), round: false,
+    }
+}
+
+/// The movements a sword's strikes show.
+pub fn swings_of(sword: u32) -> Vec<u32> {
+    let list: [u32; 3] = if sword == rules.WHETSTONE {
+        [1, 3, LOW_MOW]
+    } else if sword == rules.NICKED_EDGE {
+        [2, 3, UPWARD_CUT]
+    } else if sword == rules.LONG_REED {
+        [3, THRUST, UPWARD_CUT]
+    } else if sword == rules.TWIN_CUT {
+        [1, 2, LOW_MOW]
+    } else {
+        [1, 2, 3]
+    }
+    let out: Vec<u32> = []
+    for kind in list { out.push(kind) }
+    // Bare, the four of always, in their order.
+    if sword == 0 { out.push(SPIN) }
+    out
+}
+
+pub fn is_flare(kind: u32) -> bool {
+    kind > SWEEPS_SHOWN && kind <= SWEEPS_SHOWN + FLARES_SHOWN
+}
+
+/// What he wears for the next strike, and whether the one that begins now goes
+/// all round, as the rules say it: nothing is counted here.
+pub fn Moves.wields(mut m: Moves, sword: u32, grip: Grip, round: bool) {
+    m.worn_sword = sword
+    m.worn_grip = grip
+    m.round = round
+}
+
+/// Once after each tick, with the hero's clock of his attacks: 0 means that one
+/// began in that tick.
+pub fn Moves.hear(mut m: Moves, swing_t: u32, flare_t: u32) {
+    if swing_t == 0 {
+        m.sword = m.worn_sword
+        m.grip = m.worn_grip
+        if m.round {
+            m.sweep = SPIN - 1
+        } else {
+            let list = swings_of(m.sword)
+            let count = rules.clamp_i32(list.len().to_i64(), 0, 8).to_u32()
+            // The last one's place in this list; past its end when another
+            // sword struck it.
+            let had = count
+            for i in 0..list.len() {
+                if list[i] == m.last + 1 { had = rules.clamp_i32(i.to_i64(), 0, 8).to_u32() }
+            }
+            let next = list[next_of(m.start, SWEEP, m.sweeps, count, had).to_u64()]
+            m.sweep = next - 1
+            m.last = next - 1
+        }
+        m.sweeps += 1
+    }
+    if flare_t == 0 {
+        let next = next_of(m.start, FLARE, m.flares, FLARES_SHOWN, m.flare)
+        m.flare = next
+        m.flares += 1
+    }
+}
+
+// Three rounds of the multiply and add the effects use, held below 2^32, each
+// with its high half folded into the low one.
+priv fn stir(v: u64) -> u64 {
+    let out = v % 4294967296
+    for _ in 0..3u32 {
+        out = (out * 1103515245 + 12345) % 4294967296
+        out = out ^ (out / 65536)
+    }
+    out
+}
+
+/// The movement of the attack number `no` of the kind `of` in a run that began
+/// from `start`: one of `count`, never `last`, the others with equal chances.
+pub fn next_of(start: u64, of: u64, no: u32, count: u32, last: u32) -> u32 {
+    let mixed = stir(stir(start % 4294967296 + of * 2654435761) + stir(start / 4294967296) + no.to_u64())
+    let many = count.to_u64()
+    if last >= count { return (mixed % many).to_u32() }
+    ((last.to_u64() + 1 + mixed % (many - 1)) % many).to_u32()
+}
+
+/// Where the sword in his hand stands: the grip, the way it points on the
+/// ground and how far its tip is raised.
+@derive(Copy)
+pub struct Blade {
+    pub held: bool
+    pub x: f32
+    pub z: f32
+    pub height: f32
+    pub fx: f32
+    pub fz: f32
+    pub pitch: f32
+}
+
+/// Bob as this picture shows him: a changed copy of his pose (its place is that
+/// of his feet), his size, the attack's movement (0 none, 1 to 4 and 8 to
+/// 10 the sweeps, 5 to 7 the flares), the blade in his hand and where it was a moment ago; then
+/// what he does (steps.blood), whether his feet are down and his eyes shut
+/// (Scene.bob says), how
+/// far he bends over for each metre up and how far his legs fold.
+@derive(Copy)
+pub struct Shown {
+    pub pose: Pose
+    pub size: f32
+    pub kind: u32
+    pub blade: Blade
+    pub streaks: [Blade; 2]
+    pub act: u32
+    pub down: bool
+    pub lids: bool
+    pub bend_x: f32
+    pub bend_z: f32
+    pub fold: f32
+    /// How far what he wears trails him, in metres (sway.blood).
+    pub sway: [f32; 3]
+}
+
+pub fn Shown.still(pose: Pose) -> Shown {
+    let none = Blade { held: false, x: 0.0, z: 0.0, height: 0.0, fx: 1.0, fz: 0.0, pitch: 0.0 }
+    Shown {
+        pose: pose, size: 1.0, kind: 0, blade: none, streaks: [none, none], act: ACT_STANDING, down: true,
+        lids: false, bend_x: 0.0, bend_z: 0.0, fold: 0.0, sway: [0.0, 0.0, 0.0],
+    }
+}
+
+// One place of a movement, `at` ticks into it. `yaw` is the blade's way in
+// degrees from the attack's way (a flare's from the way to the camera), above 0
+// toward his right; `pitch` its slope; `out` and `high` the grip; `lift`,
+// `tall`, `size` and `turn` are Bob's own.
+@derive(Copy)
+pub struct Key {
+    pub at: f32
+    pub yaw: f32
+    pub pitch: f32
+    pub out: f32
+    pub high: f32
+    pub lift: f32
+    pub tall: f32
+    pub size: f32
+    pub turn: f32
+}
+
+priv fn key(at: f32, yaw: f32, pitch: f32, out: f32, high: f32, lift: f32, tall: f32, size: f32, turn: f32) -> Key {
+    Key { at: at, yaw: yaw, pitch: pitch, out: out, high: high, lift: lift, tall: tall, size: size, turn: turn }
+}
+
+priv fn keys_of(kind: u32) -> [Key; 5] {
+    if kind == 1 {
+        // Wide swing.
+        return [
+            key(0.0, 125.0, 15.0, 0.8, 0.9, 0.0, 1.0, 1.0, -18.0),
+            key(3.0, 95.0, 5.0, 0.95, 0.85, 0.0, 0.95, 1.0, -14.0),
+            key(5.0, -75.0, 0.0, 0.95, 0.8, 0.0, 0.9, 1.0, 12.0),
+            key(8.0, -120.0, 10.0, 0.9, 0.85, 0.0, 0.95, 1.0, 17.0),
+            key(13.0, -100.0, 60.0, 0.75, 0.9, 0.0, 1.0, 1.0, 0.0),
+        ]
+    }
+    if kind == 2 {
+        // Backhand.
+        return [
+            key(0.0, -120.0, -8.0, 0.9, 0.55, 0.0, 0.72, 1.0, 18.0),
+            key(3.0, -90.0, -8.0, 0.95, 0.55, 0.0, 0.74, 1.0, 14.0),
+            key(5.0, 68.0, 93.0, 0.2, 2.0, 0.0, 1.0, 1.0, -12.0),
+            key(8.0, 130.0, 95.0, 0.2, 2.05, 0.05, 1.12, 1.0, -17.0),
+            key(13.0, 100.0, 93.0, 0.3, 2.0, 0.0, 1.0, 1.0, 0.0),
+        ]
+    }
+    if kind == 3 {
+        // Overhead chop.
+        return [
+            key(0.0, 0.0, 130.0, 0.35, 1.9, 0.15, 1.12, 1.0, 0.0),
+            key(3.0, 0.0, 105.0, 0.4, 2.0, 0.5, 1.08, 1.0, 0.0),
+            key(5.0, 0.0, -5.0, 0.95, 0.75, 0.05, 0.8, 1.0, 0.0),
+            key(8.0, 0.0, -12.0, 0.95, 0.65, 0.0, 0.8, 1.0, 0.0),
+            key(13.0, 0.0, 30.0, 0.8, 0.85, 0.0, 1.0, 1.0, 0.0),
+        ]
+    }
+    if kind == 4 {
+        // Spin.
+        return [
+            key(0.0, 130.0, 0.0, 0.9, 0.85, 0.0, 1.0, 1.0, 0.0),
+            key(3.0, 95.0, 0.0, 0.95, 0.85, 0.08, 1.0, 1.0, 30.0),
+            key(5.0, -75.0, 0.0, 0.95, 0.85, 0.12, 1.0, 1.0, 140.0),
+            key(9.0, -230.0, 0.0, 0.95, 0.85, 0.08, 1.0, 1.0, 320.0),
+            key(13.0, -265.0, 10.0, 0.9, 0.85, 0.0, 1.0, 1.0, 360.0),
+        ]
+    }
+    if kind == 5 {
+        // Big croak: low, then up like a ball. The sword rests as usual.
+        return [
+            key(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.76, 1.02, 0.0),
+            key(3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.64, 1.0, 0.0),
+            key(6.0, 0.0, 0.0, 0.0, 0.0, 0.1, 0.85, 1.38, 0.0),
+            key(14.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.95, 1.28, 0.0),
+            key(21.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0),
+        ]
+    }
+    if kind == 6 {
+        // Ground stab.
+        return [
+            key(0.0, 40.0, 105.0, 0.85, 1.3, 0.1, 1.15, 1.0, 0.0),
+            key(4.0, 40.0, 130.0, 0.7, 2.0, 0.8, 1.1, 1.0, 0.0),
+            key(6.0, 90.0, -88.0, 1.35, 1.75, 0.0, 0.72, 1.0, 0.0),
+            key(15.0, 90.0, -88.0, 1.35, 1.75, 0.0, 0.82, 1.0, 0.0),
+            key(21.0, 90.0, -20.0, 0.9, 0.9, 0.0, 1.0, 1.0, 0.0),
+        ]
+    }
+    if kind == THRUST {
+        // Drawn back, then straight out to its full length.
+        return [
+            key(0.0, 0.0, 0.0, 0.1, 0.85, 0.0, 0.94, 1.0, 0.0),
+            key(3.0, 0.0, 0.0, 0.95, 0.85, 0.0, 0.84, 1.0, 0.0),
+            key(5.0, 0.0, 0.0, 0.95, 0.85, 0.0, 0.84, 1.0, 0.0),
+            key(8.0, 0.0, 4.0, 0.65, 0.85, 0.0, 0.92, 1.0, 0.0),
+            key(13.0, 0.0, 20.0, 0.6, 0.9, 0.0, 1.0, 1.0, 0.0),
+        ]
+    }
+    if kind == LOW_MOW {
+        // Level, near the ground, from right to left.
+        return [
+            key(0.0, 115.0, 0.0, 0.9, 0.3, 0.0, 0.7, 1.0, -12.0),
+            key(3.0, 80.0, 0.0, 0.95, 0.25, 0.0, 0.66, 1.0, -8.0),
+            key(5.0, -80.0, 0.0, 0.95, 0.25, 0.0, 0.66, 1.0, 10.0),
+            key(8.0, -125.0, 0.0, 0.9, 0.3, 0.0, 0.72, 1.0, 14.0),
+            key(13.0, -100.0, 30.0, 0.75, 0.8, 0.0, 1.0, 1.0, 0.0),
+        ]
+    }
+    if kind == UPWARD_CUT {
+        // From low in front to over his head.
+        return [
+            key(0.0, 0.0, -15.0, 0.9, 0.8, 0.0, 0.74, 1.0, 0.0),
+            key(3.0, 0.0, -15.0, 0.95, 0.7, 0.0, 0.7, 1.0, 0.0),
+            key(5.0, 0.0, 70.0, 0.65, 1.6, 0.25, 1.05, 1.0, 0.0),
+            key(8.0, 0.0, 112.0, 0.35, 2.0, 0.35, 1.15, 1.0, 0.0),
+            key(13.0, 0.0, 60.0, 0.75, 0.9, 0.0, 1.0, 1.0, 0.0),
+        ]
+    }
+    // Leaping cry.
+    [
+        key(0.0, -60.0, 20.0, 0.85, 0.7, 0.0, 0.78, 1.0, 0.0),
+        key(4.0, -75.0, -15.0, 0.95, 0.55, 0.0, 0.5, 1.0, 0.0),
+        key(6.0, -80.0, 115.0, 1.25, 1.6, 0.9, 1.3, 1.0, 0.0),
+        key(13.0, -80.0, 115.0, 1.25, 1.6, 0.45, 1.15, 1.0, 0.0),
+        key(21.0, -90.0, 40.0, 1.2, 1.15, 0.0, 1.0, 1.0, 0.0),
+    ]
+}
+
+priv fn between(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// Where the movement `kind` (1 to 10) stands `time` ticks into it: straight
+/// lines between its five places.
+pub fn posed(kind: u32, time: f32) -> Key {
+    let keys = keys_of(kind)
+    if time <= keys[0].at { return keys[0] }
+    for i in 1..5u64 {
+        let b = keys[i]
+        if time <= b.at {
+            let a = keys[i - 1]
+            let t = (time - a.at) / (b.at - a.at)
+            return key(
+                time, between(a.yaw, b.yaw, t), between(a.pitch, b.pitch, t), between(a.out, b.out, t),
+                between(a.high, b.high, t), between(a.lift, b.lift, t), between(a.tall, b.tall, t),
+                between(a.size, b.size, t), between(a.turn, b.turn, t),
+            )
+        }
+    }
+    keys[4]
+}
+
+// An angle in degrees, from -180 to 180.
+priv fn nearest_way(degrees: f32) -> f32 {
+    let d = degrees
+    loop {
+        if d <= 180.0 { break }
+        d -= 360.0
+    }
+    loop {
+        if d >= -180.0 { break }
+        d += 360.0
+    }
+    d
+}
+
+// Where a leading hand goes: of the other swings this sword may show next, the
+// start of the one that begins nearest to where this one ends.
+priv fn next_start(kind: u32, sword: u32) -> Key {
+    let end = keys_of(kind)[4].yaw
+    let best = keys_of(kind)[4]
+    let near: f32 = 1000.0
+    for other in swings_of(sword) {
+        if other == kind { continue }
+        let start = keys_of(other)[0]
+        let far = std.f32.abs(nearest_way(start.yaw - end))
+        if far < near {
+            near = far
+            best = start
+        }
+    }
+    best
+}
+
+/// The same with what his gloves and sword do after the blow: up to tick 5 it
+/// is `posed`, and a flare is the same in every outfit.
+pub fn posed_in(kind: u32, time: f32, grip: Grip, sword: u32) -> Key {
+    let k = posed(kind, time)
+    if is_flare(kind) || time <= CARRY_FROM { return k }
+    let last = SWEEP_SHOWN.to_f32()
+    // The factor comes in after the blow and is gone again at the end, so that
+    // he comes to rest as always.
+    let share = std.f32.clamp((time - CARRY_FROM) / (CARRY_WHOLE - CARRY_FROM), 0.0, 1.0)
+        * std.f32.clamp((last - time) / (last - CARRY_EASES), 0.0, 1.0)
+    let by = 1.0 + (grip.follow - 1.0) * share
+    if grip.follow != 1.0 {
+        let blow = posed(kind, CARRY_FROM)
+        k.yaw = blow.yaw + (k.yaw - blow.yaw) * by
+        // The spin goes round one way: carried farther, its blade stops where
+        // the spin ends and never comes back.
+        if kind == SPIN { k.yaw = std.f32.max(k.yaw, keys_of(SPIN)[4].yaw) }
+        k.pitch = blow.pitch + (k.pitch - blow.pitch) * by
+        k.tall = std.f32.max(LEAST_STRIKE, 1.0 + (k.tall - 1.0) * by)
+        // The spin's turn is a whole one and stays so.
+        if kind != SPIN { k.turn *= by }
+    }
+    if grip.lead && time > LEAD_FROM {
+        let to = next_start(kind, sword)
+        let p = std.f32.clamp((time - LEAD_FROM) / (last - LEAD_FROM), 0.0, 1.0)
+        let w = p * p * (3.0 - 2.0 * p)
+        k.yaw += nearest_way(to.yaw - k.yaw) * w
+        k.pitch = between(k.pitch, to.pitch, w)
+        k.out = between(k.out, to.out, w)
+        k.high = between(k.high, to.high, w)
+    }
+    k
+}
+
+/// The movement the hero shows: 0 none, 1 to 4 or 8 to 10 a sweep, 5 to 7 a
+/// flare. A flare counts before a sweep.
+pub fn Moves.showing(m: Moves, hero: rules.Player) -> u32 {
+    if hero.flare_t < FLARE_SHOWN && m.flare < FLARES_SHOWN { return 1 + SWEEPS_SHOWN + m.flare }
+    if hero.swing_t < SWEEP_SHOWN && m.sweep != SWEEPS_SHOWN { return 1 + m.sweep }
+    0
+}
+
+priv fn radians(degrees: f32) -> f32 {
+    degrees * std.f32.PI / 180.0
+}
+
+// The blade of a movement, `ox` and `oz` being the way its yaw is measured
+// from; his hand leans back with his picture.
+priv fn blade_at(pose: Pose, k: Key, ox: f32, oz: f32, lifted: f32) -> Blade {
+    let angle = radians(k.yaw)
+    // His right, looking along (ox, oz), is (-oz, ox).
+    let fx = ox * std.f32.cos(angle) - oz * std.f32.sin(angle)
+    let fz = oz * std.f32.cos(angle) + ox * std.f32.sin(angle)
+    let back = std.f32.sin(LEAN) * k.high
+    Blade {
+        held: true,
+        x: pose.x + fx * k.out - std.f32.sin(YAW) * back,
+        z: pose.z + fz * k.out - std.f32.cos(YAW) * back,
+        height: std.f32.cos(LEAN) * k.high + lifted,
+        fx: fx,
+        fz: fz,
+        pitch: radians(k.pitch),
+    }
+}
+
+// The way a movement's yaw is measured from: the sweep's own way, or for a
+// flare the way to the camera.
+priv fn way_of(hero: rules.Player, flare: bool) -> (f32, f32) {
+    if flare { return (std.f32.sin(YAW), std.f32.cos(YAW)) }
+    let x = hero.swing_x.to_f32()
+    let z = hero.swing_y.to_f32()
+    let long = std.f32.sqrt(x * x + z * z)
+    if long > 0.0 { (x / long, z / long) } else { (0.0, 1.0) }
+}
+
+/// Where the attack's movement holds the sword at the end of this tick, for his
+/// memory to go on from; none without a blade in his hand.
+pub fn Moves.hand(m: Moves, hero: rules.Player) -> Option<Hand> {
+    let kind = m.showing(hero)
+    if kind == 0 || kind == 1 + SWEEPS_SHOWN { return Option.None }
+    let flare = is_flare(kind)
+    let ticks = if flare { hero.flare_t } else { hero.swing_t }
+    let k = posed_in(kind, ticks.to_f32(), m.grip, m.sword)
+    let (ox, oz) = way_of(hero, flare)
+    let angle = radians(k.yaw)
+    let fx = ox * std.f32.cos(angle) - oz * std.f32.sin(angle)
+    let fz = oz * std.f32.cos(angle) + ox * std.f32.sin(angle)
+    Option.Some(Hand { yaw: std.f32.atan2(fz, fx), pitch: radians(k.pitch), out: k.out, high: k.high })
+}
+
+/// Bob as the picture `blend` of a tick after the last one shows him: `under` is
+/// how his moving and standing show him (steps.blood) and `pose` his true place.
+/// Without an attack `under` comes back as it is. In one it keeps the feet, the
+/// lean from them and part of the hop, and takes his body, his turn and the
+/// blade from the attack.
+pub fn Moves.shown(m: Moves, hero: rules.Player, pose: Pose, under: Shown, blend: f32) -> Shown {
+    let out = under
+    let kind = m.showing(hero)
+    if kind == 0 { return out }
+    let flare = is_flare(kind)
+    let ticks = if flare { hero.flare_t } else { hero.swing_t }
+    let time = ticks.to_f32() + blend
+    let k = posed_in(kind, time, m.grip, m.sword)
+    let running = 0.4 * under.pose.height
+    out.kind = kind
+    out.size = k.size
+    out.bend_x = pose.x - under.pose.x
+    out.bend_z = pose.z - under.pose.z
+    out.fold = 0.0
+    out.pose.height = running + k.lift
+    out.pose.tall = pose.tall * k.tall
+    let side = sided_of(under.pose.turn + radians(k.turn))
+    out.pose.back = under.pose.back != side.back
+    out.pose.turn = side.turn
+    // The big croak keeps the sword where it was, at the height of his body as
+    // this movement draws it.
+    if kind == 1 + SWEEPS_SHOWN {
+        if out.blade.held {
+            out.blade.height = under.blade.height - under.pose.height + 0.3 * under.fold + out.pose.height
+        }
+        return out
+    }
+    let (ox, oz) = way_of(hero, flare)
+    out.blade = blade_at(pose, k, ox, oz, out.pose.height)
+    let first = posed_in(kind, time - 0.7, m.grip, m.sword)
+    let second = posed_in(kind, time - 1.4, m.grip, m.sword)
+    out.streaks = [
+        blade_at(pose, first, ox, oz, running + first.lift),
+        blade_at(pose, second, ox, oz, running + second.lift),
+    ]
+    out
+}
+
+// --- the sword in his hand ----------------------------------------------
+
+// The blade's cells across, and the one its middle runs through, for each find.
+priv fn cell_wide(sword: u32) -> f32 {
+    if sword == rules.WHETSTONE { return 0.17 }
+    if sword == rules.NICKED_EDGE { return 0.18 }
+    if sword == rules.TWIN_CUT { return 0.13 }
+    0.12
+}
+
+priv fn middle_of(sword: u32) -> f32 {
+    if sword == rules.WHETSTONE || sword == rules.TWIN_CUT { return 2.0 }
+    if sword == rules.NICKED_EDGE { return 1.5 }
+    1.0
+}
+
+// The stretch of the blade, from its grip, that row `i` of a sword's drawing
+// covers, `rows` rows from the tip to the guard.
+priv fn stretch(sword: u32, i: u64, rows: u64) -> (f32, f32) {
+    let n = (rows - 1).to_f32()
+    let each = (blade_long(sword) - 0.18) / n
+    let low = 0.18 + each * (rows - 2 - i).to_f32()
+    (low, low + each)
+}
+
+// The cells across of one row: how far each reaches, in y.
+priv fn across(sword: u32, line: str) -> (f32, f32) {
+    let low: f32 = 100.0
+    let high: f32 = -100.0
+    for j in 0..4u64 {
+        if line.byte(j) == '.' { continue }
+        let y = (j.to_f32() - middle_of(sword)) * cell_wide(sword)
+        low = std.f32.min(low, y - cell_wide(sword) / 2.0)
+        high = std.f32.max(high, y + cell_wide(sword) / 2.0)
+    }
+    (low, high)
+}
+
+// The shader's materials of Bob (bob.blood): green, the sword's paper, ink.
+priv const SWORD_GREEN: f32 = 0.0
+priv const SWORD_STEEL: f32 = 5.0
+priv const SWORD_EDGE_INK: f32 = 6.0
+
+/// The sword in his hand: its grip at the middle of the mesh, the blade along
+/// +x, paper with an ink rim above, below and to both sides; a find's sword has
+/// its own length and width, from the drawing of the one at rest.
+pub fn bob_blade(sword: u32) -> Mesh {
+    let m = Mesh.empty()
+    let steel = KIND_BOB + SWORD_STEEL
+    let ink = KIND_BOB + SWORD_EDGE_INK
+    slab(mut m, -0.24, -0.06, -0.06, 0.06, 0.06, 0.06, ink)
+    slab(mut m, 0.06, -0.26, -0.1, 0.18, 0.26, 0.1, ink)
+    let long = blade_long(sword)
+    if sword == 0 {
+        slab(mut m, 0.18, -0.12, -0.05, long - 0.05, 0.12, 0.05, steel)
+        slab(mut m, 0.16, -0.16, -0.025, long, 0.16, 0.025, ink)
+        slab(mut m, 0.16, -0.03, -0.09, long, 0.03, 0.09, ink)
+        return m
+    }
+    // The rank shows on the guard.
+    let rank = KIND_BOB + (RANKS + rules.find_rank(sword)).to_f32()
+    slab(mut m, 0.07, -0.09, -0.11, 0.17, 0.09, 0.11, rank)
+    let rows = sword_rows(sword)
+    let wide = cell_wide(sword)
+    for i in 0..rows.len() - 1 {
+        let (x0, x1) = stretch(sword, i, rows.len())
+        let end = std.f32.min(x1, long - 0.05)
+        for j in 0..4u64 {
+            let c = rows[i].byte(j)
+            if c == '.' { continue }
+            let y = (j.to_f32() - middle_of(sword)) * wide
+            let colour = if c == 'L' {
+                KIND_BOB + LIGHT.to_f32()
+            } else if c == 'K' {
+                ink
+            } else {
+                steel
+            }
+            slab(mut m, x0, y - wide / 2.0, -0.05, end, y + wide / 2.0, 0.05, colour)
+            slab(mut m, x0, y - wide / 2.0 - 0.04, -0.025, x1, y + wide / 2.0 + 0.04, 0.025, ink)
+            slab(mut m, x0, y - 0.03, -0.09, x1, y + 0.03, 0.09, ink)
+        }
+    }
+    m
+}
+
+/// Green strips along all four sides of the blade, so that they show from any
+/// slope.
+pub fn blade_edge(sword: u32) -> Mesh {
+    let m = Mesh.empty()
+    let green = KIND_BOB + SWORD_GREEN
+    let tip = blade_long(sword)
+    let long = tip + 0.04
+    if sword == 0 {
+        slab(mut m, 0.18, 0.16, -0.015, long, 0.19, 0.015, green)
+        slab(mut m, 0.18, -0.19, -0.015, long, -0.16, 0.015, green)
+        slab(mut m, 0.18, -0.015, 0.09, long, 0.015, 0.12, green)
+        slab(mut m, 0.18, -0.015, -0.12, long, 0.015, -0.09, green)
+        slab(mut m, tip, -0.19, -0.015, long, 0.19, 0.015, green)
+        return m
+    }
+    // Round the outside of each row, so that the edge follows the blade's shape.
+    let rows = sword_rows(sword)
+    for i in 0..rows.len() - 1 {
+        let (x0, x1) = stretch(sword, i, rows.len())
+        let (y0, y1) = across(sword, rows[i])
+        slab(mut m, x0, y1 + 0.04, -0.015, x1, y1 + 0.07, 0.015, green)
+        slab(mut m, x0, y0 - 0.07, -0.015, x1, y0 - 0.04, 0.015, green)
+    }
+    slab(mut m, 0.18, -0.015, 0.09, long, 0.015, 0.12, green)
+    slab(mut m, 0.18, -0.015, -0.12, long, 0.015, -0.09, green)
+    let (low, high) = across(sword, rows[0])
+    slab(mut m, tip, low - 0.07, -0.015, long, high + 0.07, 0.015, green)
+    m
+}
+
+/// A thin line of ink where the outer part of the blade just was.
+pub fn bob_streak(sword: u32) -> Mesh {
+    let m = Mesh.empty()
+    let long = blade_long(sword)
+    slab(mut m, long - 0.75, -0.025, -0.025, long, 0.025, 0.025, KIND_INK)
+    m
+}
+
+@derive(Copy)
+pub struct MoveCorners {
+    pub blade: u32
+    pub edge: u32
+    pub streak: u32
+}
+
+pub fn MoveCorners.none() -> MoveCorners {
+    MoveCorners { blade: 0, edge: 0, streak: 0 }
+}
+
+priv fn send_blade(mut k: web.GpuBuf, id: u32, m: Mesh) -> u32 {
+    let bytes = bytes_of(m.data.view_of())
+    k.create_buffer(id, bytes.view_of(), false)
+    vertices(m)
+}
+
+/// The meshes of the sword in his hand, under their own numbers, in place of
+/// what was there.
+pub fn dress_blade(mut k: web.GpuBuf, sword: u32) -> MoveCorners {
+    MoveCorners {
+        blade: send_blade(mut k, BLADE_MESH, bob_blade(sword)),
+        edge: send_blade(mut k, BLADE_EDGE_MESH, blade_edge(sword)),
+        streak: send_blade(mut k, STREAK_MESH, bob_streak(sword)),
+    }
+}
+
+/// The meshes, of a bare sword, and their one place.
+pub fn make_moves(mut k: web.GpuBuf) -> MoveCorners {
+    let corners = dress_blade(mut k, 0)
+    let at: [f32; 6] = [0.0, 0.0, 1.0, 0.0, 1.0, 0.0]
+    let bytes = bytes_of(at)
+    k.create_buffer(BLADE_PLACES, bytes.view_of(), true)
+    corners
+}
+
+// One mesh at the blade's place, tilted up about the grip. A size below 0 is
+// drawn white.
+priv fn draw_at(mut k: web.GpuBuf, mesh: u32, count: u32, blade: Blade, white: bool) {
+    let at: [f32; 6] = [blade.x, blade.z, blade.fx, blade.fz, if white { -1.0 } else { 1.0 }, blade.height]
+    let bytes = bytes_of(at)
+    k.update_buffer(BLADE_PLACES, 0, bytes.view_of())
+    k.uniform_2f("u_squash", 1.0, 1.0)
+    k.uniform_3f("u_lean", blade.pitch, blade.fx, blade.fz)
+    draw(mut k, mesh, BLADE_PLACES, count, 1)
+}
+
+/// The sword in his hand and the streaks behind it. Leaves the shader's squash
+/// and lean changed.
+pub fn draw_blade(mut k: web.GpuBuf, shown: Shown, corners: MoveCorners, white: bool) {
+    draw_at(mut k, BLADE_MESH, corners.blade, shown.blade, white)
+    for streak in shown.streaks {
+        if streak.held { draw_at(mut k, STREAK_MESH, corners.streak, streak, false) }
+    }
+}
+
+/// Its green edge, for the pass over everything.
+pub fn draw_blade_edge(mut k: web.GpuBuf, shown: Shown, corners: MoveCorners) {
+    draw_at(mut k, BLADE_EDGE_MESH, corners.edge, shown.blade, false)
+}

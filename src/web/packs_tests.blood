@@ -1,0 +1,62 @@
+namespace game
+
+// How long a pack lasted, from its first hit to its last death (the event
+// `pack_cleared`, analytics/events.md).
+
+// A dungeon with only its first pack left, and that pack's members.
+priv fn lone_pack() -> rules.World {
+    let w = rules.start_dungeon(1, 1)
+    let kept: Vec<rules.Enemy> = []
+    for e in w.enemies {
+        if e.pack == 1 { kept.push(e) }
+    }
+    w.enemies = move kept
+    w
+}
+
+priv fn told(kind: u32, e: rules.Enemy) -> rules.Event {
+    rules.Event.of(kind, e.id, e.x, e.y, 0, if kind == rules.FALL { rules.clamp_i32(e.pack.to_u64().to_i64(), 0, 1000000) } else { 0 })
+}
+
+test "a cleared pack tells its size and the ticks from its first hit" {
+    let w = lone_pack()
+    let size = rules.clamp_i32(w.enemies.len().to_i64(), 0, 300).to_u32()
+    let fights: Vec<PackFight> = []
+    let found: Vec<Told> = []
+    let hit: Vec<rules.Event> = []
+    hit.push(told(rules.HIT, w.enemies[0]))
+    pack_fights(mut fights, hit.view_of(), w.enemies.view_of(), 100, mut found)
+    assert found.is_empty() && fights.len() == 1
+    let last: Vec<rules.Event> = []
+    for e in w.enemies {
+        last.push(told(rules.HIT, e))
+        last.push(told(rules.FALL, e))
+    }
+    let none: Vec<rules.Enemy> = []
+    pack_fights(mut fights, last.view_of(), none.view_of(), 160, mut found)
+    assert fights.is_empty() && found.len() == 2
+    assert found[0].code == FACT_PACK_SIZE && found[0].value == size
+    assert found[1].code == FACT_PACK_CLEARED && found[1].value == 60
+}
+
+test "a pack felled by its first hit takes no time, and a fall of Bob forgets it" {
+    let w = lone_pack()
+    let size = rules.clamp_i32(w.enemies.len().to_i64(), 0, 300).to_u32()
+    let all: Vec<rules.Event> = []
+    for e in w.enemies {
+        all.push(told(rules.HIT, e))
+        all.push(told(rules.FALL, e))
+    }
+    let none: Vec<rules.Enemy> = []
+    let fights: Vec<PackFight> = []
+    let found: Vec<Told> = []
+    pack_fights(mut fights, all.view_of(), none.view_of(), 7, mut found)
+    assert found.len() == 2 && found[0].value == size && found[1].value == 0
+    let hit: Vec<rules.Event> = []
+    hit.push(told(rules.HIT, w.enemies[0]))
+    pack_fights(mut fights, hit.view_of(), w.enemies.view_of(), 100, mut found)
+    let down: Vec<rules.Event> = []
+    down.push(rules.Event.of(rules.FELL, 0, 0, 0, 0, 0))
+    pack_fights(mut fights, down.view_of(), w.enemies.view_of(), 101, mut found)
+    assert fights.is_empty() && found.len() == 2
+}

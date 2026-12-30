@@ -1,0 +1,528 @@
+namespace rules
+
+// Five places to wear things (docs/fight.md, "Finds"): the sets, the five new
+// finds and what each does, and the recording that holds them.
+
+priv fn gear_world(seed: u64) -> World {
+    let w = start_swing(seed)
+    loot_on(mut w)
+    gear_on(mut w, GEAR_WORN)
+    w
+}
+
+// An enemy at (dx, dy) from Bob that neither walks nor strikes.
+priv fn gear_mark(mut w: World, dx: i32, dy: i32, life: i32) -> u64 {
+    let p = w.players[0]
+    let _ = add_enemy(mut w, ANT, p.x + dx, p.y + dy)
+    let i = w.enemies.len() - 1
+    w.enemies[i].stagger = 100000
+    w.enemies[i].rest = 100000
+    w.enemies[i].life = life
+    i
+}
+
+priv fn gear_give(mut w: World, order: Order) {
+    let orders: Vec<Order> = []
+    orders.push(order)
+    step(mut w, orders)
+}
+
+// The ticks between two sweeps with the button held on the ground.
+priv fn gear_sweep_gap(mut w: World) -> u32 {
+    let p = w.players[0]
+    let order = Order.to(p.x + 4000, p.y)
+    order.held = true
+    order.stand = true
+    let none: Vec<Order> = []
+    let first: u32 = 0
+    for tick in 0..100u32 {
+        if tick == 0 {
+            gear_give(mut w, order)
+        } else {
+            step(mut w, none)
+        }
+        for event in w.events {
+            if event.kind != SWEPT { continue }
+            if first != 0 { return tick + 1 - first }
+            first = tick + 1
+        }
+    }
+    0
+}
+
+// How far he goes on a tick in which he is sweeping as he runs.
+priv fn gear_pace(mut w: World) -> i32 {
+    let p = w.players[0]
+    let _ = gear_mark(mut w, 2000, 0, 1000000)
+    let order = Order.to(p.x + 12000, p.y)
+    order.held = true
+    gear_give(mut w, order)
+    let none: Vec<Order> = []
+    for _ in 0..3u32 {
+        step(mut w, none)
+    }
+    let q = w.players[0]
+    assert q.swing_t < SWEEP_SLOW
+    length(q.x - q.prev_x, q.y - q.prev_y)
+}
+
+priv fn gear_hurt(mut w: World, blow: i32) -> i32 {
+    let before = w.players[0].life
+    w.players[0].hurt_wait = 0
+    w.players[0].unharmed = 0
+    strike_hero(mut w, blow)
+    before - w.players[0].life
+}
+
+test "gear: an older run keeps three places and its twelve finds where they were" {
+    let w = start_swing(1)
+    loot_on(mut w)
+    assert w.loot.gear == 0 && w.loot.worn.len() == 3 && places_of(0) == 3 && finds_of(0) == 12
+    for no in 1..13u32 {
+        assert place_in(w.loot, no) == find_place(no)
+    }
+}
+
+test "gear: a run of today has five places and every find in its own" {
+    let w = gear_world(1)
+    assert w.loot.worn.len() == 5 && places_of(GEAR_WORN) == 5 && finds_of(GEAR_WORN) == 17
+    let want: [u64; 17] = [
+        SHOES, SWORD, SWORD, CHARM_PLACE, SHOES, CHARM_PLACE, SWORD, SWORD, SHOES, ARMOR, CHARM_PLACE, CHARM_PLACE,
+        ARMOR, ARMOR, GLOVES, GLOVES, GLOVES,
+    ]
+    for no in 1..18u32 {
+        assert place_in(w.loot, no) == want[no.to_u64() - 1]
+    }
+    let names: [str; 5] = ["Sword", "Armor", "Gloves", "Shoes", "Charm"]
+    for i in 0..5u64 {
+        assert place_name_in(GEAR_WORN, i) == names[i]
+    }
+}
+
+test "gear: the five new finds have their rank, name and line" {
+    let ranks: [u32; 5] = [SHELL, PEARL, PEBBLE, SHELL, PEARL]
+    let names: [str; 5] = ["Beetle Back", "Ebb Mail", "Reed Wraps", "Stone Fists", "Wasp Hands"]
+    for i in 0..5u64 {
+        let no = BEETLE_BACK + [0u32, 1, 2, 3, 4][i]
+        assert find_rank(no) == ranks[i] && find_name(no) == names[i] && !find_line(no).is_empty()
+        assert !changes_move(no)
+    }
+    assert roll_low(BEETLE_BACK) == 2 && roll_high(BEETLE_BACK) == 3
+}
+
+// Which finds drop in a run of this set, and how often each rank does.
+priv fn gear_dropped(gear: u32, mut seen: Vec<u32>) -> [u32; 3] {
+    let ranks: [u32; 3] = [0; 3]
+    for seed in 0..1000u64 {
+        let loot = Loot.new(seed)
+        loot.on = true
+        loot.gear = gear
+        for _ in 0..100u32 {
+            let got = drop_roll(mut loot, Fallen { kind: BEETLE, champion: false, last_side: false, last_hall: false })
+            if got.no == 0 { continue }
+            seen[got.no.to_u64()] += 1
+            ranks[find_rank(got.no).to_u64()] += 1
+        }
+    }
+    ranks
+}
+
+test "gear: an older run never drops one of the new five" {
+    let seen: Vec<u32> = Vec.filled(18, 0u32)
+    let _ = gear_dropped(0, mut seen)
+    for no in 13..18u64 {
+        assert seen[no] == 0
+    }
+}
+
+test "gear: a run of today drops all seventeen, each rank as often as before" {
+    let seen: Vec<u32> = Vec.filled(18, 0u32)
+    let now = gear_dropped(GEAR_WORN, mut seen)
+    for no in 1..18u64 {
+        assert seen[no] > 0
+    }
+    let other: Vec<u32> = Vec.filled(18, 0u32)
+    let before = gear_dropped(0, mut other)
+    for r in 0..3u64 {
+        let a = clamp_i32(now[r].to_u64().to_i64(), 0, 1000000)
+        let b = clamp_i32(before[r].to_u64().to_i64(), 0, 1000000)
+        let apart = if a > b { a - b } else { b - a }
+        assert apart * 10 <= b
+    }
+}
+
+test "gear: a find the set does not hold is never worn, also with every one on" {
+    let w = start_swing(1)
+    loot_on(mut w)
+    loot_every(mut w)
+    for no in 13..18u32 {
+        assert !has_find(w, no)
+    }
+    assert sweep_wait_of(w) == SWEEP_WAIT && slows(w) && heavy_times(w) == 2 && healed(w) == 1 && blunted(w, 10) == 10
+}
+
+test "gear: Beetle Back takes its roll off each blow and leaves at least 1" {
+    let w = gear_world(1)
+    assert gear_hurt(mut w, 10) == 10
+    wear(mut w, BEETLE_BACK, 3)
+    assert gear_hurt(mut w, 10) == 7
+    assert gear_hurt(mut w, 2) == 1
+    wear(mut w, OLD_HIDE, 15)
+    assert gear_hurt(mut w, 10) == 10
+}
+
+test "gear: Ebb Mail gives 3 life for a fall, never past the most" {
+    let w = gear_world(1)
+    w.players[0].life = 50
+    let a = gear_mark(mut w, 2000, 0, 5)
+    hit_enemy(mut w, a, 10)
+    assert w.players[0].life == 51
+    wear(mut w, EBB_MAIL, 0)
+    let b = gear_mark(mut w, 2000, 0, 5)
+    hit_enemy(mut w, b, 10)
+    assert w.players[0].life == 54
+    w.players[0].life = 99
+    let c = gear_mark(mut w, 2000, 0, 5)
+    hit_enemy(mut w, c, 10)
+    assert w.players[0].life == 100
+}
+
+test "gear: Reed Wraps brings the sweeps 14 ticks apart, and ends with a swap" {
+    let w = gear_world(1)
+    assert gear_sweep_gap(mut w) == 15
+    let quick = gear_world(1)
+    wear(mut quick, REED_WRAPS, 0)
+    assert gear_sweep_gap(mut quick) == 14
+    wear(mut quick, STONE_FISTS, 0)
+    assert sweep_wait_of(quick) == 15
+}
+
+test "gear: Wasp Hands brings the sweeps 13 ticks apart" {
+    let w = gear_world(1)
+    wear(mut w, WASP_HANDS, 0)
+    assert gear_sweep_gap(mut w) == 13 && !slows(w)
+}
+
+test "gear: with Wasp Hands he does not slow down while striking" {
+    let bare = gear_world(1)
+    let slow = gear_pace(mut bare)
+    let quick = gear_world(1)
+    wear(mut quick, WASP_HANDS, 0)
+    let fast = gear_pace(mut quick)
+    assert fast >= slow * 2 - 2
+}
+
+test "gear: with Stone Fists a heavy hit counts three times" {
+    assert damage_times(10, 0, 0, 3, 2) == 28 && damage_times(10, 0, 0, 2, 2) == damage(10, 0, 0, true, 2)
+    let w = gear_world(1)
+    wear(mut w, STONE_FISTS, 0)
+    wear(mut w, NICKED_EDGE, 200)
+    let i = gear_mark(mut w, 2000, 0, 100000)
+    let p = w.players[0]
+    let order = Order.to(p.x + 2000, p.y)
+    order.held = true
+    order.stand = true
+    gear_give(mut w, order)
+    let none: Vec<Order> = []
+    for _ in 0..8u32 {
+        step(mut w, none)
+    }
+    let lost = 100000 - w.enemies[i].life
+    assert lost >= SWEEP_LOW * 3 && lost % 3 == 0 && heavy_times(w) == 3
+}
+
+test "gear: with a backpack a swap moves each find to its place" {
+    let w = gear_world(1)
+    bag_on(mut w)
+    wear(mut w, WHETSTONE, 3)
+    w.loot.bag.push(Worn { no: WASP_HANDS, roll: 0 })
+    let order = Order.to(0, 0)
+    order.stay = true
+    order.bag = BAG_WEAR
+    gear_give(mut w, order)
+    assert w.loot.worn[GLOVES].no == WASP_HANDS && w.loot.worn[SWORD].no == WHETSTONE && w.loot.bag.is_empty()
+}
+
+test "gear: a fall in the arena leaves five empty places" {
+    let w = start_loot(3)
+    wear(mut w, BEETLE_BACK, 2)
+    strike_hero(mut w, 100000)
+    let none: Vec<Order> = []
+    for _ in 0..(RISE_AT + 2) {
+        step(mut w, none)
+    }
+    assert w.loot.gear == GEAR_WORN && w.loot.worn.len() == 5
+    for i in 0..5u64 {
+        assert w.loot.worn[i].no == 0
+    }
+}
+
+test "gear: a fall in a dungeon keeps what he wears in its places" {
+    let w = start_dungeon_loot(1, 1)
+    wear(mut w, BEETLE_BACK, 2)
+    strike_hero(mut w, 100000)
+    let none: Vec<Order> = []
+    for _ in 0..(CONTROL_AT + 2) {
+        step(mut w, none)
+    }
+    assert w.loot.gear == GEAR_WORN && w.loot.worn[ARMOR].no == BEETLE_BACK
+}
+
+test "gear: live starts have five places and the measured Bob is dressed" {
+    assert start_loot(1).loot.gear == GEAR_WORN && start_dungeon_loot(1, 1).loot.gear == GEAR_WORN
+    assert start_take(1, false).loot.gear == GEAR_WORN && start_worn(1, 7).loot.worn[SWORD].no == WHETSTONE
+    for w in [start_measure(1).loot.worn.clone(), start_dungeon_measure(1, 1).loot.worn.clone()] {
+        assert w.len() == 5
+        for i in 0..5u64 {
+            assert w[i].no != 0 && gear_place(w[i].no) == i
+        }
+    }
+}
+
+test "gear: a check's run starts with the finds it names, each in its place" {
+    let finds: [u32; 3] = [WASP_HANDS, BEETLE_BACK, TWIN_CUT]
+    for number in [0u32, 1] {
+        let w = start_dressed(1, number, false, finds)
+        assert w.dungeon.number == number && w.loot.bags
+        assert w.loot.worn[GLOVES].no == WASP_HANDS && w.loot.worn[ARMOR].no == BEETLE_BACK
+        assert w.loot.worn[SWORD].no == TWIN_CUT && w.loot.worn[SHOES].no == 0
+    }
+}
+
+test "gear: the set is part of the fingerprint only above 0" {
+    let old = start_swing(1)
+    loot_on(mut old)
+    let new = start_swing(1)
+    loot_on(mut new)
+    gear_on(mut new, GEAR_WORN)
+    assert fingerprint(old) != fingerprint(new)
+}
+
+test "gear: a recording with a set these rules do not know is refused" {
+    let text = "{\"format\":1,\"scene\":\"arena\",\"content\":\"${MOVE_CONTENT}\",\"seed\":\"1\",\"ticks\":1,\"bodies\":0,\"loot\":true,\"gear\":3,\"inputs\":[],\"expect\":[]}"
+    let bytes = std.bytes.of_str(text)
+    let refused = false
+    let _ = read(bytes.view_of()) catch {
+        ReplayError { code, .. } => {
+            refused = code == 11
+            Recording.empty()
+        }
+    }
+    assert refused
+}
+
+test "gear: the golden recording with swaps reaches its answers with five places" {
+    provide { std.sys.Host } {
+        let bytes: Vec<u8> = std.sys.Fs.read("replays/loot-5.json") catch {
+            std.sys.IoError { .. } => [],
+        }
+        assert !bytes.is_empty()
+        let file = read(bytes.view_of()) catch {
+            ReplayError { .. } => Recording.empty(),
+        }
+        assert file.gear == 1 && file.dungeon > 0
+        let swaps: u32 = 0
+        for input in file.inputs {
+            if input.bag == BAG_WEAR { swaps += 1 }
+        }
+        assert swaps > 0
+        let reached: Vec<Reached> = play(bytes.view_of()) catch {
+            ReplayError { .. } => [],
+        }
+        assert reached.len() > 0 && hex16(reached[reached.len() - 1].fingerprint) == file.expect[file.expect.len() - 1].fingerprint
+    }
+}
+
+// --- what set 2 changes in the fight ----------------------------------------
+
+priv fn gear_of(seed: u64, gear: u32, no: u32) -> World {
+    let w = start_swing(seed)
+    loot_on(mut w)
+    gear_on(mut w, gear)
+    if no != 0 { wear(mut w, no, roll_low(no)) }
+    w
+}
+
+// Holds the strike toward +x until the tick that strikes, at most `most` ticks.
+priv fn gear_strike(mut w: World, swap: u32) {
+    let p = w.players[0]
+    let order = Order.to(p.x + 4000, p.y)
+    order.held = true
+    order.stand = true
+    gear_give(mut w, order)
+    let none: Vec<Order> = []
+    if swap != 0 { wear(mut w, swap, roll_low(swap)) }
+    for _ in 0..8u32 {
+        if gear_saw_hit(w) { return }
+        step(mut w, none)
+    }
+}
+
+priv fn gear_saw_hit(w: World) -> bool {
+    for event in w.events {
+        if event.kind == HIT { return true }
+    }
+    false
+}
+
+// How far a struck enemy of `kind` 1,500 ahead is pushed, and its two clocks
+// right after the tick of the hit.
+priv fn gear_struck(gear: u32, no: u32, kind: u32, swap: u32) -> (i32, u32, u32) {
+    let w = gear_of(1, gear, no)
+    let p = w.players[0]
+    let _ = add_enemy(mut w, kind, p.x + 1500, p.y)
+    let i = w.enemies.len() - 1
+    w.enemies[i].stagger = 100000
+    w.enemies[i].rest = 100000
+    w.enemies[i].life = 1000000
+    let from = w.enemies[i].x
+    gear_strike(mut w, swap)
+    assert gear_saw_hit(w)
+    (w.enemies[i].x - from, w.enemies[i].stagger, w.enemies[i].flash)
+}
+
+test "gear: Whetstone pushes twice as far, only from set 2" {
+    let (old, _, _) = gear_struck(1, WHETSTONE, ANT, 0)
+    let (now, stands, _) = gear_struck(2, WHETSTONE, ANT, 0)
+    let (bare, _, _) = gear_struck(2, 0, ANT, 0)
+    assert old == SWEEP_PUSH && bare == SWEEP_PUSH && now == 716
+    assert stands == STAGGER - 1
+}
+
+test "gear: Nicked Edge makes a struck bug stand 10 ticks, its flash stays 5" {
+    let (_, old, _) = gear_struck(1, NICKED_EDGE, ANT, 0)
+    let (push, now, flash) = gear_struck(2, NICKED_EDGE, ANT, 0)
+    assert old == STAGGER - 1 && now == 9 && flash == STAGGER - 1 && push == SWEEP_PUSH
+}
+
+test "gear: a beetle takes 40 in 100 of Whetstone's push and Nicked Edge does not hold it" {
+    let (push, _, _) = gear_struck(2, WHETSTONE, BEETLE, 0)
+    let (_, stands, _) = gear_struck(2, NICKED_EDGE, BEETLE, 0)
+    // A beetle held 100,000 ticks only counts them down.
+    assert push == 286 && stands > 90000
+}
+
+test "gear: a swap in a strike keeps the push, stagger and width it began with" {
+    let (push, stands, _) = gear_struck(2, WHETSTONE, ANT, NICKED_EDGE)
+    assert push == 716 && stands == STAGGER - 1
+    let (other, held, _) = gear_struck(2, NICKED_EDGE, ANT, WHETSTONE)
+    assert other == SWEEP_PUSH && held == 9
+    let w = gear_of(1, 2, TWIN_CUT)
+    gear_strike(mut w, 0)
+    wear(mut w, WHETSTONE, roll_low(WHETSTONE))
+    assert sweep_shape(w, true).cos == -512 && sweep_shape(w, false).cos == SWEEP_COS
+}
+
+// Whether the first sweep, toward +x, reaches an ant at (dx, dy) from Bob.
+priv fn gear_reaches(gear: u32, dx: i32, dy: i32) -> bool {
+    let w = gear_of(1, gear, TWIN_CUT)
+    let i = gear_mark(mut w, dx, dy, 1000000)
+    gear_strike(mut w, 0)
+    w.enemies[i].life < 1000000
+}
+
+test "gear: Twin Cut strikes 115 degrees to a side and not 125, only from set 2" {
+    assert gear_reaches(2, -761, 1631) && gear_reaches(2, -761, -1631)
+    assert !gear_reaches(2, -1032, 1475) && !gear_reaches(2, -1032, -1475)
+    assert !gear_reaches(1, -761, 1631)
+}
+
+// Dashes toward +x: how far, and the ticks from its start to the next. `swap`
+// is put on in the middle of it.
+priv fn gear_dash(gear: u32, no: u32, swap: u32) -> (i32, u32) {
+    let w = gear_of(1, gear, no)
+    let p = w.players[0]
+    let order = Order.to(p.x, p.y)
+    order.dash = true
+    order.aim_x = p.x + 3000
+    order.aim_y = p.y
+    let began = w.tick
+    gear_give(mut w, order)
+    let none: Vec<Order> = []
+    for n in 0..30u32 {
+        if n == 3 && swap != 0 { wear(mut w, swap, roll_low(swap)) }
+        step(mut w, none)
+    }
+    (w.players[0].x - p.x, w.players[0].ready_at - began)
+}
+
+test "gear: Spring Leg's dash goes farther and Ink Wake's is ready sooner, only from set 2" {
+    let (bare, wait) = gear_dash(2, 0, 0)
+    assert bare == DASH_STEP * 10 && wait == DASH_WAIT
+    let (long, same) = gear_dash(2, SPRING_LEG, 0)
+    assert long == 8600 && same == DASH_WAIT
+    let (far, soon) = gear_dash(2, INK_WAKE, 0)
+    assert far == bare && soon == 20
+    let (old, was) = gear_dash(1, SPRING_LEG, 0)
+    let (_, then) = gear_dash(1, INK_WAKE, 0)
+    assert old == bare && was == DASH_WAIT && then == DASH_WAIT
+}
+
+test "gear: a swap in the middle of a dash keeps the step and wait it began with" {
+    let (long, _) = gear_dash(2, SPRING_LEG, REED_CORD)
+    assert long == 8600
+    let (_, soon) = gear_dash(2, INK_WAKE, REED_CORD)
+    assert soon == 20
+    let (short, wait) = gear_dash(2, REED_CORD, SPRING_LEG)
+    assert short == DASH_STEP * 10 && wait == DASH_WAIT
+}
+
+test "gear: what set 2 changes never writes into the world's own numbers" {
+    let w = gear_of(1, 2, SPRING_LEG)
+    assert tune_of(w).dash_step == 860 && w.tune.dash_step == DASH_STEP
+    wear(mut w, INK_WAKE, 0)
+    assert tune_of(w).dash_step == DASH_STEP && tune_of(w).dash_wait == 20
+    assert w.tune.dash_wait == DASH_WAIT
+}
+
+test "gear: with every find on, nothing of set 2 holds" {
+    let w = gear_of(1, 2, 0)
+    loot_every(mut w)
+    assert tune_of(w).dash_step == DASH_STEP && tune_of(w).dash_wait == DASH_WAIT
+    assert sweep_push_of(w) == SWEEP_PUSH && stagger_of(w) == STAGGER
+    assert sweep_shape(w, false).cos != -512
+}
+
+test "gear: the five finds say what they now do, only from set 2" {
+    let five: [u32; 5] = [WHETSTONE, NICKED_EDGE, TWIN_CUT, SPRING_LEG, INK_WAKE]
+    for no in five {
+        assert find_line_in(1, no) == find_line(no)
+        assert find_line_in(2, no) != find_line(no)
+    }
+    assert find_line_in(2, LONG_REED) == find_line(LONG_REED)
+}
+
+test "gear: the kept dash step is in the fingerprint only from set 2" {
+    let w = gear_of(1, 1, 0)
+    let before = fingerprint(w)
+    w.players[0].dash_step = 5
+    assert fingerprint(w) == before
+    let now = gear_of(1, 2, 0)
+    let was = fingerprint(now)
+    now.players[0].dash_step = 5
+    assert fingerprint(now) != was
+}
+
+test "gear: the golden recording of set 2 reaches its answers" {
+    provide { std.sys.Host } {
+        let bytes: Vec<u8> = std.sys.Fs.read("replays/loot-6.json") catch {
+            std.sys.IoError { .. } => [],
+        }
+        assert !bytes.is_empty()
+        let file = read(bytes.view_of()) catch {
+            ReplayError { .. } => Recording.empty(),
+        }
+        assert file.gear == 2 && file.dungeon > 0
+        let swaps: u32 = 0
+        let dashes: u32 = 0
+        for input in file.inputs {
+            if input.bag == BAG_WEAR { swaps += 1 }
+            if input.dash { dashes += 1 }
+        }
+        assert swaps > 0 && dashes > 0
+        let reached: Vec<Reached> = play(bytes.view_of()) catch {
+            ReplayError { .. } => [],
+        }
+        assert reached.len() > 0 && hex16(reached[reached.len() - 1].fingerprint) == file.expect[file.expect.len() - 1].fingerprint
+    }
+}

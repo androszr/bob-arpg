@@ -136,6 +136,35 @@ test "a dash does not pass through a wall" {
     assert w.players[0].x == 20 * UNIT - HERO_RADIUS
 }
 
+test "a wall stops Spring Leg's longer dash, also with a swap in it" {
+    let start: [u32; 3] = [SPRING_LEG, SPRING_LEG, REED_CORD]
+    let swaps: [u32; 3] = [0, REED_CORD, SPRING_LEG]
+    let steps: [i32; 3] = [860, 860, 748]
+    for i in 0..3u64 {
+        let w = bare()
+        loot_on(mut w)
+        gear_on(mut w, 2)
+        wear(mut w, start[i], roll_low(start[i]))
+        for ty in 1..(TILES - 1) {
+            wall(mut w, 20, ty)
+        }
+        put_hero(mut w, mid(13), mid(10))
+        let order = Order.to(0, 0)
+        order.stay = true
+        order.dash = true
+        order.aim_x = mid(30)
+        order.aim_y = mid(10)
+        once(mut w, order)
+        assert w.players[0].dash_step == steps[i]
+        for n in 0..30u32 {
+            if n == 3 && swaps[i] != 0 { wear(mut w, swaps[i], roll_low(swaps[i])) }
+            idle(mut w, 1)
+            assert w.players[0].x <= 20 * UNIT - HERO_RADIUS
+        }
+        assert w.players[0].x == 20 * UNIT - HERO_RADIUS
+    }
+}
+
 test "a wall stops a sweep" {
     let w = bare()
     for ty in 1..(TILES - 1) {

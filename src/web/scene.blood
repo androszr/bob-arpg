@@ -31,14 +31,15 @@ priv const LAMP_PLACES: u32 = 6
 priv const STONE_MESH: u32 = 7
 priv const STONE_PLACES: u32 = 8
 priv const EDGE_MESH: u32 = 9
-// Bob's front and back, his two swords at rest and the trailing one.
+// Bob's front and back, his two swords at rest and his shut eyes.
 priv const BODY_MESH: u32 = 10
 priv const BACK_MESH: u32 = 11
 priv const SWORD_MESH: u32 = 12
 priv const SWORD_BACK_MESH: u32 = 13
-priv const TRAIL_MESH: u32 = 14
+priv const LIDS_MESH: u32 = 14
 priv const BOB_PLACES: u32 = 15
-priv const TRAIL_PLACES: u32 = 16
+// How much larger he is drawn beside the open backpack.
+priv const BESIDE_SIZE: f32 = 1.6
 
 /// He leans back toward the camera, so that his pixels read square.
 pub const LEAN: f32 = 0.6
@@ -84,6 +85,26 @@ pub const FACT_END_FALLS: u32 = 21
 pub const FACT_END_KILLS: u32 = 22
 pub const FACT_END_FINDS: u32 = 23
 pub const FACT_DUNGEON_FINISHED: u32 = 24
+/// A pack cleared: its enemies, then the ticks from its first hit (packs.blood).
+pub const FACT_PACK_SIZE: u32 = 25
+pub const FACT_PACK_CLEARED: u32 = 26
+/// Ticks the keys, and the mouse, have moved him in this run; dashes in neither.
+pub const FACT_KEY_TICKS: u32 = 27
+pub const FACT_MOUSE_TICKS: u32 = 28
+/// The first-run words (lesson.blood): they count as seen; the lines done; and
+/// they ended (0 finished, 1 skipped, 2 more when H had started them).
+pub const FACT_TUTORIAL_SEEN: u32 = 29
+pub const FACT_TUTORIAL_LINES: u32 = 30
+pub const FACT_TUTORIAL_ENDED: u32 = 31
+/// The backpack closed (bag.blood): the time it was open in milliseconds, the
+/// finds worn and dropped while it was, and then the finds carried.
+pub const FACT_BAG_OPEN_MS: u32 = 32
+pub const FACT_BAG_SWAPS: u32 = 33
+pub const FACT_BAG_DROPS: u32 = 34
+pub const FACT_BAG_CLOSED: u32 = 35
+/// How many places hold another find than when the backpack opened; said just
+/// before it closed.
+pub const FACT_BAG_CHANGED: u32 = 36
 
 pub const STARTED_OPENED: u32 = 0
 pub const STARTED_NEXT: u32 = 1
@@ -100,7 +121,8 @@ priv const HALF_B: u32 = 4
 priv const QUARTER_A: u32 = 5
 priv const QUARTER_B: u32 = 6
 
-/// How Bob is drawn now: where, which way and how high.
+/// A place of Bob: where, which way, how high and how tall. `Scene.pose` is his
+/// true place; the picture draws the changed copy in a `Shown`.
 @derive(Copy)
 pub struct Pose {
     pub x: f32
@@ -110,7 +132,7 @@ pub struct Pose {
     pub back: bool
     /// The turn of his picture about the upright axis.
     pub turn: f32
-    /// The way he goes, for the trailing sword.
+    /// The way he faces.
     pub way_x: f32
     pub way_z: f32
     pub hopping: bool
@@ -128,7 +150,7 @@ pub struct Corners {
     pub back: u32
     pub sword: u32
     pub over: u32
-    pub trail: u32
+    pub lids: u32
 }
 
 /// A fact not yet in a frame.
@@ -154,6 +176,11 @@ pub struct Scene {
     pub blend: f32
     pub seconds: f32
     pub corners: Corners
+    /// What his meshes show, the meshes made again for it so far, and the finds
+    /// a check has asked him to start in.
+    pub dressed: Outfit
+    pub sends: u32
+    pub dress_asked: Vec<u32>
     pub world: rules.World
     pub seed: u64
     pub clock: Clock
@@ -166,14 +193,22 @@ pub struct Scene {
     /// Bob in the arena, rather than the checks' crowd.
     pub play: bool
     pub controls: Controls
+    /// The backpack, and the panel's words the page was last given.
+    pub bag: Bag
+    pub said_bag: str
     pub camera: Camera
     /// What the last picture showed; a pointer is read through it.
     pub screen: Screen
     pub pose: Pose
-    pub phase: f32
-    /// Bob's facing before the newest tick.
-    pub face_x: i32
-    pub face_y: i32
+    /// The attacks of the run so far, for the movement that shows.
+    pub moves: Moves
+    pub move_corners: MoveCorners
+    /// How he moves and stands.
+    pub steps: Steps
+    /// When he blinks.
+    pub eyes: Eyes
+    /// How what he wears trails him.
+    pub sway: Sway
     /// The time of the last picture, or -1 after a pause.
     pub last_ms: f64
     pub mark_x: f32
@@ -183,6 +218,9 @@ pub struct Scene {
     pub dashes: u32
     /// Orders that do not come from the pointer, taken one a tick; tests fill it.
     pub asked: Vec<rules.Order>
+    /// The finds last asked for, by E and by a press, for the counts.
+    pub key_asked: u32
+    pub press_asked: u32
     pub kept: Kept
     /// Lines of the recording not yet in a frame.
     pub new_inputs: Vec<str>
@@ -224,7 +262,10 @@ pub struct Scene {
     /// Not yet told to the page: he fell, and he stands again.
     pub fell: bool
     pub rose: bool
-    /// For the picture checks: 1 leaves out the fight, 2 his outline as well.
+    /// For the picture checks, a sum: 1 leaves out the fight, 2 his outline as
+    /// well, 4 walls, lamps, stones, the edge and the marks on the ground, 8 Bob,
+    /// his outline, arc and trailing shapes, 16 the ground, 32 the lift over
+    /// walls.
     pub show: u32
     /// The dungeon's meshes; the finds taken in it; the tick of the last fall;
     /// and whether the next frame starts a new recording.
@@ -234,11 +275,20 @@ pub struct Scene {
     pub end_kills: u32
     pub end_finds: u32
     pub fell_at: u32
+    /// Packs hit and not yet cleared.
+    pub fights: Vec<PackFight>
     pub new_head: bool
     /// A recording played back in the picture, for tools/check-dungeon.mjs.
     pub script: rules.Recording
     pub scripted: bool
     pub script_next: u64
+    /// The first-run words, whether the page said they were not yet seen, what
+    /// it was last given, and the ticks each kind of steering moved him.
+    pub lesson: Lesson
+    pub unseen: bool
+    pub said_lesson: str
+    pub key_ticks: u32
+    pub mouse_ticks: u32
 }
 
 /// A scene: the arena with Bob when `play`, else a crowd of `bodies` walking to
@@ -271,26 +321,29 @@ pub fn open_scene(seed: u64, bodies: u32, freeze: i32, reverse: bool, glow: bool
         new_marks.push(first)
     }
     let start = Camera.at(0.0, 0.0)
+    let moves = Moves.new(world.seed)
     let corners = Corners {
-        ant: 0, ground: 0, lamp: 0, stone: 0, edge: 0, body: 0, back: 0, sword: 0, over: 0, trail: 0,
+        ant: 0, ground: 0, lamp: 0, stone: 0, edge: 0, body: 0, back: 0, sword: 0, over: 0, lids: 0,
     }
     Scene {
-        prepared: false, due: [], ticks: 0, blend: 1.0, seconds: 0.0, corners: corners, world: move world, seed: seed, clock: Clock.new(), frozen: frozen, reverse: reverse,
-        glow: glow, made: false, width: 0, height: 0, play: play, controls: Controls.new(),
+        prepared: false, due: [], ticks: 0, blend: 1.0, seconds: 0.0, corners: corners, dressed: Outfit.bare(),
+        sends: 0, dress_asked: [], world: move world, seed: seed, clock: Clock.new(), frozen: frozen, reverse: reverse,
+        glow: glow, made: false, width: 0, height: 0, play: play, controls: Controls.new(), bag: Bag.new(), said_bag: "",
         camera: start, screen: Screen { vp: Mat4.identity(), width: 0.0, height: 0.0 },
         pose: Pose {
             x: 0.0, z: 0.0, height: 0.0, tall: 1.0, back: false, turn: 0.0,
             way_x: 0.0, way_z: 1.0, hopping: false,
         },
-        phase: 0.0, face_x: 0, face_y: rules.UNIT, last_ms: -1.0, mark_x: 0.0, mark_z: 0.0,
-        mark_age: 1.0, move_orders: 0, dashes: 0, asked: [], kept: move kept,
+        moves: moves, move_corners: MoveCorners.none(), steps: Steps.new(moves.start), eyes: Eyes.new(moves.start), sway: Sway.new(), last_ms: -1.0, mark_x: 0.0, mark_z: 0.0,
+        mark_age: 1.0, move_orders: 0, dashes: 0, asked: [], key_asked: 0, press_asked: 0, kept: move kept,
         new_inputs: [], new_marks: move new_marks, foe_corners: FoeCorners.none(), find_corners: FindCorners.none(),
         line: "", line_age: LINE_SECONDS, tongue_x: 0.0, tongue_z: 0.0, tongue_age: TONGUE_SECONDS,
         said_line: "", said_list: "", said_labels: "", said_end: "", found: [], waked: 0, feel: Feel.new(),
         voices: Voices.new(), starts: 0, toggled: false,
         ring_x: 0.0, ring_z: 0.0, ring_reach: 0.0, ring_age: 10.0, refused_age: 10.0, kills: 0, sweeps: 0,
         flares: 0, downs: 0, fell: false, rose: false, show: 0, place_corners: PlaceCorners.none(), taken: 0, end_kills: 0, end_finds: 0,
-        fell_at: 0, new_head: false, script: rules.Recording.empty(), scripted: false, script_next: 0,
+        fell_at: 0, fights: [], new_head: false, script: rules.Recording.empty(), scripted: false, script_next: 0,
+        lesson: Lesson.new(), unseen: false, said_lesson: "", key_ticks: 0, mouse_ticks: 0,
     }
 }
 
@@ -314,15 +367,48 @@ pub fn Scene.worn_from_start(mut s: Scene, no: u32) {
     s.new_marks.clear()
 }
 
+/// Starts the scene of tools/check-loot.mjs take (rules.start_take). Only before
+/// the first tick; its recording names a scene the reader does not play.
+pub fn Scene.take_from_start(mut s: Scene, walled: bool) {
+    if !s.play || s.frozen || s.made { return }
+    let world = rules.start_take(s.seed, walled)
+    begin_run(mut s, move world, head_line(s.seed, "take", true))
+}
+
+/// For tools/check-bag.mjs: a run that starts with `count` finds carried, in the
+/// arena, the dungeon of `dungeon` or the scene of take (1, or 2 behind a wall).
+/// Only before the first tick; its recording names a scene the reader does not
+/// play.
+pub fn Scene.carried_from_start(mut s: Scene, count: u32, dungeon: u32, take: u32) {
+    if !s.play || s.frozen || s.made { return }
+    let seed = s.seed
+    let number = if dungeon == 0 { 0 } else { rules.dungeon_number(dungeon.to_u64()) }
+    begin_run(mut s, rules.start_carried(seed, number, take, count), head_line(seed, "carried", true))
+}
+
 // Puts `world` in the place of the run now being shown: the counts, the
 // effects and the recording start again. The meshes and the sound stay.
 priv fn begin_run(mut s: Scene, move world: rules.World, head: str) {
     s.world = move world
     s.seed = s.world.seed
+    // A new dungeon, the same one again or a recording starts at attack 0.
+    s.moves = Moves.new(s.world.seed)
+    s.steps = Steps.new(s.world.seed)
+    s.eyes = Eyes.new(s.world.seed)
+    s.sway = Sway.new()
     s.due.clear()
     s.asked.clear()
+    // A new run numbers its finds from the start.
+    s.key_asked = 0
+    s.press_asked = 0
     s.prepared = false
+    // The keys and buttons start again; the pointer still rests where it was.
+    let pointer = s.controls.pointer
+    let seen = s.controls.seen
     s.controls = Controls.new()
+    s.controls.pointer = pointer
+    s.controls.seen = seen
+    s.bag = Bag.new()
     let calm = s.feel.calm
     s.feel = Feel.new()
     s.feel.calm = calm
@@ -354,10 +440,13 @@ priv fn begin_run(mut s: Scene, move world: rules.World, head: str) {
     s.waked = 0
     s.taken = 0
     s.end_kills = 0
+    s.fights.clear()
     s.end_finds = 0
     s.fell = false
     s.rose = false
     s.scripted = false
+    s.key_ticks = 0
+    s.mouse_ticks = 0
 }
 
 /// The dungeon of `number`, before the first picture: with the find `worn` when
@@ -374,6 +463,7 @@ pub fn Scene.open_dungeon(mut s: Scene, number: u32, worn: u32, measure: bool) {
     // reader plays.
     let head = if measure || worn != 0 { head_line(s.seed, "measure", true) } else { dungeon_head(s.seed, held) }
     begin_run(mut s, move world, head)
+    if s.unseen && !measure && worn == 0 { s.lesson.start(false) }
 }
 
 // After a finished dungeon: the next number or the same one, from its start and
@@ -401,6 +491,7 @@ pub fn Scene.play_back(mut s: Scene, bytes: [u8]) -> bool {
     let seed = world.seed
     let number = world.dungeon.number
     begin_run(mut s, move world, dungeon_head(seed, number))
+    s.lesson.on = false
     s.new_head = true
     s.script = move file
     s.scripted = true
@@ -415,22 +506,43 @@ pub fn Scene.play_back(mut s: Scene, bytes: [u8]) -> bool {
 pub fn Scene.input(mut s: Scene, kind: u32, x: f32, y: f32) {
     if !s.play { return }
     if kind == INPUT_SHOW {
-        s.show = if x >= 2.0 { 2 } else if x >= 1.0 { 1 } else { 0 }
+        s.show = if std.f32.is_finite(x) { std.f32.clamp(x, 0.0, 127.0).to_u32() } else { 0 }
         return
     }
     if kind == INPUT_CALM {
         s.feel.calm = x >= 1.0
         return
     }
+    if kind == INPUT_DRESS {
+        dress_from_start(mut s, x)
+        return
+    }
+    // While the backpack is open it alone hears the presses; the sound key
+    // goes on working.
+    if s.bag.open && kind != INPUT_SOUND {
+        s.bag_input(kind, x, y)
+        return
+    }
+    if kind == INPUT_BAG {
+        s.open_backpack()
+        return
+    }
+    if kind == INPUT_BAG_DROP || kind == INPUT_BAG_ROW || kind == INPUT_BAG_KEY { return }
     if kind == INPUT_NEXT || kind == INPUT_AGAIN {
         if s.world.dungeon.number > 0 && s.world.dungeon.finished {
             go_on(mut s, if kind == INPUT_NEXT { STARTED_NEXT } else { STARTED_AGAIN })
         }
         return
     }
+    if kind == INPUT_LESSON {
+        s.lesson.toggle()
+        take_lesson(mut s)
+        return
+    }
     // A press or a key is what lets a page make sound.
     if kind == INPUT_DOWN || kind == INPUT_FLARE_DOWN || kind == INPUT_DASH_DOWN || kind == INPUT_STAND_DOWN
-        || kind == INPUT_SOUND {
+        || kind == INPUT_HIT_DOWN || kind == INPUT_CROAK_DOWN || (kind == INPUT_GO && y >= 1.0)
+        || kind == INPUT_SOUND || kind == INPUT_TAKE {
         s.voices.unlock()
     }
     if kind == INPUT_SOUND {
@@ -438,12 +550,24 @@ pub fn Scene.input(mut s: Scene, kind: u32, x: f32, y: f32) {
         s.toggled = true
         return
     }
+    if kind == INPUT_DOWN && press_on_find(mut s, Spot { x: x, y: y }) { return }
     s.controls.event(kind, x, y)
     if kind == INPUT_HIDDEN {
         // On return the first picture runs no tick and nothing jumps.
         s.clock = Clock.new()
         s.last_ms = -1.0
     }
+}
+
+// A left press on a find in reach asks for it where he is; an enemy under it
+// and Shift come first.
+priv fn press_on_find(mut s: Scene, spot: Spot) -> bool {
+    if s.scripted || s.controls.stand_down { return false }
+    if foe_at(s.world.enemies.view_of(), s.screen, spot) != 0 { return false }
+    let found = find_at(s.world.loot.ground.view_of(), s.screen, spot)
+    if found == 0 || !rules.in_reach(s.world, found) { return false }
+    s.controls.snatch(spot, found)
+    true
 }
 
 pub fn metres(units: i32) -> f32 {
@@ -468,11 +592,27 @@ priv fn ask_tick(mut s: Scene, tick: u32, hero: rules.Player) {
         }
         return
     }
+    // What the backpack changed goes first, in the order it was pressed.
+    for order in s.bag.waiting {
+        orders.push(order)
+    }
+    s.bag.waiting.clear()
     let clicked = s.controls.clicked
     let picked = if clicked { foe_at(s.world.enemies.view_of(), s.screen, s.controls.click) } else { 0 }
     let found = if clicked { find_at(s.world.loot.ground.view_of(), s.screen, s.controls.click) } else { 0 }
-    let said = s.controls.order(s.screen, hero.x, hero.y, picked, found)
+    let near = if s.controls.take { rules.nearest_find(s.world) } else { 0 }
+    let snatched = s.controls.snatched
+    let said = s.controls.order(s.screen, hero, picked, found, near)
     if said is .Some(order) {
+        if order.take != 0 {
+            if order.take == near && snatched == 0 && order.take != order.find {
+                s.key_asked = order.take
+                // A find clicked in the same tick is still asked for.
+                if order.find != 0 { s.press_asked = order.find }
+            } else {
+                s.press_asked = order.take
+            }
+        }
         if clicked && !order.stay && order.foe == 0 && order.find == 0 && !order.stand {
             s.move_orders += 1
             s.mark_x = metres(order.x)
@@ -505,6 +645,15 @@ priv fn plan(mut s: Scene, now_ms: f64) {
     s.blend = 1.0
     s.seconds = 0.0
     if s.frozen { return }
+    if s.bag.open {
+        // Time goes by with no tick, and nothing on the picture moves.
+        let still = s.clock.still(now_ms)
+        // With the backpack open what he wears is at rest.
+        s.sway = Sway.new()
+        s.blend = still.blend
+        s.bag.seconds += passed_seconds(mut s, now_ms)
+        return
+    }
     s.seconds = passed_seconds(mut s, now_ms)
     let passed = s.clock.advance(now_ms)
     s.ticks = passed.ticks
@@ -545,21 +694,29 @@ priv fn run_tick(mut s: Scene) {
         if due.tick == tick { orders.push(due.order) }
     }
     if s.play {
-        let hero = s.world.players[0]
-        s.face_x = hero.face_x
-        s.face_y = hero.face_y
-    }
-    if s.play {
         for order in orders {
             if order.flare && s.world.players[0].flare_wait > 0 { s.refused_age = 0.0 }
         }
     }
     let dashing = s.play && s.world.players[0].dashing
     let waiting = s.play && s.world.players[0].flare_wait > 0
+    let bound = if s.play { s.world.loot.wanted } else { 0 }
     rules.step(mut s.world, orders)
     if !s.play { return }
-    take_events(mut s)
+    take_events(mut s, bound)
+    forget_press(mut s, tick)
     let hero = s.world.players[0]
+    // Once a tick: a picture that runs several must miss none.
+    let outfit = Outfit.of(s.world.loot.worn.view_of())
+    s.moves.wields(outfit.sword, grip_of(outfit), rules.sweep_shape(s.world, true).round)
+    s.moves.hear(hero.swing_t, hero.flare_t)
+    s.steps.dress(gait_of(outfit))
+    s.steps.hear(hero, s.world.tune.dash_ticks, s.moves.showing(hero) != 0, s.moves.hand(hero))
+    s.eyes.hear(hero.down)
+    // After the steps and moves: what he wears follows him as they draw him.
+    let drawn = s.bob(1.0)
+    s.sway.hear(drawn, hero.down)
+    moved_by(mut s, hero)
     let bob = Stance {
         x: metres(hero.x), z: metres(hero.y), dashing: hero.dashing, landed: dashing && !hero.dashing,
     }
@@ -577,6 +734,49 @@ priv fn run_tick(mut s: Scene) {
     }
 }
 
+// A press's find is counted as asked for only while the rules still hold the
+// ask. One still lying after the tick `tick` that they do not run to was given
+// up, unless a later tick of this picture is still bringing the ask.
+priv fn forget_press(mut s: Scene, tick: u32) {
+    if s.press_asked == 0 || s.world.loot.wanted == s.press_asked { return }
+    for due in s.due {
+        if due.tick > tick && (due.order.take == s.press_asked || due.order.find == s.press_asked) { return }
+    }
+    for f in s.world.loot.ground {
+        if f.serial == s.press_asked {
+            s.press_asked = 0
+            return
+        }
+    }
+}
+
+// What moved him this tick, for the counts and the first-run words.
+priv fn moved_by(mut s: Scene, hero: rules.Player) {
+    let walked: i32 = 0
+    if !hero.dashing {
+        let dx = (hero.x - hero.prev_x).to_f32()
+        let dy = (hero.y - hero.prev_y).to_f32()
+        walked = std.f32.floor(std.f32.sqrt(dx * dx + dy * dy) + 0.5).to_i32()
+    }
+    if walked > 0 {
+        if hero.go_x != 0 || hero.go_y != 0 {
+            s.key_ticks += 1
+        } else {
+            s.mouse_ticks += 1
+        }
+    }
+    s.lesson.hear(s.world.events.view_of(), walked)
+    take_lesson(mut s)
+}
+
+// The words' facts go with the finds', into the next frame that ran ticks.
+priv fn take_lesson(mut s: Scene) {
+    for told in s.lesson.told {
+        s.found.push(told)
+    }
+    s.lesson.told.clear()
+}
+
 // How many places hold a find.
 priv fn worn_count(worn: [rules.Worn]) -> u32 {
     let n: u32 = 0
@@ -586,22 +786,35 @@ priv fn worn_count(worn: [rules.Worn]) -> u32 {
     n
 }
 
-// What the tick's events change in the picture and in the counts.
-priv fn take_events(mut s: Scene) {
+// What the tick's events change in the picture and in the counts. `bound` is the
+// find a press was running him to as the tick began; 0 for none.
+priv fn take_events(mut s: Scene, bound: u32) {
     let held = worn_count(s.world.loot.worn)
+    // The finds pushed off the ground in this tick: said together, below.
+    let gone: Vec<u32> = []
     for e in s.world.events {
         if e.kind == rules.DROPPED {
-            s.found.push(Told { code: FACT_FIND_DROPPED, value: find_fact(e.a.to_u32(), held) })
+            s.found.push(Told { code: FACT_FIND_DROPPED, value: find_fact(e.a.to_u32(), held, 0) })
         }
         if e.kind == rules.PICKED {
             s.taken += 1
-            s.found.push(Told { code: FACT_FIND_COLLECTED, value: find_fact(e.a.to_u32(), held) })
-            s.line = taken_line(e.a.to_u32())
+            // The tongue's own, unless this one was asked for. A near press on the
+            // way takes the place of the far one in press_asked, but not in `bound`.
+            let pressed = e.id == s.press_asked || e.id == bound
+            let by: u32 = if e.id == s.key_asked { 1 } else if pressed { 2 } else { 0 }
+            s.found.push(Told { code: FACT_FIND_COLLECTED, value: find_fact(e.a.to_u32(), held, by) })
+            s.line = taken_line(s.world.loot.gear, e.a.to_u32())
             s.line_age = 0.0
             s.tongue_x = metres(e.x)
             s.tongue_z = metres(e.y)
             s.tongue_age = 0.0
         }
+        if e.kind == rules.FULL {
+            let rank = rules.find_rank(e.a.to_u32())
+            s.line = "$rank Backpack full: press B to make room"
+            s.line_age = 0.0
+        }
+        if e.kind == rules.GONE { gone.push(e.a.to_u32()) }
         if e.kind == rules.WAKED { s.waked += 1 }
         if e.kind == rules.ECHOED {
             s.ring_x = metres(e.x)
@@ -642,6 +855,12 @@ priv fn take_events(mut s: Scene) {
             s.tongue_age = TONGUE_SECONDS
         }
     }
+    // Last, so that nothing else said of this tick covers it.
+    if !gone.is_empty() {
+        s.line = gone_line(gone.view_of())
+        s.line_age = 0.0
+    }
+    pack_fights(mut s.fights, s.world.events.view_of(), s.world.enemies.view_of(), s.world.tick, mut s.found)
 }
 
 // Where he fell and how many stood round him.
@@ -675,40 +894,17 @@ priv fn age_effects(mut s: Scene, dt: f32) {
     s.line_age = std.f32.min(10.0, s.line_age + dt)
     s.tongue_age = std.f32.min(10.0, s.tongue_age + dt)
     s.feel.age(dt)
+    s.lesson.age(dt)
 }
 
-// Where Bob is drawn, how he is turned and how high he hops.
-priv fn pose_hero(mut s: Scene, blend: f32) {
+// Where Bob truly is in this picture, the way he faces after the newest tick,
+// and how far a fall has sunk him.
+priv fn true_pose(s: Scene, blend: f32) -> Pose {
     let hero = s.world.players[0]
     let x = metres(hero.prev_x) + (metres(hero.x) - metres(hero.prev_x)) * blend
     let z = metres(hero.prev_y) + (metres(hero.y) - metres(hero.prev_y)) * blend
-    let before = std.f32.atan2(s.face_y.to_f32(), s.face_x.to_f32())
-    let after = std.f32.atan2(hero.face_y.to_f32(), hero.face_x.to_f32())
-    let angle = shortest(before, after, blend)
-    let way_x = std.f32.cos(angle)
-    let way_z = std.f32.sin(angle)
-    let moving = hero.dashing || hero.x != hero.prev_x || hero.y != hero.prev_y
-    let toward = way_x * std.f32.sin(YAW) + way_z * std.f32.cos(YAW)
-    let right = way_x * std.f32.cos(YAW) - way_z * std.f32.sin(YAW)
-    let back = shows_back(toward, moving, s.pose.back)
-    let went_x = x - s.pose.x
-    let went_z = z - s.pose.z
-    let went = std.f32.sqrt(went_x * went_x + went_z * went_z)
-    let hop = if hero.dashing {
-        let ticks = s.world.tune.dash_ticks.to_f32()
-        let done = ticks - hero.dash_left.to_f32() - 1.0 + blend
-        s.phase = 0.0
-        dash_hop(done / std.f32.max(ticks, 1.0))
-    } else if moving {
-        s.phase = s.phase + std.f32.min(went, 1.0) / HOP_LENGTH
-        s.phase = s.phase - std.f32.floor(s.phase)
-        run_hop(s.phase)
-    } else {
-        s.phase = 0.0
-        Hop { height: 0.0, tall: 1.0 }
-    }
     // Fallen he sinks; then he stands up again.
-    let tall = hop.tall
+    let tall: f32 = 1.0
     if hero.down {
         let ticks = hero.down_for.to_f32()
         let risen = if hero.down_for < rules.RISE_AT {
@@ -718,11 +914,41 @@ priv fn pose_hero(mut s: Scene, blend: f32) {
         }
         tall = 0.25 + 0.75 * std.f32.clamp(risen, 0.0, 1.0)
     }
-    s.pose = Pose {
-        x: x, z: z, height: hop.height, tall: tall, back: back,
-        turn: turn_offset(right, moving, back), way_x: way_x, way_z: way_z,
-        hopping: moving,
+    Pose {
+        x: x, z: z, height: 0.0, tall: tall, back: false, turn: 0.0,
+        way_x: hero.face_x.to_f32() / rules.UNIT.to_f32(), way_z: hero.face_y.to_f32() / rules.UNIT.to_f32(),
+        hopping: hero.dashing || hero.x != hero.prev_x || hero.y != hero.prev_y,
     }
+}
+
+/// Bob as the picture `blend` of a tick after the last one shows him: how he
+/// moves or stands, an attack's movement over that, and whether his eyes are
+/// shut.
+pub fn Scene.bob(s: Scene, blend: f32) -> Shown {
+    let hero = s.world.players[0]
+    let pose = true_pose(s, blend)
+    let under = s.steps.shown(pose, blend, hero.down, s.feel.calm)
+    let shown = s.moves.shown(hero, pose, under, blend)
+    // With less motion asked for, what he wears stays with him.
+    if !s.feel.calm { shown.sway = s.sway.at(blend) }
+    // With less motion asked for, no streaks behind the blade.
+    if s.feel.calm { shown.streaks = Shown.still(pose).streaks }
+    // His eyes: seen from the front, shut while he is down, and in a blink
+    // unless less motion is asked for.
+    shown.lids = !shown.pose.back && (hero.down || (!s.feel.calm && s.eyes.shut()))
+    if !s.bag.open || hero.down { return shown }
+    // Beside the open backpack he stands, faces out and is larger, where he
+    // was: picture only.
+    let still = pose
+    still.height = 0.0
+    still.tall = 1.0
+    still.back = false
+    still.turn = 0.0
+    still.hopping = false
+    // No lids: no tick runs, so a blink begun would hold for the whole pause.
+    let out = Shown.still(still)
+    out.size = BESIDE_SIZE
+    out
 }
 
 // Seconds since the last picture, held short.
@@ -830,22 +1056,21 @@ priv fn make_arena(mut k: web.GpuBuf) -> Corners {
     upload(mut k, STONE_MESH, stones.data.view_of(), false)
     let rim = edge((rules.ARENA / 2).to_f32() / rules.UNIT.to_f32())
     upload(mut k, EDGE_MESH, rim.data.view_of(), false)
-    let front = bob_body(false)
+    let front = bob_body(false, Outfit.bare())
     upload(mut k, BODY_MESH, front.data.view_of(), false)
-    let back = bob_body(true)
+    let back = bob_body(true, Outfit.bare())
     upload(mut k, BACK_MESH, back.data.view_of(), false)
-    let sword = bob_sword(false)
+    let sword = bob_sword(false, Outfit.bare())
     upload(mut k, SWORD_MESH, sword.data.view_of(), false)
-    let over = bob_sword(true)
+    let over = bob_sword(true, Outfit.bare())
     upload(mut k, SWORD_BACK_MESH, over.data.view_of(), false)
-    let trail = bob_trail()
-    upload(mut k, TRAIL_MESH, trail.data.view_of(), false)
+    let lids = bob_lids()
+    upload(mut k, LIDS_MESH, lids.data.view_of(), false)
     let none = middle_place(0.0)
     upload(mut k, BOB_PLACES, none, true)
-    upload(mut k, TRAIL_PLACES, none, true)
     Corners {
         ant: 0, ground: 0, lamp: 0, stone: vertices(stones), edge: vertices(rim), body: vertices(front),
-        back: vertices(back), sword: vertices(sword), over: vertices(over), trail: vertices(trail),
+        back: vertices(back), sword: vertices(sword), over: vertices(over), lids: vertices(lids),
     }
 }
 
@@ -863,16 +1088,75 @@ priv fn stone_places(world: rules.World) -> Vec<f32> {
     out
 }
 
+// What his meshes show and what they should: the worn finds, or what the open
+// backpack will have him wear.
+priv fn outfit_of(s: Scene) -> Outfit {
+    if s.bag.waiting.is_empty() { return Outfit.of(s.world.loot.worn.view_of()) }
+    let worn = forecast_worn(s.world, s.bag.waiting.view_of())
+    Outfit.of(worn.view_of())
+}
+
+// Makes again the meshes a change of the outfit touches, and only then, under
+// their old numbers. `sends` counts them.
+priv fn dress(mut k: web.GpuBuf, mut s: Scene) {
+    let want = outfit_of(s)
+    let had = s.dressed
+    if want.armor != had.armor || want.gloves != had.gloves || want.shoes != had.shoes || want.charm != had.charm {
+        let front = bob_body(false, want)
+        upload(mut k, BODY_MESH, front.data.view_of(), false)
+        let back = bob_body(true, want)
+        upload(mut k, BACK_MESH, back.data.view_of(), false)
+        s.corners.body = vertices(front)
+        s.corners.back = vertices(back)
+        dress_edges(mut k, mut s.foe_corners, want)
+        s.sends += 4
+    }
+    // The sword over his shoulder and its edge lie over the armor and the gloves.
+    if (want.armor != had.armor || want.gloves != had.gloves) && want.sword == had.sword {
+        let over = bob_sword(true, want)
+        upload(mut k, SWORD_BACK_MESH, over.data.view_of(), false)
+        s.corners.over = vertices(over)
+        dress_back_sword_edge(mut k, mut s.foe_corners, want)
+        s.sends += 2
+    }
+    if want.sword != had.sword {
+        let sword = bob_sword(false, want)
+        upload(mut k, SWORD_MESH, sword.data.view_of(), false)
+        let over = bob_sword(true, want)
+        upload(mut k, SWORD_BACK_MESH, over.data.view_of(), false)
+        s.corners.sword = vertices(sword)
+        s.corners.over = vertices(over)
+        dress_sword_edges(mut k, mut s.foe_corners, want)
+        s.move_corners = dress_blade(mut k, want.sword)
+        s.sends += 7
+    }
+    s.dressed = want
+}
+
+// A check's outfit, one find at a time, before the first picture: the run starts
+// again with them worn. Such a run is never one the reader plays.
+priv fn dress_from_start(mut s: Scene, x: f32) {
+    if !s.play || s.frozen || s.made { return }
+    if !std.f32.is_finite(x) || x < 1.0 || x > rules.finds_of(rules.GEAR_WORN).to_f32() { return }
+    s.dress_asked.push(x.to_u32())
+    let seed = s.seed
+    let quiet = !s.world.waves
+    let world = rules.start_dressed(seed, s.world.dungeon.number, quiet, s.dress_asked.view_of())
+    begin_run(mut s, move world, head_line(seed, "dressed", true))
+}
+
 priv fn colour_uniforms(mut k: web.GpuBuf) {
-    let full: [str; 8] = [
+    let full: [str; 14] = [
         "u_bob_full[0]", "u_bob_full[1]", "u_bob_full[2]", "u_bob_full[3]",
-        "u_bob_full[4]", "u_bob_full[5]", "u_bob_full[6]",
-        "u_bob_full[7]",
+        "u_bob_full[4]", "u_bob_full[5]", "u_bob_full[6]", "u_bob_full[7]",
+        "u_bob_full[8]", "u_bob_full[9]", "u_bob_full[10]", "u_bob_full[11]",
+        "u_bob_full[12]", "u_bob_full[13]",
     ]
-    let dim: [str; 8] = [
+    let dim: [str; 14] = [
         "u_bob_dim[0]", "u_bob_dim[1]", "u_bob_dim[2]", "u_bob_dim[3]",
-        "u_bob_dim[4]", "u_bob_dim[5]", "u_bob_dim[6]",
-        "u_bob_dim[7]",
+        "u_bob_dim[4]", "u_bob_dim[5]", "u_bob_dim[6]", "u_bob_dim[7]",
+        "u_bob_dim[8]", "u_bob_dim[9]", "u_bob_dim[10]", "u_bob_dim[11]",
+        "u_bob_dim[12]", "u_bob_dim[13]",
     ]
     for i in 0..BOB_COLOURS {
         let lit = bob_amounts(i, false)
@@ -880,39 +1164,47 @@ priv fn colour_uniforms(mut k: web.GpuBuf) {
         let shade = bob_amounts(i, true)
         k.uniform_3f(dim[i.to_u64()], shade.r, shade.g, shade.b)
     }
+    let ranks: [str; 3] = ["u_rank[0]", "u_rank[1]", "u_rank[2]"]
+    let colours: [[f32; 3]; 3] = [PEBBLE_COLOUR, SHELL_COLOUR, PEARL_COLOUR]
+    for i in 0..3u64 {
+        let c = colour_amounts(Rgb { r: colours[i][0], g: colours[i][1], b: colours[i][2] })
+        k.uniform_3f(ranks[i], c.r, c.g, c.b)
+    }
 }
 
 // A size below 0 is drawn white.
-priv fn one_place(mut k: web.GpuBuf, id: u32, x: f32, z: f32, fx: f32, fz: f32, height: f32, white: bool) {
-    let at: [f32; 6] = [x, z, fx, fz, if white { -1.0 } else { 1.0 }, height]
+priv fn one_place(mut k: web.GpuBuf, id: u32, x: f32, z: f32, fx: f32, fz: f32, size: f32, height: f32, white: bool) {
+    let at: [f32; 6] = [x, z, fx, fz, if white { -size } else { size }, height]
     let bytes = bytes_of(at)
     k.update_buffer(id, 0, bytes.view_of())
 }
 
-/// Whether his sword rests with him; in a hop seen from the front it trails.
-pub fn sword_rests(pose: Pose) -> bool {
-    pose.back || !pose.hopping
-}
-
-priv fn draw_hero(mut k: web.GpuBuf, pose: Pose, corners: Corners, hurt: bool) {
+priv fn draw_hero(mut k: web.GpuBuf, shown: Shown, corners: Corners, in_hand: MoveCorners, hurt: bool) {
+    let pose = shown.pose
+    let held = shown.blade.held
     // Turned so that his picture's front looks back along the camera.
     let yaw = YAW + pose.turn
-    one_place(mut k, BOB_PLACES, pose.x, pose.z, std.f32.cos(yaw), -std.f32.sin(yaw), pose.height, hurt)
+    one_place(
+        mut k, BOB_PLACES, pose.x, pose.z, std.f32.cos(yaw), -std.f32.sin(yaw), shown.size, pose.height, hurt,
+    )
     k.uniform_2f("u_squash", pose.tall, 2.0 - pose.tall)
     k.uniform_3f("u_lean", LEAN, std.f32.sin(YAW), std.f32.cos(YAW))
+    k.uniform_3f("u_bend", shown.bend_x, shown.bend_z, shown.fold)
+    k.uniform_3f("u_sway", shown.sway[0], shown.sway[1], shown.sway[2])
     let body = if pose.back { BACK_MESH } else { BODY_MESH }
     draw(mut k, body, BOB_PLACES, if pose.back { corners.back } else { corners.body }, 1)
-    // From behind his sword stays over his shoulder; seen from the front it
-    // rests beside him and trails behind in a hop.
-    if sword_rests(pose) {
+    // A uniform keeps its value: the sword, the lids and the blade do not trail.
+    k.uniform_3f("u_sway", 0.0, 0.0, 0.0)
+    // Unless it is in his hand, his sword rests: over his shoulder from behind,
+    // beside him from the front.
+    if !held {
         let sword = if pose.back { SWORD_BACK_MESH } else { SWORD_MESH }
         draw(mut k, sword, BOB_PLACES, if pose.back { corners.over } else { corners.sword }, 1)
     }
-    if pose.hopping && !pose.back {
-        one_place(mut k, TRAIL_PLACES, pose.x, pose.z, pose.way_x, pose.way_z, pose.height, false)
-        k.uniform_2f("u_squash", 1.0, 1.0)
-        draw(mut k, TRAIL_MESH, TRAIL_PLACES, corners.trail, 1)
-    }
+    if shown.lids { draw(mut k, LIDS_MESH, BOB_PLACES, corners.lids, 1) }
+    // The blade does not bend or fold with him.
+    k.uniform_3f("u_bend", 0.0, 0.0, 0.0)
+    if held { draw_blade(mut k, shown, in_hand, hurt) }
     k.uniform_2f("u_squash", 1.0, 1.0)
     k.uniform_3f("u_lean", 0.0, std.f32.sin(YAW), std.f32.cos(YAW))
 }
@@ -987,17 +1279,29 @@ pub fn Scene.picture(mut s: Scene, now_ms: f64, css_w: f32, css_h: f32, dpr: f32
     let ticked = s.ticks
     let blend = s.blend
     let dt = s.seconds
+    // Bob as this picture shows him, at his feet; s.pose keeps his true place.
+    let shown = Shown.still(s.pose)
     // Where the paper is pale and the camera looks.
     let centre = Camera.at(0.0, 0.0)
     let lamp_x: f32 = 0.0
     let lamp_z: f32 = 0.0
     if s.play {
-        pose_hero(mut s, blend)
+        s.pose = true_pose(s, blend)
         let hero = s.world.players[0]
+        shown = s.bob(blend)
+        // A check of what he wears leaves the blade and its streaks out of the
+        // picture (show 64); his sword stays in his hand.
+        if (s.show & 64) != 0 {
+            shown.streaks = Shown.still(s.pose).streaks
+            shown.blade.x += 1000.0
+        }
         let running = hero.x != hero.prev_x || hero.y != hero.prev_y
         let vx: f32 = if running { (metres(hero.x) - metres(hero.prev_x)) * 60.0 } else { 0.0 }
         let vz: f32 = if running { (metres(hero.y) - metres(hero.prev_y)) * 60.0 } else { 0.0 }
-        if !s.made { s.camera = Camera.at(s.pose.x, s.pose.z) }
+        // Beside the open backpack the camera looks straight at him: its lead
+        // toward where he ran would leave him under the list. Closed, it
+        // eases back.
+        if !s.made || (s.bag.open && !hero.down) { s.camera = Camera.at(s.pose.x, s.pose.z) }
         s.camera.follow(dt, s.pose.x, s.pose.z, vx, vz)
         s.mark_age = std.f32.min(1.0, s.mark_age + dt / MARK_SECONDS)
         centre = s.camera
@@ -1018,8 +1322,12 @@ pub fn Scene.picture(mut s: Scene, now_ms: f64, css_w: f32, css_h: f32, dpr: f32
             s.foe_corners = make_foes(mut first, s.corners.ant)
             s.find_corners = make_finds(mut first)
             s.place_corners = make_place(mut first)
+            s.move_corners = make_moves(mut first)
         }
     }
+    // Not in the first picture: that one holds every mesh there is, and a second
+    // set of his would not fit the page's room for it.
+    if s.play && s.made { dress(mut first, mut s) }
     frame.add_kit(first)
 
     let open_target = Gap.new()
@@ -1050,37 +1358,46 @@ pub fn Scene.picture(mut s: Scene, now_ms: f64, css_w: f32, css_h: f32, dpr: f32
     let from = eye(centre.x + shake.x, centre.z + shake.z)
     k.uniform_3f("u_eye", from[0], from[1], from[2])
     k.uniform_3f("u_pale", s.pose.x, s.pose.z, 0.0)
-    let spot: f32 = if s.play { 0.55 - 0.15 * std.f32.min(s.pose.height, 1.0) } else { 0.0 }
+    let spot: f32 = if s.play { 0.55 - 0.15 * std.f32.min(shown.pose.height, 1.0) } else { 0.0 }
     k.uniform_3f("u_spot", s.pose.x, s.pose.z, spot)
     k.uniform_3f("u_mark", s.mark_x, s.mark_z, s.mark_age)
     let half: f32 = if s.play { (rules.ARENA / 2).to_f32() / rules.UNIT.to_f32() } else { 0.0 }
     k.uniform_1f("u_half", half)
     k.uniform_2f("u_squash", 1.0, 1.0)
     k.uniform_3f("u_lean", 0.0, std.f32.sin(YAW), std.f32.cos(YAW))
+    k.uniform_3f("u_bend", 0.0, 0.0, 0.0)
+    k.uniform_3f("u_sway", 0.0, 0.0, 0.0)
     colour_uniforms(mut k)
+    // A uniform keeps its value, so the walls of this picture need it off.
+    lift(mut k, s.pose, false)
     let corners = s.corners
-    draw(mut k, GROUND_MESH, GROUND_PLACES, corners.ground, 1)
+    if (s.show & 16) == 0 { draw(mut k, GROUND_MESH, GROUND_PLACES, corners.ground, 1) }
     draw(mut k, ANT_MESH, ANT_PLACES, corners.ant, count.to_u32())
     if s.play {
         // A page shows the arena or dungeons, never one and then the other.
         if s.world.dungeon.number == 0 {
             let at_posts = stone_places(s.world)
             if first_picture { upload(mut k, STONE_PLACES, at_posts.view_of(), false) }
-            draw(mut k, STONE_MESH, STONE_PLACES, corners.stone, s.world.posts.len().to_u32())
-            draw(mut k, EDGE_MESH, GROUND_PLACES, corners.edge, 1)
-        } else {
+            if (s.show & 4) == 0 {
+                draw(mut k, STONE_MESH, STONE_PLACES, corners.stone, s.world.posts.len().to_u32())
+                draw(mut k, EDGE_MESH, GROUND_PLACES, corners.edge, 1)
+            }
+        } else if (s.show & 4) == 0 {
             draw_place(mut k, s, centre.x, centre.z)
         }
-        if s.show == 0 {
+        // From here on what is near Bob is drawn over the walls.
+        lift(mut k, s.pose, (s.show & 32) == 0)
+        if (s.show & 3) == 0 {
             let under_pointer = if s.controls.seen {
                 foe_at(s.world.enemies.view_of(), s.screen, s.controls.pointer)
             } else {
                 0
             }
-            draw_finds(mut k, s)
-            draw_foes(mut k, s, blend, under_pointer)
+            draw_finds(mut k, s, shown.pose.height)
+            draw_foes(mut k, s, shown, blend, under_pointer)
         }
-        draw_hero(mut k, s.pose, corners, s.feel.hurting())
+        if (s.show & 8) == 0 { draw_hero(mut k, shown, corners, s.move_corners, s.feel.hurting()) }
+        lift(mut k, s.pose, false)
     } else {
         draw(mut k, LAMP_MESH, LAMP_PLACES, corners.lamp, 1)
     }
@@ -1094,8 +1411,8 @@ pub fn Scene.picture(mut s: Scene, now_ms: f64, css_w: f32, css_h: f32, dpr: f32
         frame.add_gap(on_top)
         let over = web.GpuBuf.new()
         over.use_program(SCENE_PROGRAM)
-        if s.show < 2 { draw_outline(mut over, s.pose, s.foe_corners) }
-        if s.show == 0 {
+        if (s.show & 3) < 2 && (s.show & 8) == 0 { draw_outline(mut over, shown, s.foe_corners, s.move_corners) }
+        if (s.show & 3) == 0 {
             let css_width = held_css(css_w, dpr)
             let css_height = held_css(css_h, dpr)
             let flat = flat_view(css_width, css_height)
@@ -1179,10 +1496,17 @@ priv fn words(mut s: Scene, mut frame: Frame) {
         frame.add_text(0, line)
         s.said_line = line.clone()
     }
-    let list = worn_list(s.world.loot.worn)
+    // What he wears, a change of the backpack not yet in a tick counted in.
+    let worn = forecast_worn(s.world, s.bag.waiting.view_of())
+    let list = worn_list(worn.view_of())
     if list != s.said_list {
         frame.add_text(1, list)
         s.said_list = list.clone()
+    }
+    let panel: str = if s.bag.open { panel_text(s.world, s.bag.waiting.view_of(), s.bag.chosen) } else { "" }
+    if panel != s.said_bag {
+        frame.add_text(5, panel)
+        s.said_bag = panel.clone()
     }
     let ended: str = if s.world.dungeon.finished {
         let d = s.world.dungeon.number
@@ -1194,7 +1518,18 @@ priv fn words(mut s: Scene, mut frame: Frame) {
         frame.add_text(3, ended)
         s.said_end = ended.clone()
     }
-    let labels = name_labels(s.world.loot.ground.view_of(), s.screen, s.pose.x, s.pose.z)
+    let lesson = s.lesson.text()
+    if lesson != s.said_lesson {
+        frame.add_text(4, lesson)
+        s.said_lesson = lesson.clone()
+    }
+    let blocked: Vec<u32> = []
+    for f in s.world.loot.ground {
+        if rules.no_room(s.world.loot, f.no) { blocked.push(f.serial) }
+    }
+    let labels = name_labels(
+        s.world.loot.ground.view_of(), s.screen, s.pose.x, s.pose.z, rules.nearest_find(s.world), blocked.view_of(),
+    )
     if labels != s.said_labels {
         frame.add_text(2, labels)
         s.said_labels = labels.clone()
@@ -1224,6 +1559,8 @@ priv fn report(mut s: Scene, mut frame: Frame, ticked: u32) {
     frame.add_fact(FACT_KILLS, s.kills)
     frame.add_fact(FACT_SWEEPS, s.sweeps)
     frame.add_fact(FACT_FLARES, s.flares)
+    frame.add_fact(FACT_KEY_TICKS, s.key_ticks)
+    frame.add_fact(FACT_MOUSE_TICKS, s.mouse_ticks)
     // After the ticks, which say when.
     for told in s.found {
         frame.add_fact(told.code, told.value)
@@ -1251,9 +1588,14 @@ pub const STATE_VERSION: u32 = 2
 /// for each its number, kind, place and life; then what the feel shows: flashes,
 /// sparks, splashes, flying bodies, trailing shapes, the camera's shake (x, z),
 /// the hold left in milliseconds, holds so far, sound on, calm and sounds
-/// started; then the finds: the number worn in each of the three places, the
+/// started; then the finds: how many places, the number worn in each, the
 /// most life, how many lie on the ground and for each its serial, number and
-/// place, the lines of ink, and the enemies they have struck. Empty without Bob.
+/// place, the lines of ink, the enemies they have struck and the find E takes;
+/// then the backpack: open, the chosen row, how many places, how many carried
+/// and their numbers; then whether his eyes are shut as drawn; then seven of how
+/// he moves or stands (steps.blood); then the movement
+/// showing (moves.blood, 0 for none) and the sweeps and flares it has heard;
+/// last the dungeon's seven. Empty without Bob.
 pub fn Scene.state(s: Scene) -> Vec<f64> {
     let out: Vec<f64> = []
     if !s.play { return out }
@@ -1311,6 +1653,7 @@ pub fn Scene.state(s: Scene) -> Vec<f64> {
     out.push(if s.voices.on { 1.0 } else { 0.0 })
     out.push(if s.feel.calm { 1.0 } else { 0.0 })
     out.push(s.starts.to_f64())
+    out.push(s.world.loot.worn.len().to_f64())
     for w in s.world.loot.worn {
         out.push(w.no.to_f64())
     }
@@ -1324,6 +1667,31 @@ pub fn Scene.state(s: Scene) -> Vec<f64> {
     }
     out.push(s.world.loot.wakes.len().to_f64())
     out.push(s.waked.to_f64())
+    // The find E would take, 0 for none.
+    out.push(rules.nearest_find(s.world).to_f64())
+    out.push(if s.bag.open { 1.0 } else { 0.0 })
+    out.push(s.bag.chosen.to_f64())
+    out.push(s.world.loot.worn.len().to_f64())
+    out.push(s.world.loot.bag.len().to_f64())
+    for w in s.world.loot.bag {
+        out.push(w.no.to_f64())
+    }
+    let bob = s.bob(s.blend)
+    // His eyes as drawn, 1 shut.
+    out.push(if bob.lids { 1.0 } else { 0.0 })
+    // How he moves or stands: what he does, whether his feet are down, their
+    // place in metres, their height, his tallness and his turn (4 more from
+    // behind).
+    out.push(bob.act.to_f64())
+    out.push(if bob.down { 1.0 } else { 0.0 })
+    out.push(bob.pose.x.to_f64())
+    out.push(bob.pose.z.to_f64())
+    out.push(bob.pose.height.to_f64())
+    out.push(bob.pose.tall.to_f64())
+    out.push((bob.pose.turn + if bob.pose.back { 4.0 } else { 0.0 }).to_f64())
+    out.push(s.moves.showing(hero).to_f64())
+    out.push(s.moves.sweeps.to_f64())
+    out.push(s.moves.flares.to_f64())
     // The dungeon, all 0 in the arena: number, finished, lamps lit, falls, the
     // place's fingerprint as two halves and the tick it was finished.
     let d = s.world.dungeon.number

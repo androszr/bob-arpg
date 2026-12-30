@@ -70,3 +70,13 @@ test "a hold keeps ticks back and lets no time pile up" {
     }
     assert total >= 59 && total <= 61
 }
+
+test "bag: still lets the time go by without a tick, and the blend stays" {
+    let c = Clock.new()
+    let _ = c.advance(1000.0)
+    let before = c.advance(1008.0)
+    let still = c.still(6000.0)
+    assert still.ticks == 0 && still.blend == before.blend
+    let after = c.advance(6017.0)
+    assert after.ticks == 1
+}

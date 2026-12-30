@@ -1,8 +1,36 @@
 # Bob: Total Debug
 
-A fast action game about a green frog with a sword and far too many bugs.
+[![Play online in your browser](https://img.shields.io/badge/play-online-4b6b52)](https://bob-arpg.vercel.app)
+[![Written in Blood 0.0.26](https://img.shields.io/badge/Blood-0.0.26-546a7b)](https://github.com/anomalyco/blood)
+![Drawn with WebGL2](https://img.shields.io/badge/graphics-WebGL2-5f6368)
+![Played in desktop Chrome](https://img.shields.io/badge/browser-desktop_Chrome-5f6368)
+![Build on macOS with Apple silicon](https://img.shields.io/badge/build_on-macOS%2C_Apple_silicon-5f6368)
+![This is the first version](https://img.shields.io/badge/version-first-5f6368)
+[![Licence: all rights reserved](https://img.shields.io/badge/licence-all_rights_reserved-6b6356)](#credits-and-licences)
+[![Made with Dark Army](https://img.shields.io/badge/made_with-Dark_Army-3f5f5a)](https://github.com/androszr/dark-army)
 
-![Bob stands beside a lit lamp in a walled room of the dungeon, drawn in black ink on pale paper](docs/pictures/dungeon.png)
+![Bob stands in a corner behind the walls of a room and is still seen whole, with a lit lamp beyond him, drawn in black ink on pale paper](docs/pictures/dungeon.png)
+
+Walls never cover Bob: here he stands in a corner behind them.
+
+## Play online
+
+| [Bob: Total Debug](https://bob-arpg.vercel.app) | [Model Trains](https://model-trains.vercel.app) |
+|---|---|
+| [![Bob leaps among ants in Bob: Total Debug](docs/pictures/play-bob-total-debug.png)](https://bob-arpg.vercel.app) | [![A little train runs round a green table in Model Trains](docs/pictures/play-model-trains.png)](https://model-trains.vercel.app) |
+| A fast action game about a green frog with a sword and far too many bugs. Best in Chrome on a computer. | Drive a little train, carry crates and people, and build your own railway. |
+
+## Contents
+
+- [What it is](#what-it-is)
+- [Play it](#play-it)
+- [What works today](#what-works-today)
+- [Still to come](#still-to-come)
+- [Made with Blood](#made-with-blood)
+- [The same run, every time](#the-same-run-every-time)
+- [Frame by frame](#frame-by-frame)
+- [How it was made](#how-it-was-made)
+- [Credits and licences](#credits-and-licences)
 
 ## What it is
 
@@ -11,26 +39,35 @@ ants, beetles and wasps out of your way, pick up what they drop and light the
 last lamp. A dungeon is made from its number, so the same number is always the
 same place.
 
-It runs in desktop Chrome. There is no version to play on the web: you build it
+It runs in desktop Chrome. You can [play it online](#play-online), or build it
 and play it on your own Mac.
 
 | The fight | The find |
 |---|---|
-| ![A column of ants runs at Bob while the arc of his sweep goes round him](docs/pictures/fight.png) | ![A find lies on the ground near Bob with a beam of light over it and its name, Whetstone, under it](docs/pictures/find.png) |
-| A sweep goes into a pack of ants. | A find lies on the ground and says its name. |
+| ![Bob, in armor, gloves and shoes, leaps with his sword raised while two rings run out from him into a crowd of ants](docs/pictures/fight.png) | ![A find lies on the ground near Bob with a beam of light over it and its name, Whetstone, under it](docs/pictures/find.png) |
+| The leaping cry, one of the flares, with Bob dressed. | A find lies on the ground and says its name and rank. |
 
 ![The closing words over the last room: Dungeon 1 finished, with the time, falls, kills and finds](docs/pictures/finished.png)
 
-The closing words, at the end of a recorded run of dungeon 1.
+The closing words, at the end of a recorded run of dungeon 1. The recording is an
+older one, so its list calls two places by their old names, Blade and Band.
 
-The pictures are of the game as it was on 29 December 2026.
+The pictures are of the game as it was on 30 December 2026.
 [`tools/pictures.mjs`](tools/pictures.mjs) takes them from the built game, and
-none is retouched. For the first three it adds `?seed=1` to the address, which a
-player does not need, so that the run's chance is the same each time. The
-closing words come from the recorded run
+none is retouched. For the corner, the fight and the find it adds `?seed=1` to
+the address, so that the run's chance is much the same each time, and for all
+four `?tutorial=0`, which leaves the first-run words out; a player needs
+neither. For the fight and the find it also starts Bob dressed (`?dress`, a check
+address: Beetle Back, Stone Fists and Spring Leg). The closing words come from the recorded run
 [`replays/dungeon-1.json`](replays/dungeon-1.json), with no seed in the address.
+The two small pictures under "Play online" are smaller copies: of the fight, and
+of a picture taken in Model Trains online, with its edges trimmed. The moving
+one is explained under [Frame by frame](#frame-by-frame).
 
 ## Play it
+
+The quickest way is [online](#play-online). The second way is to
+[build it on a Mac](#run-it-on-a-mac).
 
 ### Keys
 
@@ -39,10 +76,18 @@ closing words come from the recorded run
 | Left click on the ground | runs there |
 | Left button held on the ground | keeps running after the pointer |
 | Left click or hold on an enemy | runs into reach and sweeps it |
-| Left click on a find | runs to it and takes it |
+| E | takes the nearest find within reach, without stopping; one you dropped only when no other is there |
+| B | opens the backpack; the fight stands still until B or Escape closes it |
+| In the backpack | W, S or the arrows choose, E or a click wears or swaps, X or Drop lets go |
+| Left click on a find | takes it where he is, or farther off runs to it |
 | Shift with the left button | sweeps toward the pointer without walking |
 | Right button | the flare, a ring of sound all round him |
-| Space | dashes toward the pointer |
+| W, A, S, D | runs up, left, down or right |
+| 1 | sweeps toward the pointer, also while he runs with the keys |
+| 2 | the flare, as the right button |
+| Space | dashes the way the movement keys push, or with none, toward the pointer |
+| H | skips the first-run words; press it again to see them |
+| Escape | closes the backpack |
 | M | sound on or off |
 | N | the next dungeon, after you finish one |
 | R | the same dungeon again, after you finish one |
@@ -79,12 +124,27 @@ bash tools/play.sh
 
 ## What works today
 
-- Running, clicking and holding, the dash, the sweep and the flare.
+- Running by mouse or with WASD, the dash, the sweep and the flare.
+- Bob runs, stops, turns, dashes and stands like a living frog, and blinks all
+  the while.
+- A few words at the start of a first run say how to move, attack, flare and
+  dash.
+- Four movements for the sweep and three for the flare, so that two attacks of a
+  kind in a row never look the same.
+- Walls that never cover Bob, his sword or his sweep.
 - Three kinds of bug: ants, beetles and wasps, in packs.
 - Numbered dungeons of 5 to 7 rooms, with walls, lamps and a great hall at the
   end with 100 enemies or more.
 - A quick return after a fall.
-- Twelve finds in three ranks. Six of them change a move.
+- Seventeen finds in three ranks: Pebble in slate blue, Shell in amber and Pearl in
+  violet, each with its own shape and mark. Six of them change a move.
+- A backpack: five finds worn and up to twelve carried, to wear, swap or drop
+  while the fight stands still.
+- What Bob wears shows on him as things he has on, with their own edge and
+  shadow: swords, armor, gloves, shoes and a charm. Their loose parts follow him
+  a moment late.
+- What he wears is felt: each sword swings its own way, shoes and armor change
+  his step and dash, and no outfit makes him slower.
 - Sound, made by the game's own code.
 - An open arena, where packs keep coming.
 - Counts of use kept in your browser. Nothing is sent anywhere.
@@ -119,13 +179,13 @@ the sound.
 - `clang` and `lld` build the browser file;
 - Node serves the game on your Mac and runs the checks.
 
-Share of the lines in `src/` and `web/`, counted on 29 December 2026 at commit
-`5c582a4`. Comments and tests are left out.
+Share of the lines in `src/` and `web/`, counted on 30 December 2026 at commit
+`a811728`. Comments and tests are left out.
 
 | Language | Share |
 |---|---|
-| Blood | 89% |
-| JavaScript | 10% |
+| Blood | 90% |
+| JavaScript | 9% |
 | Page and style | 1% |
 
 `node tools/shares.mjs` counts them again. blood-web is counted by itself: 781
@@ -143,15 +203,55 @@ of them must give the same answer. The recordings are in
 [`replays/`](replays/), and their form is in
 [`docs/replay-format.md`](docs/replay-format.md).
 
-Speed, measured on 29 December 2026 on an Apple M5 Max on mains power, in a
-120 Hz window of 3,200 by 2,000 pixels, in a test arena with a Bob nothing can
-harm: 120 pictures a second, which is the screen's limit, with 99 in 100 gaps
-between pictures at 10.3 ms or less, and at least 152 enemies in view
-in the runs that passed.
+Speed on the screen, measured on 30 December 2026 at 01:25 local time, on the
+game with the new clothes (commit `4ace63d`), on an Apple M5 Max on mains power
+with a load of 4.35, in a 120 Hz window of 1,600 by 1,000 points (3,200 by 2,000
+pixels), in the great hall of dungeon 1 with a Bob nothing can harm, fully
+dressed: 120 pictures a second, which is the screen's limit, with 99 in 100 gaps
+between pictures at 10.3 ms or less, and at least 135 enemies in view. That is
+not slower than before the clothes: on 29 December, at commit `492c855`, the
+screen showed 120 too, with 9.3 to 10.2 ms. The limit of 120 can hide a small
+slowdown, so the game just before the clothes (commit `fd9b1c6`) and this one
+were also run by turns in a hidden Chrome, a minute before: they finished 406
+and 385 pictures a second before the clothes, and 410 and 462 with them
+(finished, not shown). `node tools/check-dungeon.mjs smooth` repeats the hidden
+figure. Only with `--take-the-screen` after it does it measure the screen's rate,
+in a window that takes the screen. What was tried of the whole game, and how it
+came out, is in
+[`docs/outcomes.md`](docs/outcomes.md).
+
+## Frame by frame
+
+![Four boxes play one frame at a time, each with its frame number: Bob runs, blinks, swings his sword wide, and makes the same swing in other clothes](docs/pictures/frame-by-frame.gif)
+
+Bob's movements are checked one frame at a time. A check plays the built game
+with real presses, in a Chrome with no window, draws one sixtieth of a second and
+looks at where he is and what is shown.
+
+- **Feet:** while he runs, from each landing until he leaves the ground, his feet
+  stay on one spot. `node tools/check-steps.mjs feet`
+- **Answers:** each press changes him in the very next frame.
+  `node tools/check-steps.mjs quick`
+- **Blinking:** standing, he blinks 2 to 5 seconds apart, now and then twice in
+  a row, each time for twelve frames; his eyes also close while he runs, turns,
+  dashes and strikes.
+  `node tools/check-steps.mjs blink`
+- **Attacks:** each of the seven movements shows from its first frame, and never
+  the same one twice in a row. `node tools/check-moves.mjs show`
+- **Clothes:** in every outfit tried his feet still hold, outside a swing his
+  height and the way he faces never jump, and each sword swings in its own way.
+  `node tools/check-gear.mjs move`
+
+These checks are run by hand. The boxes show four of the movements, about seven
+times slower than in play, taken from the game on 30 December 2026 by
+`node tools/frame-boxes.mjs make`. Bob and the ground are the game's own pixels;
+only the frames, names and numbers are added.
 
 ## How it was made
 
-AI coding agents, run by Dark Army, planned, wrote and checked this game. A
+AI coding agents, run by [Dark Army](https://github.com/androszr/dark-army),
+planned, wrote and checked this game. Dark Army is a Mac app that shows what a
+person's coding agents are doing and runs the board their work is planned on. A
 person decides what gets built.
 
 ## Credits and licences

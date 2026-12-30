@@ -44,6 +44,19 @@ pub struct Asked {
     pub foe: u32
     @std.Json(default)
     pub find: u32
+    /// A find asked to be taken.
+    @std.Json(default)
+    pub take: u32
+    /// The way the keys push.
+    @std.Json(default)
+    pub gx: i32
+    @std.Json(default)
+    pub gy: i32
+    /// A change of the backpack, and the slot or place it means.
+    @std.Json(default)
+    pub bag: u32
+    @std.Json(default)
+    pub slot: u32
 }
 
 @derive(std.Json)
@@ -70,6 +83,13 @@ pub struct Recording {
     /// Finds drop and are taken; left out, there are none.
     @std.Json(default)
     pub loot: bool
+    /// With finds, they are carried in a backpack; left out, the older rule.
+    @std.Json(default)
+    pub bag: bool
+    /// With finds, the set of places and finds (finds.blood); 0, or left out,
+    /// is three places and the first twelve finds.
+    @std.Json(default)
+    pub gear: u32
     /// The dungeon's number, with the scene "arena"; 0, or left out, is the
     /// arena. A number above 999,999 is clamped to it.
     @std.Json(default)
@@ -99,7 +119,7 @@ priv fn refused(code: u32, why: str) -> ReplayError {
 pub fn Recording.empty() -> Recording {
     Recording {
         format: 1, name: "", scene: "", seed: "0", ticks: 0, content: "", bodies: 0, heap: false, loot: false,
-        dungeon: 0, inputs: [], expect: [],
+        bag: false, gear: 0, dungeon: 0, inputs: [], expect: [],
     }
 }
 
@@ -126,6 +146,7 @@ pub fn read(bytes: [u8]) -> Recording fails { ReplayError } {
     }
     if file.dungeon != 0 && file.scene != "arena" { fail refused(10, "a dungeon in a scene that holds none") }
     if file.content != numbers { fail refused(9, "made with other numbers than these rules hold") }
+    if file.gear > MOST_GEAR { fail refused(11, "a set of places these rules do not know") }
     if file.bodies > MAX_BODIES { fail refused(4, "too many bodies") }
     if file.ticks > MAX_TICKS { fail refused(5, "too many ticks") }
     let _ = seed_of(file.seed)?
@@ -181,7 +202,11 @@ pub fn begin(file: Recording) -> World fails { ReplayError } {
     } else {
         start(seed, file.bodies)
     }
-    if file.loot && file.scene != "crowd" { loot_on(mut world) }
+    if file.loot && file.scene != "crowd" {
+        loot_on(mut world)
+        if file.gear > 0 { gear_on(mut world, file.gear) }
+        if file.bag { bag_on(mut world) }
+    }
     world
 }
 
@@ -195,7 +220,8 @@ pub fn orders_at(file: Recording, tick: u32, next: u64, mut orders: Vec<Order>) 
         orders.push(Order {
             x: asked.x, y: asked.y, player: asked.player, held: asked.held, stay: asked.stay,
             dash: asked.dash, aim_x: asked.ax, aim_y: asked.ay, stand: asked.stand, flare: asked.flare,
-            flare_held: asked.flare_held, foe: asked.foe, find: asked.find,
+            flare_held: asked.flare_held, foe: asked.foe, find: asked.find, take: asked.take, go_x: asked.gx, go_y: asked.gy,
+            bag: asked.bag, slot: asked.slot,
         })
         at += 1
     }

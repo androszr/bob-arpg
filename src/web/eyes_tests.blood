@@ -1,0 +1,291 @@
+namespace game
+
+priv fn eyes_scene() -> Scene {
+    open_scene(1, 0, -1, false, true, true, true)
+}
+
+// Picture `n` at `each` pictures in a tick's time.
+priv fn eyes_picture(mut s: Scene, n: u32, each: f64) {
+    let _ = s.picture(n.to_f64() * each, 1280.0, 800.0, 2.0)
+}
+
+priv fn eyes_tick(mut s: Scene, n: u32) {
+    eyes_picture(mut s, n, 1000.0 / 60.0)
+}
+
+// The clock heard until a blink is under way.
+priv fn blinking() -> Eyes {
+    let e = Eyes.new(1)
+    let n: u32 = 0
+    loop {
+        if e.shut() { break }
+        assert n < 400
+        e.hear(false)
+        n += 1
+    }
+    e
+}
+
+test "eyes: every 2 to 5 seconds he blinks for 12 ticks, now and then twice" {
+    for seed in [1u64, 77, 4242] {
+        let e = Eyes.new(seed)
+        let shut: u32 = 0
+        let open: u32 = 0
+        let began = false
+        let singles: u32 = 0
+        let doubles: u32 = 0
+        let second = false
+        let least: u32 = 1000
+        let most: u32 = 0
+        for _ in 0..36000u32 {
+            e.hear(false)
+            if e.shut() {
+                if shut == 0 && began {
+                    if open == 8 {
+                        assert !second
+                        second = true
+                    } else {
+                        assert open >= 120 && open <= 300
+                        least = if open < least { open } else { least }
+                        most = if open > most { open } else { most }
+                        if second { doubles += 1 } else { singles += 1 }
+                        second = false
+                    }
+                }
+                began = true
+                shut += 1
+                open = 0
+            } else {
+                if shut > 0 { assert shut == 12 }
+                shut = 0
+                open += 1
+            }
+        }
+        assert singles > 0 && doubles > 0
+        assert singles > 2 * doubles
+        assert most - least > 60
+    }
+}
+
+test "eyes: down, they are shut in every movement, and he wakes to a new wait" {
+    for calm in [false, true] {
+        let s = eyes_scene()
+        eyes_tick(mut s, 0)
+        s.feel.calm = calm
+        s.world.players[0].down = true
+        for act in 0..8u32 {
+            s.steps.act = act
+            assert s.bob(0.0).lids
+        }
+    }
+    let e = blinking()
+    e.hear(true)
+    assert !e.shut()
+    for _ in 0..600u32 {
+        e.hear(true)
+        assert !e.shut()
+    }
+    let n: u32 = 0
+    loop {
+        e.hear(false)
+        n += 1
+        if e.shut() { break }
+        assert n <= 300
+    }
+    assert n >= 120
+}
+
+test "eyes: with less motion asked for he does not blink" {
+    let s = eyes_scene()
+    eyes_tick(mut s, 0)
+    s.feel.calm = true
+    let blinked: u32 = 0
+    for _ in 0..3000u32 {
+        s.eyes.hear(false)
+        if s.eyes.shut() { blinked += 1 }
+        assert !s.bob(0.0).lids
+    }
+    // The clock runs on unseen.
+    assert blinked > 100
+}
+
+test "eyes: from behind nothing shows while the clock blinks" {
+    let s = eyes_scene()
+    eyes_tick(mut s, 0)
+    // The key up the picture.
+    s.input(INPUT_GO, 0.0, 1.0)
+    for i in 1..31u32 { eyes_tick(mut s, i) }
+    s.eyes = blinking()
+    assert s.bob(0.0).pose.back
+    assert !s.bob(0.0).lids
+}
+
+test "eyes: a blink shows in every movement and every attack" {
+    let s = eyes_scene()
+    eyes_tick(mut s, 0)
+    s.eyes = blinking()
+    for act in 0..8u32 {
+        s.steps.act = act
+        let now = s.bob(0.0)
+        assert now.lids == !now.pose.back && !now.pose.back
+    }
+    for attack in 0..7u32 {
+        let front: u32 = 0
+        for tick in 0..30u32 {
+            let t = eyes_scene()
+            eyes_tick(mut t, 0)
+            t.eyes = blinking()
+            if attack < 4 {
+                t.moves.sweep = attack
+                t.world.players[0].swing_t = tick
+                t.world.players[0].swing_x = rules.UNIT
+                t.world.players[0].swing_y = 0
+            } else {
+                t.moves.flare = attack - 4
+                t.world.players[0].flare_t = tick
+            }
+            let now = t.bob(0.0)
+            if now.kind == 0 { continue }
+            assert now.kind == attack + 1
+            assert now.lids == !now.pose.back
+            if now.lids { front += 1 }
+        }
+        assert front > 0
+    }
+}
+
+priv fn same_blade(a: Blade, b: Blade) -> bool {
+    a.held == b.held && a.x == b.x && a.z == b.z && a.height == b.height && a.fx == b.fx && a.fz == b.fz
+        && a.pitch == b.pitch
+}
+
+priv fn same_but_lids(a: Shown, b: Shown) -> bool {
+    a.pose.x == b.pose.x && a.pose.z == b.pose.z && a.pose.height == b.pose.height && a.pose.tall == b.pose.tall
+        && a.pose.back == b.pose.back && a.pose.turn == b.pose.turn && a.pose.way_x == b.pose.way_x
+        && a.pose.way_z == b.pose.way_z && a.pose.hopping == b.pose.hopping && a.size == b.size && a.kind == b.kind
+        && same_blade(a.blade, b.blade) && same_blade(a.streaks[0], b.streaks[0])
+        && same_blade(a.streaks[1], b.streaks[1]) && a.act == b.act && a.down == b.down && a.bend_x == b.bend_x
+        && a.bend_z == b.bend_z && a.fold == b.fold
+}
+
+// Two scenes alike, one with its clock in a blink; the press `what` (0 start,
+// 1 stop, 2 turn, 3 dash, 4 sweep, 5 flare) goes to both.
+priv fn unchanged(what: u32) {
+    let a = eyes_scene()
+    let b = eyes_scene()
+    eyes_tick(mut a, 0)
+    eyes_tick(mut b, 0)
+    let lead: u32 = if what == 0 { 0 } else { 25 }
+    if lead > 0 {
+        a.input(INPUT_GO, 3.0, 1.0)
+        b.input(INPUT_GO, 3.0, 1.0)
+    }
+    for i in 1..lead + 1 {
+        eyes_tick(mut a, i)
+        eyes_tick(mut b, i)
+    }
+    a.eyes = blinking()
+    press(mut a, what)
+    press(mut b, what)
+    eyes_tick(mut a, lead + 1)
+    eyes_tick(mut b, lead + 1)
+    for blend in [0.0f32, 0.5] {
+        assert same_but_lids(a.bob(blend), b.bob(blend))
+        assert a.bob(blend).lids && !b.bob(blend).lids
+    }
+}
+
+priv fn press(mut s: Scene, what: u32) {
+    if what == 0 {
+        s.input(INPUT_GO, 3.0, 1.0)
+    } else if what == 1 {
+        s.input(INPUT_GO, 3.0, 0.0)
+    } else if what == 2 {
+        s.input(INPUT_GO, 3.0, 0.0)
+        s.input(INPUT_GO, 1.0, 1.0)
+    } else if what == 3 {
+        s.input(INPUT_DASH_DOWN, 0.0, 0.0)
+    } else if what == 4 {
+        s.input(INPUT_STAND_DOWN, 0.0, 0.0)
+        s.input(INPUT_DOWN, 900.0, 400.0)
+    } else {
+        s.input(INPUT_FLARE_DOWN, 900.0, 400.0)
+    }
+}
+
+test "eyes: a blink changes nothing else in the first picture of a press" {
+    for what in 0..6u32 {
+        unchanged(what)
+    }
+}
+
+// Running about for 30 seconds, `each` pictures in every tenth of a second:
+// whether his eyes are shut at the end of each tenth.
+priv fn blinked_at(each: u32) -> Vec<bool> {
+    let s = eyes_scene()
+    eyes_picture(mut s, 0, 1.0)
+    let list: Vec<bool> = []
+    let picture: u32 = 0
+    for block in 0..300u32 {
+        if block % 20 == 0 { s.input(INPUT_GO, ((block / 20) % 4).to_f32(), 1.0) }
+        if block % 20 == 13 { s.input(INPUT_GO, ((block / 20) % 4).to_f32(), 0.0) }
+        for _ in 0..each {
+            picture += 1
+            eyes_picture(mut s, picture, 100.0 / each.to_f64())
+        }
+        list.push(s.eyes.shut())
+    }
+    list
+}
+
+test "eyes: 30, 60 and 120 pictures a second give the same blinks" {
+    let want = blinked_at(6)
+    assert want.contains(true) && want.contains(false)
+    assert blinked_at(3) == want
+    assert blinked_at(12) == want
+}
+
+priv fn eyes_dungeon() -> Scene {
+    let s = open_scene(5, 0, -1, false, true, true, false)
+    s.open_dungeon(1, 0, false)
+    eyes_tick(mut s, 0)
+    s
+}
+
+priv fn eyes_text(k: Kept) -> str {
+    let out = "{"
+    out.push(k.head)
+    out.push(",\"ticks\":")
+    std.text.push_u64(mut out, k.end_tick.to_u64())
+    out.push(",\"inputs\":[")
+    let inputs = std.text.join(k.inputs, ",")
+    out.push(inputs)
+    out.push("],\"expect\":[")
+    for mark in k.marks {
+        if mark == k.end { continue }
+        out.push(mark)
+        out.push(",")
+    }
+    out.push(k.end)
+    out.push("]}")
+    out
+}
+
+test "eyes: a dungeon's recording played back blinks the same" {
+    let live = eyes_dungeon()
+    let first: Vec<bool> = []
+    for i in 1..901u32 {
+        if i % 90 == 1 { live.input(INPUT_GO, ((i / 90) % 4).to_f32(), 1.0) }
+        if i % 90 == 60 { live.input(INPUT_GO, ((i / 90) % 4).to_f32(), 0.0) }
+        eyes_tick(mut live, i)
+        first.push(live.eyes.shut())
+    }
+    assert first.contains(true)
+    let text = eyes_text(live.kept)
+    let back = eyes_dungeon()
+    assert back.play_back(std.bytes.of_str(text))
+    for i in 1..901u32 {
+        eyes_tick(mut back, i)
+        assert back.eyes.shut() == first[(i - 1).to_u64()]
+    }
+}

@@ -1,0 +1,154 @@
+namespace game
+
+// The four lines of the first run (lesson.blood): which shows, what ends it and
+// what is told.
+
+priv const LESSON_MOVE: str = "Move: W A S D, or click the ground\nH: skip"
+priv const LESSON_HIT: str = "Attack toward the pointer: 1, or click a bug\nH: skip"
+priv const LESSON_FLARE: str = "Flare, all round you: 2, or right click\nH: skip"
+priv const LESSON_DASH: str = "Dash: Space\nH: skip"
+
+priv fn lesson_heard(kind: u32) -> Vec<rules.Event> {
+    let out: Vec<rules.Event> = []
+    out.push(rules.Event.of(kind, 0, 0, 0, 0, 0))
+    out
+}
+
+priv fn lesson_told(l: Lesson, code: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for t in l.told {
+        if t.code == code { out.push(t.value) }
+    }
+    out
+}
+
+priv fn lesson_scene(unseen: bool) -> Scene {
+    let s = open_scene(1, 0, -1, false, true, true, false)
+    s.unseen = unseen
+    s.open_dungeon(1, 0, false)
+    s
+}
+
+priv fn lesson_paint(mut s: Scene, from: u32, to: u32) {
+    for i in from..to {
+        let _ = s.picture(i.to_f64() * 1000.0 / 60.0, 1280.0, 800.0, 2.0)
+    }
+}
+
+test "lesson: the lines come in order, each ended by its own act" {
+    let l = Lesson.new()
+    assert !l.on && l.text() == ""
+    l.start(false)
+    let none: Vec<rules.Event> = []
+    assert l.text() == LESSON_MOVE
+    l.hear(none.view_of(), 1500)
+    assert l.text() == LESSON_MOVE
+    l.hear(none.view_of(), 36)
+    assert l.text() == ""
+    l.age(0.2)
+    assert l.text() == ""
+    l.age(0.2)
+    assert l.text() == LESSON_HIT
+    let swept = lesson_heard(rules.SWEPT)
+    l.hear(swept.view_of(), 0)
+    l.age(0.4)
+    assert l.text() == LESSON_FLARE
+    let flared = lesson_heard(rules.FLARED)
+    l.hear(flared.view_of(), 0)
+    l.age(0.4)
+    assert l.text() == LESSON_DASH
+    let dashed = lesson_heard(rules.DASHED)
+    l.hear(dashed.view_of(), 0)
+    assert !l.on && l.text() == ""
+}
+
+test "lesson: what is done early is not shown" {
+    let l = Lesson.new()
+    l.start(false)
+    let swept = lesson_heard(rules.SWEPT)
+    l.hear(swept.view_of(), 0)
+    // The line on show is not the one done, so it stays.
+    assert l.text() == LESSON_MOVE
+    l.hear(swept.view_of(), 2000)
+    l.age(0.4)
+    assert l.text() == LESSON_FLARE
+}
+
+test "lesson: the end is told once, with its figures" {
+    let l = Lesson.new()
+    l.start(false)
+    let none: Vec<rules.Event> = []
+    assert lesson_told(l, FACT_TUTORIAL_SEEN).is_empty()
+    l.hear(none.view_of(), 2000)
+    assert lesson_told(l, FACT_TUTORIAL_SEEN).len() == 1
+    let swept = lesson_heard(rules.SWEPT)
+    l.hear(swept.view_of(), 0)
+    let flared = lesson_heard(rules.FLARED)
+    l.hear(flared.view_of(), 0)
+    let dashed = lesson_heard(rules.DASHED)
+    l.hear(dashed.view_of(), 0)
+    l.hear(dashed.view_of(), 0)
+    assert lesson_told(l, FACT_TUTORIAL_SEEN).len() == 1
+    let lines = lesson_told(l, FACT_TUTORIAL_LINES)
+    let ended = lesson_told(l, FACT_TUTORIAL_ENDED)
+    assert lines.len() == 1 && lines[0] == 4
+    assert ended.len() == 1 && ended[0] == 0
+}
+
+test "lesson: H skips and brings the first line back" {
+    let l = Lesson.new()
+    l.start(false)
+    l.toggle()
+    assert !l.on && l.text() == ""
+    assert lesson_told(l, FACT_TUTORIAL_SEEN).len() == 1
+    assert lesson_told(l, FACT_TUTORIAL_LINES)[0] == 0
+    assert lesson_told(l, FACT_TUTORIAL_ENDED)[0] == 1
+    l.told.clear()
+    l.toggle()
+    assert l.on && l.text() == LESSON_MOVE
+    let none: Vec<rules.Event> = []
+    l.hear(none.view_of(), 2000)
+    l.toggle()
+    assert lesson_told(l, FACT_TUTORIAL_LINES)[0] == 1
+    // Skipped, and started by the key.
+    assert lesson_told(l, FACT_TUTORIAL_ENDED)[0] == 3
+}
+
+test "lesson: only a first run in a dungeon shows it, and H works in the arena" {
+    let s = lesson_scene(true)
+    assert s.lesson.on
+    let seen = lesson_scene(false)
+    assert !seen.lesson.on
+    let worn = open_scene(1, 0, -1, false, true, true, false)
+    worn.unseen = true
+    worn.open_dungeon(1, 3, false)
+    assert !worn.lesson.on
+    let measured = open_scene(1, 0, -1, false, true, true, false)
+    measured.unseen = true
+    measured.open_dungeon(1, 0, true)
+    assert !measured.lesson.on
+    let arena = open_scene(1, 0, -1, false, true, true, false)
+    assert !arena.lesson.on
+    arena.input(INPUT_LESSON, 0.0, 0.0)
+    assert arena.lesson.on && arena.lesson.text() == LESSON_MOVE
+}
+
+test "lesson: the words reach the page and the game is as it is without them" {
+    let a = lesson_scene(true)
+    let b = lesson_scene(false)
+    lesson_paint(mut a, 0, 2)
+    lesson_paint(mut b, 0, 2)
+    assert a.said_lesson == LESSON_MOVE && b.said_lesson == ""
+    a.input(INPUT_GO, 0.0, 1.0)
+    b.input(INPUT_GO, 0.0, 1.0)
+    lesson_paint(mut a, 2, 40)
+    lesson_paint(mut b, 2, 40)
+    assert a.said_lesson == LESSON_HIT
+    a.input(INPUT_HIT_DOWN, 0.0, 0.0)
+    b.input(INPUT_HIT_DOWN, 0.0, 0.0)
+    lesson_paint(mut a, 40, 100)
+    lesson_paint(mut b, 40, 100)
+    assert a.said_lesson == LESSON_FLARE
+    assert a.world.tick == b.world.tick && a.world.tick > 90
+    assert rules.fingerprint(a.world) == rules.fingerprint(b.world)
+}

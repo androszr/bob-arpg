@@ -303,3 +303,9 @@ test "without the key the arena is what it was" {
     let zero = r#"{"format":1,"seed":"4","bodies":0,"ticks":5,"scene":"arena","content":"fight-1","dungeon":0}"#
     assert last_print(plain) == last_print(zero)
 }
+
+test "the keyboard recording" {
+    provide { std.sys.Host } {
+        assert matches("replays/move-keys.json")
+    }
+}
