@@ -11,7 +11,7 @@ import {
 
 // One fact's number: the find, its rank, whether it changes a move, how many
 // are worn (src/web/scene.blood).
-const value = (no, rank, moves, held, by = 0) => no + 32 * rank + 128 * moves + 256 * held + 2048 * by;
+const value = (no, rank, moves, held, by = 0) => no + 32 * rank + 128 * moves + 256 * held + 4096 * by;
 
 test('a drop and a pick-up become the two catalogued events', () => {
   const held = new Map();
@@ -66,6 +66,20 @@ test('the new finds and five worn are told apart', () => {
   const got = JSON.parse(held.get(KEY)).recent.filter((r) => r.event === 'find_collected').at(-1);
   assert.deepEqual([got.props.find_id, got.props.rarity, got.props.held_count, got.props.taken_by],
     [17, 'pearl', 5, 'key']);
+});
+
+test('ten: a thirtieth find with ten worn is told apart from who asked', () => {
+  const held = new Map();
+  globalThis.localStorage = {
+    getItem: (key) => held.get(key) ?? null,
+    setItem: (key, text) => held.set(key, text),
+    removeItem: (key) => held.delete(key),
+  };
+  factFound(FACT_RUN_STARTED, 1, 0);
+  factFound(FACT_FIND_COLLECTED, value(30, 2, 0, 10, 2), 0);
+  const got = JSON.parse(held.get(KEY)).recent.filter((r) => r.event === 'find_collected').at(-1);
+  assert.deepEqual([got.props.find_id, got.props.rarity, got.props.held_count, got.props.taken_by],
+    [30, 'pearl', 10, 'press']);
 });
 
 test('the page draws each rank in the palette\'s colour', () => {

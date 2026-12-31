@@ -20,11 +20,13 @@ for the record. A `<...>` is a value that is not written in this repository.
 1. **The Vercel project** (a Lead): `vercel project add bob-arpg --scope <team>`,
    and a first deployment by hand if wanted. `vercel link` can write a
    `.env.local` with a short-lived token: never commit or upload it.
-2. **The policy** (a Lead), which lets only a push to `main` of this repository
-   deploy this one project:
+2. **The policy** (a Lead), which lets only `deploy.yml`, on a push to `main` of
+   this repository, deploy this one project. The policy of 29 December was made
+   without the `workflow_ref` claim; see
+   [Tying the permission to the one workflow file](#tying-the-permission-to-the-one-workflow-file):
 
    ```bash
-   vercel oidc-policies create --name bob-arpg-github-deploy --issuer https://token.actions.githubusercontent.com --claim aud=https://github.com/androszr --claim repository=androszr/bob-arpg --claim ref=refs/heads/main --claim event_name=push --command deploy --project bob-arpg
+   vercel oidc-policies create --name bob-arpg-github-deploy --issuer https://token.actions.githubusercontent.com --claim aud=https://github.com/androszr --claim repository=androszr/bob-arpg --claim ref=refs/heads/main --claim event_name=push --claim workflow_ref=androszr/bob-arpg/.github/workflows/deploy.yml@refs/heads/main --command deploy --project bob-arpg
    vercel oidc-policies inspect <policy id>
    ```
 
@@ -37,6 +39,48 @@ for the record. A `<...>` is a value that is not written in this repository.
    ```
 
 4. **The address** (a Lead) into `README.md`, behind the "Play online" badge.
+
+## Tying the permission to the one workflow file
+
+**Not switched on yet.** The live policy still holds the first four claims, so
+any workflow file on `main` could ask to deploy.
+
+**Who and when:** a Lead or the person, signed in to Vercel, before an agreed
+push. Never a card agent.
+
+The command changes the policy in place. `--claim` replaces all the claims, so
+all five are passed. Never create a second policy.
+
+The `<policy id>` is the one of `bob-arpg-github-deploy` in this list (add
+`--scope <team>` if the team is not the default):
+
+```bash
+vercel oidc-policies list
+```
+
+```bash
+vercel oidc-policies update <policy id> --claim aud=https://github.com/androszr --claim repository=androszr/bob-arpg --claim ref=refs/heads/main --claim event_name=push --claim workflow_ref=androszr/bob-arpg/.github/workflows/deploy.yml@refs/heads/main
+```
+
+**The check:**
+
+```bash
+vercel oidc-policies inspect <policy id>
+```
+
+It shows the five claims, the command `deploy` and the one project. Once it does,
+the Lead replaces the status paragraph at the top of this section with the day of
+the change, and after the next good run adds that it published. The proof is
+the next agreed push: `publish` is green and says "Published". Vercel's pages do
+not name the `workflow_ref` claim, so until that run it is unproven.
+
+**The way back:** run the same update command without its `workflow_ref` claim,
+keeping the other four, then use "Re-run all jobs" on that run, on the person's
+word. Then set the status at the top of this section back to not switched on.
+
+**What remains:** whoever may write to `main` can still edit `deploy.yml`
+itself. This narrows the permission to one reviewed file and does not replace
+guarding `main`.
 
 ## The first update
 
@@ -113,8 +157,9 @@ GitHub builds with no Blood test cache, so the test step gives each Blood test
 
 A failed check publishes nothing. If a newer version arrived meanwhile,
 `publish` leaves this one out and says so. The authenticate step fails with "Not
-authorized" when the policy is missing or wrong, and with "Multiple OIDC policies
-matched" when there are two.
+authorized" when the policy is missing or wrong, also when its `workflow_ref`
+does not match, and the game online stays as it is. It fails with "Multiple OIDC
+policies matched" when there are two.
 
 If Vercel ever stops offering such policies, the fallback is a `VERCEL_TOKEN`
 secret for this one project with an end date, renewed by hand.
@@ -144,6 +189,8 @@ The game that is online stays online until the project is removed in Vercel.
 
 ## Good to know
 
+- Before `deploy.yml` is renamed or moved, the policy's `workflow_ref` changes
+  first, or nothing is published.
 - The pinned actions, the `vercel` program and Node stay where they are until
   someone moves them.
 - Vercel, like any host, sees who asks for the page. The game itself sends

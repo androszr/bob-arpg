@@ -1,7 +1,7 @@
 namespace game
 
-// The armor, gloves, shoes and charm Bob wears, as things of their own laid over
-// his bare body (docs/look.md, "What he wears"). A piece is a box on his grid:
+// The armor, helmet, necklace, belt, gloves, shoes and charm Bob wears, as
+// things of their own laid over his bare body (docs/look.md, "What he wears"). A piece is a box on his grid:
 // columns 0 to 15 from the left, lines 0 to 15 from the top, parts of a pixel
 // allowed, his feet on line 14. It stands out from him, and an inked piece has a
 // line of ink round it, wider below, that reads as its shadow. Picture only.
@@ -37,6 +37,9 @@ pub struct Cover {
 // The ink round a piece: this wide at the sides and above, and this below.
 priv const LINE: f32 = 0.333
 priv const SHADOW: f32 = 0.5
+// His eyes' white begins on line 5, and the camera sees a helmet's near edge a
+// little below its box: the ink under one ends here, above the white.
+priv const BROW: f32 = 4.8
 
 /// A corner's share is written in its kind after the point, times this: below a
 /// half, so that the colour stays.
@@ -81,15 +84,16 @@ priv fn mark_pair(mut out: Vec<Piece>, x0: f32, y0: f32, x1: f32, y1: f32, z: f3
 }
 
 // From behind his picture lies one line lower, and no find shows its colour there
-// but on the hands and feet.
-priv fn old_hide(mut out: Vec<Piece>, back: bool) {
+// but on the hands and feet. Under a worn belt (`belted`) the coat has none of
+// its own.
+priv fn old_hide(mut out: Vec<Piece>, back: bool, belted: bool) {
     if back {
         // Closed, with a seam down the middle.
         let flap = out.len()
         shape(mut out, 3.6, 10.1, 11.4, 11.3, -0.19, 0.25, LIGHT)
         mark(mut out, 7.3, 10.1, 7.7, 11.3, 0.265, OUTLINE)
         hung(mut out, flap, out.len(), 10.1, 11.3, 0.7)
-        shape(mut out, 2.2, 11.7, 12.8, 12.1, -0.21, 0.31, DARK)
+        if !belted { shape(mut out, 2.2, 11.7, 12.8, 12.1, -0.21, 0.31, DARK) }
         pair(mut out, -0.5, 9.4, 2.8, 10.4, -0.24, 0.33, PALE)
         return
     }
@@ -97,8 +101,10 @@ priv fn old_hide(mut out: Vec<Piece>, back: bool) {
     let flaps = out.len()
     pair(mut out, 1.2, 8.7, 4.9, 11.2, -0.19, 0.25, LIGHT)
     hung(mut out, flaps, out.len(), 8.7, 11.2, 0.7)
-    shape(mut out, 1.4, 11.0, 13.6, 11.7, -0.21, 0.31, DARK)
-    shape(mut out, 4.4, 10.8, 5.9, 11.9, 0.2, 0.37, RANKS + rules.find_rank(rules.OLD_HIDE))
+    if !belted {
+        shape(mut out, 1.4, 11.0, 13.6, 11.7, -0.21, 0.31, DARK)
+        shape(mut out, 4.4, 10.8, 5.9, 11.9, 0.2, 0.37, RANKS + rules.find_rank(rules.OLD_HIDE))
+    }
     pair(mut out, -0.5, 8.4, 2.8, 9.4, -0.24, 0.33, PALE)
 }
 
@@ -213,19 +219,143 @@ priv fn shoes(mut out: Vec<Piece>, no: u32, back: bool) {
     }
 }
 
+// A helmet sits above his eyes. Its brim stands before what rises from it, so
+// that its ink runs across their feet. From behind it is the same outline, plain.
+priv fn helmet(mut out: Vec<Piece>, no: u32, back: bool) {
+    let d: f32 = if back { 1.0 } else { 0.0 }
+    let rank = RANKS + rules.find_rank(no)
+    if no == rules.ACORN_CAP {
+        // The stem, the cup and its brim with a coloured band.
+        shape(mut out, 7.0, 1.2 + d, 8.0, 2.6 + d, -0.12, 0.23, DARK)
+        shape(mut out, 4.6, 2.1 + d, 10.4, 3.6 + d, -0.17, 0.23, LIGHT)
+        shape(mut out, 1.9, 3.2 + d, 13.1, 4.6 + d, -0.19, 0.28, LIGHT)
+        if back { return }
+        mark(mut out, 1.9, 3.9, 13.1, 4.35, 0.295, rank)
+        mark_pair(mut out, 5.2, 2.5, 6.2, 2.9, 0.245, DARK)
+    } else if no == rules.SNAIL_BROW {
+        // Cheek guards past his eyes, the brow and the snail's coloured shell.
+        pair(mut out, 0.1, 4.4 + d, 1.5, 7.5 + d, -0.19, 0.25, DARK)
+        shape(mut out, 1.2, 3.1 + d, 13.8, 4.7 + d, -0.19, 0.25, DARK)
+        shape(mut out, 6.1, 1.9 + d, 8.9, 4.2 + d, -0.12, 0.3, if back { LIGHT } else { rank })
+        if back { return }
+        mark(mut out, 1.8, 3.4, 13.2, 3.75, 0.265, PALE)
+        mark(mut out, 7.0, 2.6, 8.0, 3.4, 0.315, OUTLINE)
+    } else if no == rules.HERON_BROW {
+        // A crest of three feathers, held at their feet.
+        let feathers = out.len()
+        pair(mut out, 4.6, 1.5 + d, 5.8, 3.8 + d, -0.12, 0.23, DARK)
+        shape(mut out, 6.8, 0.2 + d, 8.2, 3.8 + d, -0.12, 0.23, if back { LIGHT } else { rank })
+        hung(mut out, feathers, out.len(), 3.8 + d, 0.2 + d, 0.4)
+        shape(mut out, 1.4, 3.3 + d, 13.6, 4.6 + d, -0.19, 0.28, PALE)
+        if back { return }
+        mark(mut out, 2.0, 3.75, 13.0, 4.1, 0.295, LIGHT)
+    }
+}
+
+// A string over his chest, in front of any armor, not seen from behind.
+priv fn necklace(mut out: Vec<Piece>, no: u32, back: bool) {
+    if back { return }
+    let rank = RANKS + rules.find_rank(no)
+    if no == rules.FLY_STRING {
+        // Four beads and a coloured one between them.
+        pair(mut out, 3.9, 8.72, 4.7, 9.32, 0.2, 0.38, PALE)
+        pair(mut out, 5.2, 9.0, 6.0, 9.6, 0.2, 0.38, PALE)
+        shape(mut out, 7.0, 9.2, 8.0, 10.0, 0.2, 0.39, rank)
+    } else if no == rules.RAIN_BEADS {
+        pair(mut out, 3.7, 8.72, 4.7, 9.4, 0.2, 0.38, PALE)
+        let drops = out.len()
+        pair(mut out, 5.2, 9.0, 6.0, 9.6, 0.2, 0.38, rank)
+        shape(mut out, 7.1, 9.2, 7.9, 10.1, 0.2, 0.39, PALE)
+        hung(mut out, drops, out.len(), 9.0, 10.1, 0.7)
+    } else if no == rules.STILL_POND {
+        // A bare cord, no ink round it, which leaves his green beside the stone.
+        mark_pair(mut out, 3.8, 8.75, 6.6, 9.2, 0.385, DARK)
+        let stone = out.len()
+        shape(mut out, 6.6, 9.3, 8.4, 10.1, 0.2, 0.39, rank)
+        mark(mut out, 7.0, 9.5, 8.0, 9.9, 0.405, PALE)
+        hung(mut out, stone, out.len(), 9.3, 10.1, 0.7)
+    }
+}
+
+// Where a belt lies: its ends, its line from the front and from behind, and how
+// low a clasp or a loose end may reach.
+@derive(Copy)
+priv struct Waist {
+    left: f32
+    top: f32
+    behind: f32
+    foot: f32
+}
+
+// Bare or over the open coat it goes right round him. Over a shirt or a
+// breastplate it lies on that armor alone, so that it takes none of his green:
+// on the foot of Ebb Mail's shirt, on Beetle Back's rim.
+priv fn waist_of(armor: u32) -> Waist {
+    if armor == rules.EBB_MAIL { return Waist { left: 3.4, top: 9.95, behind: 10.8, foot: 11.3 } }
+    if armor == rules.BEETLE_BACK { return Waist { left: 3.9, top: 10.6, behind: 11.2, foot: 11.3 } }
+    Waist { left: 1.5, top: 11.0, behind: 12.0, foot: 12.6 }
+}
+
+// A belt round his middle, in front of any armor. Its coloured parts lie beside
+// the middle, where the charm hangs; from behind it is the band alone.
+priv fn belt(mut out: Vec<Piece>, no: u32, back: bool, armor: u32) {
+    if no == 0 { return }
+    let rank = RANKS + rules.find_rank(no)
+    let w = waist_of(armor)
+    let narrow = w.left > 2.0
+    let left = w.left
+    let right = 15.0 - w.left
+    let top = if back { w.behind } else { w.top }
+    // On armor a band is as high as the armor under it allows.
+    let high: f32 = if narrow { 0.55 } else { 0.7 }
+    if no == rules.ROOT_BELT {
+        // A plain band with a stripe and one loose end.
+        shape(mut out, left, top, right, top + high, -0.21, 0.35, LIGHT)
+        if back { return }
+        mark(mut out, left, top + 0.2, right, top + 0.4, 0.365, DARK)
+        let end = out.len()
+        let from = top - 0.2
+        shape(mut out, 9.4, from, 10.6, w.foot, 0.2, 0.38, rank)
+        hung(mut out, end, out.len(), from, w.foot, 1.0)
+    } else if no == rules.SNAP_BELT {
+        // A dark band with two clasps.
+        let height: f32 = if narrow { 0.55 } else { 0.9 }
+        let y = if narrow { top } else { top - 0.1 }
+        shape(mut out, left, y, right, y + height, -0.21, 0.35, DARK)
+        if back { return }
+        pair(mut out, 3.9, y - 0.2, 5.1, std.f32.min(w.foot, y + 1.1), 0.2, 0.38, rank)
+        mark(mut out, 6.0, y + 0.15, 9.0, y + 0.45, 0.365, PALE)
+    } else if no == rules.BREAKWATER {
+        // A wide pale band with waves and one clasp.
+        let height: f32 = if narrow { 0.55 } else { 0.85 }
+        let y = if narrow { top } else { top - 0.05 }
+        shape(mut out, if narrow { left } else { 1.4f32 }, y, if narrow { right } else { 13.6f32 }, y + height, -0.21, 0.35, PALE)
+        if back { return }
+        let low = y + height
+        let first: f32 = if narrow { 4.2 } else { 1.6 }
+        let second: f32 = if narrow { 5.8 } else { 3.6 }
+        mark_pair(mut out, first, low - 0.45, first + 1.0, low, 0.365, DARK)
+        mark_pair(mut out, second, low - 0.45, second + 1.0, low, 0.365, DARK)
+        shape(mut out, 9.4, y - 0.2, 11.0, std.f32.min(w.foot, y + 1.3), 0.2, 0.38, rank)
+    }
+}
+
 /// What the outfit is made of, seen from the front or from behind. The charm is
 /// a framed stone low on his chest, in front of any armor, not seen from behind.
 pub fn pieces(outfit: Outfit, back: bool) -> Vec<Piece> {
     let out: Vec<Piece> = []
     if outfit.armor == rules.OLD_HIDE {
-        old_hide(mut out, back)
+        old_hide(mut out, back, outfit.belt != 0)
     } else if outfit.armor == rules.BEETLE_BACK {
         beetle_back(mut out, back)
     } else if outfit.armor == rules.EBB_MAIL {
         ebb_mail(mut out, back)
     }
+    belt(mut out, outfit.belt, back, outfit.armor)
     gloves(mut out, outfit.gloves, back)
     shoes(mut out, outfit.shoes, back)
+    necklace(mut out, outfit.necklace, back)
+    helmet(mut out, outfit.helmet, back)
     if outfit.charm != 0 && !back {
         let stone = out.len()
         shape(mut out, 6.8, 10.3, 8.2, 11.6, 0.3, 0.44, RANKS + rules.find_rank(outfit.charm))
@@ -235,10 +365,11 @@ pub fn pieces(outfit: Outfit, back: bool) -> Vec<Piece> {
 }
 
 /// What a piece lies over: an inked one reaches further, most below, but never
-/// below his feet (line 14 from the front, 15 from behind).
+/// below his feet (line 14 from the front, 15 from behind), and from the front
+/// never from above his eyes down onto them.
 pub fn cover_of(p: Piece, back: bool) -> Cover {
     if !p.edge { return Cover { left: p.x0, top: p.y0, right: p.x1, bottom: p.y1 } }
-    let floor: f32 = if back { 15.0 } else { 14.0 }
+    let floor: f32 = if back { 15.0 } else if p.y1 < BROW { BROW } else { 14.0 }
     Cover { left: p.x0 - LINE, top: p.y0 - LINE, right: p.x1 + LINE, bottom: std.f32.min(p.y1 + SHADOW, floor) }
 }
 

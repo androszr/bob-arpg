@@ -1,8 +1,10 @@
 namespace game
 
 // Every colour of the picture. The look is Black ink: greys, so each is one
-// number for red, green and blue alike, but for the three ranks of finds: never
-// green, which is Bob's, and never the only sign of a rank (docs/look.md).
+// number for red, green and blue alike, but for the three ranks of finds and the
+// named set of each dungeon level: sand, cold blue and dark red. None is ever
+// green, which is Bob's, and a colour is never the only sign of anything
+// (docs/look.md).
 
 /// Black ink, where no light reaches.
 pub const INK: f32 = 0.035
@@ -17,3 +19,90 @@ pub const GLOW_WHITE: f32 = 1.0
 pub const PEBBLE_COLOUR: [f32; 3] = [0.357, 0.471, 0.588]
 pub const SHELL_COLOUR: [f32; 3] = [0.722, 0.376, 0.039]
 pub const PEARL_COLOUR: [f32; 3] = [0.541, 0.31, 0.847]
+
+/// The Old Cellars: warm sand.
+pub const CELLARS_FLOOR: [f32; 3] = [0.953, 0.914, 0.824]
+pub const CELLARS_FLOOR_2: [f32; 3] = [0.804, 0.733, 0.596]
+pub const CELLARS_TOP: [f32; 3] = [0.902, 0.851, 0.737]
+pub const CELLARS_SIDE: [f32; 3] = [0.557, 0.49, 0.384]
+pub const CELLARS_INK: [f32; 3] = [0.114, 0.09, 0.071]
+pub const CELLARS_FOG: [f32; 3] = [0.09, 0.071, 0.055]
+pub const CELLARS_SUN: [f32; 3] = [0.62, 0.585, 0.52]
+pub const CELLARS_SKY: [f32; 3] = [0.51, 0.495, 0.48]
+pub const CELLARS_LAMP: [f32; 3] = [1.0, 0.72, 0.42]
+pub const CELLARS_PROP: [f32; 3] = [0.49, 0.373, 0.263]
+pub const CELLARS_PALE: [f32; 3] = [0.937, 0.902, 0.824]
+pub const CELLARS_GLOW: [f32; 3] = [1.35, 1.05, 0.62]
+
+/// The Drowned Roots: cold blue.
+pub const ROOTS_FLOOR: [f32; 3] = [0.863, 0.914, 0.949]
+pub const ROOTS_FLOOR_2: [f32; 3] = [0.651, 0.737, 0.804]
+pub const ROOTS_TOP: [f32; 3] = [0.639, 0.722, 0.776]
+pub const ROOTS_SIDE: [f32; 3] = [0.255, 0.345, 0.416]
+pub const ROOTS_INK: [f32; 3] = [0.043, 0.078, 0.125]
+pub const ROOTS_FOG: [f32; 3] = [0.047, 0.094, 0.141]
+pub const ROOTS_SUN: [f32; 3] = [0.55, 0.59, 0.62]
+pub const ROOTS_SKY: [f32; 3] = [0.5, 0.545, 0.6]
+pub const ROOTS_LAMP: [f32; 3] = [0.62, 0.86, 1.0]
+pub const ROOTS_PROP: [f32; 3] = [0.353, 0.353, 0.384]
+pub const ROOTS_PALE: [f32; 3] = [0.89, 0.925, 0.949]
+pub const ROOTS_GLOW: [f32; 3] = [0.8, 1.02, 1.16]
+
+/// The Burning Comb: dark red.
+pub const COMB_FLOOR: [f32; 3] = [0.988, 0.96, 0.94]
+pub const COMB_FLOOR_2: [f32; 3] = [0.91, 0.79, 0.75]
+pub const COMB_TOP: [f32; 3] = [0.69, 0.396, 0.361]
+pub const COMB_SIDE: [f32; 3] = [0.369, 0.145, 0.188]
+pub const COMB_INK: [f32; 3] = [0.133, 0.035, 0.059]
+pub const COMB_FOG: [f32; 3] = [0.114, 0.035, 0.047]
+pub const COMB_SUN: [f32; 3] = [0.62, 0.585, 0.57]
+pub const COMB_SKY: [f32; 3] = [0.79, 0.8, 0.8]
+pub const COMB_LAMP: [f32; 3] = [1.0, 0.4, 0.27]
+pub const COMB_PROP: [f32; 3] = [0.486, 0.227, 0.22]
+pub const COMB_PALE: [f32; 3] = [0.969, 0.902, 0.847]
+pub const COMB_GLOW: [f32; 3] = [1.55, 0.44, 0.26]
+
+/// What the finds are made of, in their inked pictures (items.blood): quiet
+/// colours of leather, steel, bone and straw, never green. A `_2` is the other
+/// end of a mottled material.
+pub const MATTER_STEEL: [f32; 3] = [0.74, 0.77, 0.80]
+pub const MATTER_IRON: [f32; 3] = [0.27, 0.28, 0.31]
+pub const MATTER_HIDE: [f32; 3] = [0.25, 0.135, 0.075]
+pub const MATTER_HIDE_2: [f32; 3] = [0.43, 0.26, 0.15]
+pub const MATTER_TAN: [f32; 3] = [0.42, 0.29, 0.18]
+pub const MATTER_TAN_2: [f32; 3] = [0.64, 0.48, 0.32]
+pub const MATTER_BONE: [f32; 3] = [0.66, 0.58, 0.46]
+pub const MATTER_BONE_2: [f32; 3] = [0.91, 0.86, 0.75]
+pub const MATTER_STONE: [f32; 3] = [0.24, 0.25, 0.26]
+pub const MATTER_STONE_2: [f32; 3] = [0.56, 0.55, 0.53]
+pub const MATTER_CHITIN: [f32; 3] = [0.045, 0.045, 0.055]
+pub const MATTER_CHITIN_2: [f32; 3] = [0.12, 0.10, 0.11]
+pub const MATTER_LINEN: [f32; 3] = [0.60, 0.54, 0.43]
+pub const MATTER_LINEN_2: [f32; 3] = [0.88, 0.83, 0.72]
+pub const MATTER_SILVER: [f32; 3] = [0.88, 0.86, 0.82]
+pub const MATTER_STRAW: [f32; 3] = [0.50, 0.39, 0.20]
+pub const MATTER_STRAW_2: [f32; 3] = [0.80, 0.68, 0.42]
+pub const MATTER_QUILL: [f32; 3] = [0.30, 0.32, 0.36]
+pub const MATTER_QUILL_2: [f32; 3] = [0.86, 0.86, 0.86]
+pub const MATTER_FUR: [f32; 3] = [0.42, 0.36, 0.29]
+pub const MATTER_FUR_2: [f32; 3] = [0.86, 0.80, 0.70]
+pub const MATTER_CORD: [f32; 3] = [0.19, 0.15, 0.13]
+pub const MATTER_DARK_HIDE: [f32; 3] = [0.10, 0.075, 0.065]
+pub const MATTER_DARK_HIDE_2: [f32; 3] = [0.22, 0.16, 0.13]
+
+/// The light the finds are drawn in: the lamp, the air, the two side lamps, the
+/// sheen of black shell, and what a smooth thing mirrors (floor, sky, the three
+/// windows).
+pub const MATTER_LAMP: [f32; 3] = [1.55, 1.45, 1.3]
+pub const MATTER_AIR: [f32; 3] = [0.20, 0.22, 0.27]
+pub const MATTER_FILL: [f32; 3] = [0.22, 0.25, 0.32]
+pub const MATTER_RIM: [f32; 3] = [0.35, 0.38, 0.44]
+pub const MATTER_SHEEN: [f32; 3] = [0.10, 0.09, 0.13]
+pub const MATTER_BELOW: [f32; 3] = [0.10, 0.095, 0.10]
+pub const MATTER_ABOVE: [f32; 3] = [0.50, 0.53, 0.58]
+pub const MATTER_WINDOW: [f32; 3] = [2.3, 2.15, 1.95]
+pub const MATTER_WINDOW_2: [f32; 3] = [0.62, 0.62, 0.62]
+pub const MATTER_WINDOW_3: [f32; 3] = [0.55, 0.62, 0.75]
+
+/// The line round a find and in it.
+pub const ITEM_INK: [f32; 3] = [0.045, 0.04, 0.045]

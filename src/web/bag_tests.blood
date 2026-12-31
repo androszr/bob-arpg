@@ -19,6 +19,10 @@ priv fn bag_pictures(mut s: Scene, from: u32, count: u32) -> u32 {
     from + count
 }
 
+priv fn bag_panel(s: Scene) -> str {
+    panel_text(s.world, s.bag.waiting.view_of(), s.bag.chosen, s.bag.asking)
+}
+
 priv fn bag_key(mut s: Scene, kind: u32, x: f32) {
     s.input(kind, x, 0.0)
 }
@@ -78,12 +82,12 @@ test "bag: what the panel shows is what the fight holds after closing" {
     bag_key(mut s, INPUT_TAKE, 0.0)
     let shown = forecast_worn(s.world, s.bag.waiting.view_of())
     assert shown[0].no == 8
-    let text = panel_text(s.world, s.bag.waiting.view_of(), s.bag.chosen)
-    assert text.contains("Nicked Edge · Shell") && text.contains("2 of 12 carried")
+    let text = bag_panel(s)
+    assert text.contains("Nicked Edge") && text.contains("Backpack, 2 of 12")
     assert s.world.loot.worn[0].no == 7
-    bag_key(mut s, INPUT_GO, 2.0)
-    s.input(INPUT_GO, 2.0, 1.0)
-    s.input(INPUT_GO, 2.0, 0.0)
+    bag_key(mut s, INPUT_GO, 3.0)
+    s.input(INPUT_GO, 3.0, 1.0)
+    s.input(INPUT_GO, 3.0, 0.0)
     bag_key(mut s, INPUT_BAG_DROP, 0.0)
     bag_key(mut s, INPUT_BAG, 0.0)
     let _ = bag_pictures(mut s, n, 1)
@@ -92,36 +96,27 @@ test "bag: what the panel shows is what the fight holds after closing" {
     assert s.kept.inputs.len() == 2
 }
 
-test "bag: each row says its rank, its place and what it does" {
+test "bag: each find says its rank, its place and what it does" {
     let s = bag_scene()
     let _ = bag_pictures(mut s, 0, 2)
     bag_carry(mut s, 10)
     bag_carry(mut s, 1)
     let none: Vec<rules.Order> = []
-    let text = panel_text(s.world, none.view_of(), 3)
-    assert text.contains("Old Hide · Pebble · Armor") && text.contains("Adds 15 to most life")
-    assert text.contains("Ink Wake · Pearl · Shoes") && text.contains("your dash leaves cutting ink, ready sooner")
-    assert text.contains("Sword: empty") && text.contains("Charm: empty")
-    assert text.contains("2 of 12 carried")
+    let text = panel_text(s.world, none.view_of(), 10, .None)
+    assert text.contains("Old Hide|Pebble · Armor|▲ You gain|Adds 15 to most life")
+    assert text.contains("s|11|1|2|0|Backpack: Ink Wake, Pearl, Shoes")
+    assert text.contains("s|0|0|-|0|Sword: empty") && text.contains("Charm: empty")
+    assert text.contains("Backpack, 2 of 12")
+    let second = panel_text(s.world, none.view_of(), 11, .None)
+    assert second.contains("Ink Wake|Pearl · Shoes|▲ You gain|your dash leaves cutting ink, ready sooner")
 }
 
 test "bag: an empty backpack says how to take a find" {
     let s = bag_scene()
     let none: Vec<rules.Order> = []
-    let text = panel_text(s.world, none.view_of(), 0)
-    assert text.contains("Nothing carried yet: E takes a find") && text.contains("0 of 12 carried")
-}
-
-test "bag: the panel goes over a list of six places" {
-    let s = bag_scene()
-    s.world.loot.worn.push(rules.Worn { no: 7, roll: 3 })
-    let waiting: Vec<rules.Order> = []
-    let text = panel_text(s.world, waiting.view_of(), 0)
-    let rows: u32 = 0
-    for line in text.lines() {
-        if line.starts_with("w|") || line.starts_with("e|") { rows += 1 }
-    }
-    assert rows == 6 && text.contains("w|5|")
+    let text = panel_text(s.world, none.view_of(), 10, .None)
+    assert text.contains("Nothing carried yet: E takes a find") && text.contains("Backpack, 0 of 12")
+    assert text.contains("b|0 of 10 places filled")
 }
 
 test "bag: keys held through the pause count again, presses are forgotten" {
@@ -244,6 +239,32 @@ test "bag: a full backpack is named on the find and the line says it" {
     assert s.world.loot.ground.len() == 1 && s.world.loot.ground[0].serial == serial
 }
 
+test "bag: by touch a full backpack asks for nothing" {
+    let s = bag_scene()
+    s.input(INPUT_TOUCH, 1.0, 0.0)
+    let _ = bag_pictures(mut s, 0, 2)
+    rules.wear(mut s.world, 7, 3)
+    for _ in 0..rules.MOST_CARRIED {
+        bag_carry(mut s, 11)
+    }
+    let p = s.world.players[0]
+    let _ = rules.lay(mut s.world, 7, 4, p.x + 4000, p.y)
+    let _ = bag_pictures(mut s, 3, 2)
+    s.input(INPUT_TAKE, 0.0, 0.0)
+    let _ = bag_pictures(mut s, 6, 3)
+    assert s.said_line.contains("Backpack full") && !s.said_line.contains("make room")
+}
+
+test "bag: by touch the question about a third ring names no key" {
+    let s = detail_scene([rules.GRIT_RING, rules.DEW_RING], [rules.SPARK_RING])
+    s.input(INPUT_TAKE, 0.0, 0.0)
+    let _ = bag_pictures(mut s, 0, 2)
+    assert s.said_bag.contains("Which ring comes off? Click one, or A D and E")
+    s.input(INPUT_TOUCH, 1.0, 0.0)
+    let _ = bag_pictures(mut s, 2, 2)
+    assert s.said_bag.contains("Which ring comes off? Tap one\n")
+}
+
 test "bag: finds pushed out in one tick are all said, over a find taken then" {
     let s = bag_scene()
     let n = bag_pictures(mut s, 0, 2)
@@ -269,7 +290,7 @@ test "bag: a rolled armor shows its number" {
     let s = bag_scene()
     s.world.loot.bag.push(rules.Worn { no: rules.BEETLE_BACK, roll: 3 })
     let waiting: Vec<rules.Order> = []
-    assert panel_text(s.world, waiting.view_of(), 0).contains("Takes 3 off each blow")
+    assert panel_text(s.world, waiting.view_of(), 10, .None).contains("Takes 3 off each blow")
 }
 
 test "bag: opened in a blink, his eyes are open" {
@@ -293,4 +314,604 @@ test "bag: opened while running, the camera looks straight at him" {
     bag_key(mut s, INPUT_BAG, 0.0)
     let _ = bag_pictures(mut s, n, 2)
     assert s.camera.x == s.pose.x && s.camera.z == s.pose.z
+}
+
+// Going on with finds: N and R after a finished dungeon.
+
+priv fn brought_scene() -> Scene {
+    let s = open_scene(1, 0, -1, false, true, true, false)
+    s.open_dungeon(1, 0, false)
+    s
+}
+
+priv fn brought_dress(mut s: Scene) {
+    rules.wear(mut s.world, 7, 3)
+    rules.wear(mut s.world, 10, 22)
+    bag_carry(mut s, 8)
+    bag_carry(mut s, 9)
+}
+
+priv fn brought_list(a: [rules.Worn]) -> str {
+    let out: str = ""
+    for w in a {
+        out.push("${w.no}:${w.roll};")
+    }
+    out
+}
+
+priv fn brought_go(mut s: Scene, kind: u32) {
+    s.world.dungeon.finished = true
+    s.input(kind, 0.0, 0.0)
+}
+
+test "brought: N and R keep what he wears and carries, and leave what lies" {
+    let s = brought_scene()
+    brought_dress(mut s)
+    let p = s.world.players[0]
+    let _ = rules.lay(mut s.world, 4, 0, p.x + 4000, p.y)
+    let worn = brought_list(s.world.loot.worn.view_of())
+    let carried = brought_list(s.world.loot.bag.view_of())
+    brought_go(mut s, INPUT_NEXT)
+    assert s.world.dungeon.number == 2 && s.world.tick == 0 && s.world.loot.ground.is_empty()
+    assert brought_list(s.world.loot.worn.view_of()) == worn && brought_list(s.world.loot.bag.view_of()) == carried
+    assert s.world.players[0].life == rules.most_life(s.world) && s.world.players[0].life == 122
+    brought_go(mut s, INPUT_AGAIN)
+    assert s.world.dungeon.number == 2
+    assert brought_list(s.world.loot.worn.view_of()) == worn && brought_list(s.world.loot.bag.view_of()) == carried
+}
+
+test "brought: a change made just before N counts" {
+    let s = brought_scene()
+    let n = bag_pictures(mut s, 0, 2)
+    brought_dress(mut s)
+    bag_key(mut s, INPUT_BAG, 0.0)
+    bag_key(mut s, INPUT_TAKE, 0.0)
+    bag_key(mut s, INPUT_BAG_DROP, 0.0)
+    bag_key(mut s, INPUT_BAG, 0.0)
+    let held = forecast(s.world, s.bag.waiting.view_of())
+    let worn = brought_list(held.worn.view_of())
+    let carried = brought_list(held.carried.view_of())
+    assert brought_list(s.world.loot.worn.view_of()) != worn && held.carried.len() == 1
+    brought_go(mut s, INPUT_NEXT)
+    assert brought_list(s.world.loot.worn.view_of()) == worn && brought_list(s.world.loot.bag.view_of()) == carried
+    assert s.world.loot.ground.is_empty()
+    let _ = bag_pictures(mut s, n, 1)
+}
+
+test "brought: a later dungeon's recording plays back to the same end" {
+    let s = brought_scene()
+    let n = bag_pictures(mut s, 0, 2)
+    brought_dress(mut s)
+    brought_go(mut s, INPUT_NEXT)
+    brought_go(mut s, INPUT_NEXT)
+    assert s.world.dungeon.number == 3 && s.kept.head.contains("\"worn\":[{\"at\":0,\"no\":7,\"roll\":3}")
+    assert s.kept.head.contains("\"carried\":[{\"no\":8,")
+    let worn = brought_list(s.world.loot.worn.view_of())
+    let carried = brought_list(s.world.loot.bag.view_of())
+    n = bag_pictures(mut s, n, 5)
+    bag_key(mut s, INPUT_BAG, 0.0)
+    bag_key(mut s, INPUT_TAKE, 0.0)
+    bag_key(mut s, INPUT_BAG, 0.0)
+    s.input(INPUT_GO, 3.0, 1.0)
+    let _ = bag_pictures(mut s, n, 60)
+    assert s.world.loot.worn[0].no == 8
+    let text = bag_joined(s.kept)
+    let file = rules.read(std.bytes.of_str(text)) catch { rules.ReplayError { .. } => rules.Recording.empty() }
+    assert file.ticks > 0
+    let world = rules.begin(file) catch { rules.ReplayError { .. } => rules.start(0, 0) }
+    let orders: Vec<rules.Order> = []
+    let next: u64 = 0
+    for tick in 0..file.ticks {
+        next = rules.orders_at(file, tick, next, mut orders)
+        rules.step(mut world, orders)
+    }
+    assert world.tick == s.world.tick && rules.fingerprint(world) == rules.fingerprint(s.world)
+
+    let shown = brought_scene()
+    assert shown.play_back(std.bytes.of_str(text).view_of())
+    assert brought_list(shown.world.loot.worn.view_of()) == worn
+    assert brought_list(shown.world.loot.bag.view_of()) == carried
+    let again = bag_joined(shown.kept)
+    let second = rules.read(std.bytes.of_str(again)) catch { rules.ReplayError { .. } => rules.Recording.empty() }
+    assert second.worn.len() == file.worn.len() && second.carried.len() == file.carried.len()
+    for i in 0..file.worn.len() {
+        assert second.worn[i].at == file.worn[i].at && second.worn[i].no == file.worn[i].no
+            && second.worn[i].roll == file.worn[i].roll
+    }
+    for i in 0..file.carried.len() {
+        assert second.carried[i].no == file.carried[i].no && second.carried[i].roll == file.carried[i].roll
+    }
+}
+
+test "brought: the two counts are said before the dungeon starts" {
+    let s = brought_scene()
+    brought_dress(mut s)
+    brought_go(mut s, INPUT_NEXT)
+    let at: u64 = 99
+    let worn: u32 = 99
+    let carried: u32 = 99
+    for i in 0..s.found.len() {
+        if s.found[i].code == FACT_DUNGEON_STARTED { at = i }
+        if s.found[i].code == FACT_START_WORN && at == 99 { worn = s.found[i].value }
+        if s.found[i].code == FACT_START_CARRIED && at == 99 { carried = s.found[i].value }
+    }
+    assert at != 99 && worn == 2 && carried == 2
+}
+
+// --- ten places -------------------------------------------------------------
+
+test "ten: the panel has a slot for each place and each carried find, one chosen" {
+    for count in [0u32, 1, 12] {
+        let s = bag_scene()
+        let n = bag_pictures(mut s, 0, 2)
+        for no in 1..(count + 1) {
+            bag_carry(mut s, no)
+        }
+        bag_key(mut s, INPUT_BAG, 0.0)
+        let _ = bag_pictures(mut s, n, 1)
+        let text = bag_panel(s)
+        let slots: u32 = 0
+        let chosen: u32 = 0
+        for line in text.lines() {
+            if !line.starts_with("s|") { continue }
+            let parts = line.split("|")
+            assert parts.len() == 6
+            assert parts[1] == "$slots"
+            slots += 1
+            if parts[4] == "1" { chosen += 1 }
+        }
+        assert slots == 22 && chosen == 1
+        assert text.contains("Helmet: empty") && text.contains("Necklace: empty") && text.contains("Belt: empty")
+        assert text.contains("s|8|0|-|0|Ring: empty") && text.contains("s|9|0|-|0|Ring: empty")
+    }
+}
+
+test "ten: the panel says what each new find does with its number" {
+    let s = bag_scene()
+    let _ = bag_pictures(mut s, 0, 2)
+    s.world.loot.bag.push(rules.Worn { no: rules.ACORN_CAP, roll: 11 })
+    s.world.loot.bag.push(rules.Worn { no: rules.RAIN_BEADS, roll: 17 })
+    s.world.loot.bag.push(rules.Worn { no: rules.DEW_RING, roll: 3 })
+    s.world.loot.bag.push(rules.Worn { no: rules.GRIT_RING, roll: 0 })
+    s.world.loot.bag.push(rules.Worn { no: rules.STILL_POND, roll: 0 })
+    let none: Vec<rules.Order> = []
+    let wanted: [str; 5] = [
+        "Acorn Cap|Pebble · Helmet|▲ You gain|Adds 11 to most life",
+        "Rain Beads|Shell · Necklace|▲ You gain|Your flare hurts 17 in 100 more",
+        "Dew Ring|Pebble · Ring|▲ You gain|Every fifth fall gives back 3 more life",
+        "Grit Ring|Pebble · Ring|▲ You gain|Adds 1 to every sweep",
+        "Still Pond|Pearl · Necklace|▲ You gain|When life runs low, your flare is ready at once",
+    ]
+    for i in 0..5u64 {
+        assert panel_text(s.world, none.view_of(), 10 + i, .None).contains(wanted[i])
+    }
+}
+
+test "ten: with ten worn he is drawn as with the first five" {
+    let five: [u32; 5] = [rules.TWIN_CUT, rules.BEETLE_BACK, rules.WASP_HANDS, rules.INK_WAKE, rules.ECHO_THROAT]
+    let worn: Vec<rules.Worn> = []
+    for no in five {
+        worn.push(rules.Worn { no: no, roll: 0 })
+    }
+    let before = Outfit.of(worn.view_of())
+    for no in [rules.ACORN_CAP, rules.FLY_STRING, rules.ROOT_BELT, rules.GRIT_RING, rules.DEW_RING] {
+        worn.push(rules.Worn { no: no, roll: 0 })
+    }
+    let after = Outfit.of(worn.view_of())
+    assert after.sword == before.sword && after.armor == before.armor && after.gloves == before.gloves
+    assert after.shoes == before.shoes && after.charm == before.charm && after.charm == rules.ECHO_THROAT
+}
+
+// --- the details -------------------------------------------------------------
+
+priv fn detail_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        if line.starts_with("i|") { out.push(line.clone()) }
+    }
+    out
+}
+
+priv fn detail_scene(worn: [u32], carried: [u32]) -> Scene {
+    let s = bag_scene()
+    let _ = bag_pictures(mut s, 0, 2)
+    for no in worn {
+        rules.wear(mut s.world, no, rules.roll_low(no))
+    }
+    for no in carried {
+        bag_carry(mut s, no)
+    }
+    bag_key(mut s, INPUT_BAG, 0.0)
+    s
+}
+
+test "bag: details of a find for a filled place" {
+    let s = detail_scene([rules.WHETSTONE], [rules.NICKED_EDGE])
+    let lines = detail_lines(bag_panel(s))
+    assert lines.len() == 2
+    assert lines[0].starts_with("i|In the backpack|1|Nicked Edge|Shell · Sword|▲ You gain|")
+    assert lines[1].starts_with("i|Worn now|0|Whetstone|Pebble · Sword|▼ You lose|Adds 2 to every sweep")
+}
+
+test "bag: details of the same find with another number" {
+    let s = detail_scene([rules.WHETSTONE], [])
+    s.world.loot.bag.push(rules.Worn { no: rules.WHETSTONE, roll: 4 })
+    s.world.loot.bag.push(rules.Worn { no: rules.WHETSTONE, roll: 2 })
+    s.input(INPUT_BAG_POINT, 10.0, 0.0)
+    let more = detail_lines(bag_panel(s))
+    assert more.len() == 2 && more[0].contains("|▲ 2 more|")
+    assert more[1].contains("i|Worn now|") && more[1].contains("||Adds 2 to every sweep")
+    s.input(INPUT_BAG_POINT, 11.0, 0.0)
+    let same = detail_lines(bag_panel(s))
+    assert same[0].contains("|The same|")
+    s.world.loot.worn[0].roll = 4
+    let less = detail_lines(bag_panel(s))
+    assert less[0].contains("|▼ 2 less|")
+}
+
+test "bag: details of a find for an empty place" {
+    let s = detail_scene([], [rules.ACORN_CAP])
+    let lines = detail_lines(bag_panel(s))
+    assert lines.len() == 2 && lines[0].contains("|▲ You gain|")
+    assert lines[1] == "i|Helmet, worn now|-||||Nothing: you lose nothing"
+}
+
+test "bag: details of a ring when two others are worn" {
+    let s = detail_scene([rules.GRIT_RING, rules.DEW_RING], [rules.SPARK_RING])
+    let lines = detail_lines(bag_panel(s))
+    assert lines.len() == 3 && lines[0].contains("|▲ You gain|")
+    assert lines[1].starts_with("i|Worn now: ▼ you lose one|0|Grit Ring|||Adds 1 to every sweep")
+    assert lines[2].starts_with("i||0|Dew Ring|||")
+}
+
+test "bag: details while it is asked which ring comes off" {
+    let s = detail_scene([rules.GRIT_RING, rules.DEW_RING], [rules.SPARK_RING])
+    s.input(INPUT_TAKE, 0.0, 0.0)
+    let text = bag_panel(s)
+    assert text.contains("n|Which ring comes off? Click one, or A D and E") && text.contains("r|1")
+    let lines = detail_lines(text)
+    assert lines.len() == 2 && lines[0].contains("i|In the backpack|1|Spark Ring|")
+    assert lines[1].contains("i|Worn now|0|Grit Ring|") && lines[1].contains("|▼ You lose|")
+    s.input(INPUT_BAG_KEY, 4.0, 0.0)
+    let other = detail_lines(bag_panel(s))
+    assert other[1].contains("Dew Ring")
+}
+
+test "bag: details of a worn find, an empty place and an empty slot" {
+    let s = detail_scene([rules.WHETSTONE], [rules.NICKED_EDGE])
+    s.input(INPUT_BAG_POINT, 0.0, 0.0)
+    let worn = detail_lines(bag_panel(s))
+    assert worn.len() == 1 && worn[0].starts_with("i|Worn now|0|Whetstone|Pebble · Sword||Adds 2 to every sweep")
+    s.input(INPUT_BAG_POINT, 5.0, 0.0)
+    let empty = detail_lines(bag_panel(s))
+    assert empty.len() == 1 && empty[0] == "i|Helmet|-||||Nothing worn here. Choose a find in the backpack."
+    s.input(INPUT_BAG_POINT, 15.0, 0.0)
+    let slot = detail_lines(bag_panel(s))
+    assert slot.len() == 1 && slot[0] == "i|Backpack|-||||An empty slot."
+}
+
+// --- choosing ----------------------------------------------------------------
+
+test "bag: the table of ways" {
+    // Up, left, down, right of each place; a way not listed stays.
+    let places: [[u64; 4]; 10] = [
+        [0, 5, 1, 0], [0, 6, 2, 1], [1, 4, 9, 2], [2, 7, 13, 9], [6, 4, 8, 2],
+        [5, 5, 6, 0], [5, 6, 4, 1], [4, 8, 12, 3], [4, 8, 10, 7], [2, 3, 15, 9],
+    ]
+    for slot in 0..10u64 {
+        for way in 0..4u32 {
+            assert neighbour(slot, way) == places[slot][way.to_u64()]
+        }
+    }
+    let ups: [u64; 6] = [8, 7, 7, 3, 3, 9]
+    for c in 0..6u64 {
+        let top = 10 + c
+        let foot = 16 + c
+        assert neighbour(top, 0) == ups[c] && neighbour(top, 2) == foot
+        assert neighbour(foot, 0) == top && neighbour(foot, 2) == foot
+        for slot in [top, foot] {
+            assert neighbour(slot, 1) == if c > 0 { slot - 1 } else { slot }
+            assert neighbour(slot, 3) == if c < 5 { slot + 1 } else { slot }
+        }
+    }
+}
+
+test "bag: from every slot every other can be reached" {
+    for from in 0..22u64 {
+        let seen: Vec<u64> = [from]
+        let at: u64 = 0
+        while at < seen.len() {
+            for way in 0..4u32 {
+                let next = neighbour(seen[at], way)
+                assert next < 22
+                if !seen.contains(next) { seen.push(next) }
+            }
+            at += 1
+        }
+        assert seen.len() == 22
+    }
+}
+
+test "bag: keys move through the panel and W A S D do as the arrows" {
+    let s = detail_scene([], [rules.WHETSTONE])
+    assert s.bag.chosen == 10
+    s.input(INPUT_BAG_KEY, 1.0, 0.0)
+    assert s.bag.chosen == 8
+    s.input(INPUT_BAG_KEY, 4.0, 0.0)
+    assert s.bag.chosen == 7
+    s.input(INPUT_BAG_KEY, 3.0, 0.0)
+    assert s.bag.chosen == 8
+    s.input(INPUT_BAG_KEY, 2.0, 0.0)
+    assert s.bag.chosen == 10
+    s.input(INPUT_GO, 3.0, 1.0)
+    s.input(INPUT_GO, 3.0, 0.0)
+    assert s.bag.chosen == 11
+    s.input(INPUT_GO, 1.0, 1.0)
+    s.input(INPUT_GO, 1.0, 0.0)
+    assert s.bag.chosen == 10 && s.bag.open
+}
+
+test "bag: opening chooses the first carried find, else the sword's place" {
+    let empty = detail_scene([], [])
+    assert empty.bag.chosen == 0
+    let full = detail_scene([], [rules.WHETSTONE])
+    assert full.bag.chosen == 10
+}
+
+test "bag: pointing chooses and changes nothing, and a slot out of range is ignored" {
+    let s = detail_scene([rules.WHETSTONE], [rules.NICKED_EDGE])
+    s.input(INPUT_BAG_POINT, 0.0, 0.0)
+    assert s.bag.chosen == 0 && s.bag.waiting.is_empty()
+    s.input(INPUT_BAG_POINT, 21.0, 0.0)
+    assert s.bag.chosen == 21
+    s.input(INPUT_BAG_POINT, 22.0, 0.0)
+    s.input(INPUT_BAG_POINT, -1.0, 0.0)
+    s.input(INPUT_BAG_POINT, std.f32.sqrt(-1.0), 0.0)
+    s.input(INPUT_BAG_ROW, 22.0, 0.0)
+    assert s.bag.chosen == 21 && s.bag.waiting.is_empty()
+}
+
+test "bag: a press wears a carried find and on Drop drops it" {
+    let s = detail_scene([rules.WHETSTONE], [rules.NICKED_EDGE, rules.TWIN_CUT])
+    s.input(INPUT_BAG_ROW, 11.0, 0.0)
+    assert s.bag.waiting.len() == 1 && s.bag.waiting[0].bag == rules.BAG_WEAR && s.bag.waiting[0].slot == 1
+    s.input(INPUT_BAG_ROW, 10.0, 1.0)
+    assert s.bag.waiting.len() == 2 && s.bag.waiting[1].bag == rules.BAG_DROP && s.bag.waiting[1].slot == 0
+    s.input(INPUT_BAG_ROW, 0.0, 1.0)
+    assert s.bag.waiting.len() == 3 && s.bag.waiting[2].bag == rules.BAG_DROP_WORN
+}
+
+test "bag: E, X and a press on an empty slot do nothing" {
+    let s = detail_scene([rules.WHETSTONE], [])
+    s.input(INPUT_BAG_POINT, 15.0, 0.0)
+    s.input(INPUT_TAKE, 0.0, 0.0)
+    s.input(INPUT_BAG_DROP, 0.0, 0.0)
+    s.input(INPUT_BAG_ROW, 15.0, 0.0)
+    s.input(INPUT_BAG_ROW, 15.0, 1.0)
+    s.input(INPUT_BAG_ROW, 5.0, 0.0)
+    s.input(INPUT_BAG_ROW, 5.0, 1.0)
+    // E on a worn find wears nothing.
+    s.input(INPUT_BAG_ROW, 0.0, 0.0)
+    assert s.bag.waiting.is_empty() && s.bag.swaps == 0 && s.bag.drops == 0
+}
+
+test "bag: X pressed three times with two carried drops two and chooses the first slot" {
+    let s = detail_scene([], [rules.WHETSTONE, rules.NICKED_EDGE])
+    s.input(INPUT_BAG_POINT, 11.0, 0.0)
+    s.input(INPUT_BAG_DROP, 0.0, 0.0)
+    assert s.bag.chosen == 10
+    s.input(INPUT_BAG_DROP, 0.0, 0.0)
+    assert s.bag.chosen == 10
+    s.input(INPUT_BAG_DROP, 0.0, 0.0)
+    assert s.bag.drops == 2 && s.bag.waiting.len() == 2 && s.bag.chosen == 10
+}
+
+// --- a third ring ------------------------------------------------------------
+
+priv fn ring_scene() -> Scene {
+    detail_scene([rules.GRIT_RING, rules.DEW_RING], [rules.SPARK_RING])
+}
+
+priv fn ring_worn(s: Scene) -> str {
+    let worn = forecast_worn(s.world, s.bag.waiting.view_of())
+    "${worn[rules.RING].no} ${worn[rules.RING_TWO].no}"
+}
+
+test "bag: a third ring asks which comes off and changes nothing until told" {
+    let s = ring_scene()
+    s.input(INPUT_TAKE, 0.0, 0.0)
+    assert s.bag.asking.is_some() && s.bag.chosen == 8 && s.bag.waiting.is_empty()
+    s.input(INPUT_BAG_DROP, 0.0, 0.0)
+    assert s.bag.asking.is_some() && s.bag.waiting.is_empty() && s.bag.drops == 0
+    s.input(INPUT_BAG_KEY, 1.0, 0.0)
+    s.input(INPUT_BAG_KEY, 2.0, 0.0)
+    assert s.bag.chosen == 8
+    s.input(INPUT_BAG_POINT, 0.0, 0.0)
+    s.input(INPUT_BAG_POINT, 12.0, 0.0)
+    assert s.bag.chosen == 8
+    s.input(INPUT_BAG_POINT, 9.0, 0.0)
+    assert s.bag.chosen == 9 && s.bag.asking.is_some()
+}
+
+test "bag: E on the left ring or the right gives its order" {
+    let left = ring_scene()
+    left.input(INPUT_TAKE, 0.0, 0.0)
+    left.input(INPUT_TAKE, 0.0, 0.0)
+    assert left.bag.waiting.len() == 1 && left.bag.waiting[0].bag == rules.BAG_WEAR_RING
+    assert ring_worn(left) == "29 28" && left.bag.asking.is_none() && left.bag.swaps == 1 && left.bag.chosen == 10
+    let right = ring_scene()
+    right.input(INPUT_TAKE, 0.0, 0.0)
+    right.input(INPUT_GO, 3.0, 1.0)
+    right.input(INPUT_GO, 3.0, 0.0)
+    right.input(INPUT_TAKE, 0.0, 0.0)
+    assert right.bag.waiting[0].bag == rules.BAG_WEAR_RING_TWO && ring_worn(right) == "27 29"
+}
+
+test "bag: a click on a ring answers, a click elsewhere keeps both" {
+    let s = ring_scene()
+    s.input(INPUT_BAG_ROW, 10.0, 0.0)
+    assert s.bag.asking.is_some()
+    s.input(INPUT_BAG_ROW, 9.0, 0.0)
+    assert s.bag.waiting.len() == 1 && s.bag.waiting[0].bag == rules.BAG_WEAR_RING_TWO && s.bag.asking.is_none()
+    let kept = ring_scene()
+    kept.input(INPUT_TAKE, 0.0, 0.0)
+    kept.input(INPUT_BAG_ROW, 3.0, 0.0)
+    assert kept.bag.asking.is_none() && kept.bag.waiting.is_empty() && kept.bag.open && kept.bag.chosen == 10
+}
+
+test "bag: Escape keeps both rings with the panel open, B closes and keeps both" {
+    let s = ring_scene()
+    s.input(INPUT_TAKE, 0.0, 0.0)
+    s.input(INPUT_BAG_KEY, 0.0, 0.0)
+    assert s.bag.open && s.bag.asking.is_none() && s.bag.waiting.is_empty() && s.bag.chosen == 10
+    s.input(INPUT_TAKE, 0.0, 0.0)
+    s.input(INPUT_BAG, 0.0, 0.0)
+    assert !s.bag.open && s.bag.waiting.is_empty()
+    s.input(INPUT_BAG, 0.0, 0.0)
+    assert s.bag.asking.is_none()
+}
+
+test "bag: the same ring with a higher number, or a place free, asks nothing" {
+    let same = detail_scene([rules.GRIT_RING, rules.DEW_RING], [])
+    same.world.loot.bag.push(rules.Worn { no: rules.DEW_RING, roll: 4 })
+    same.input(INPUT_BAG_ROW, 10.0, 0.0)
+    assert same.bag.asking.is_none() && same.bag.waiting[0].bag == rules.BAG_WEAR
+    assert ring_worn(same) == "27 28"
+    let free = detail_scene([rules.GRIT_RING], [rules.SPARK_RING])
+    free.input(INPUT_TAKE, 0.0, 0.0)
+    assert free.bag.asking.is_none() && ring_worn(free) == "27 29"
+}
+
+// --- how he stands -------------------------------------------------------------
+
+priv fn pose_line(s: Scene) -> str {
+    let shown = s.bob(s.blend)
+    let p = shown.pose
+    "${p.x} ${p.z} ${p.height} ${p.tall} ${p.back} ${p.turn} ${shown.size} ${shown.sway[0]} ${shown.sway[1]} ${shown.sway[2]} ${shown.kind} ${shown.act}"
+}
+
+priv fn pose_holds(kind: u32, way: f32) {
+    let s = bag_scene()
+    s.world.waves = false
+    s.input(kind, way, 1.0)
+    let n = bag_pictures(mut s, 0, 14)
+    s.world.loot.bag.push(rules.Worn { no: rules.WASP_HANDS, roll: 0 })
+    bag_key(mut s, INPUT_BAG, 0.0)
+    n = bag_pictures(mut s, n, 2)
+    let before = pose_line(s)
+    assert s.bob(s.blend).size == 1.0
+    n = bag_pictures(mut s, n, 300)
+    assert pose_line(s) == before
+    s.input(INPUT_TAKE, 0.0, 0.0)
+    let _ = bag_pictures(mut s, n, 5)
+    assert s.dressed.gloves == rules.WASP_HANDS && pose_line(s) == before
+}
+
+test "bag: opened in a run, Bob holds his pose, size and swing" {
+    pose_holds(INPUT_GO, 3.0)
+}
+
+test "bag: opened in a strike, Bob holds his pose, size and swing" {
+    pose_holds(INPUT_HIT_DOWN, 0.0)
+}
+
+test "bag: a check's finds to carry start the run with them" {
+    let s = bag_scene()
+    for x in [27.0f32, 28.0, 129.0, 108.0] {
+        s.input(INPUT_DRESS, x, 0.0)
+    }
+    assert s.world.loot.worn[rules.RING].no == 27 && s.world.loot.worn[rules.RING_TWO].no == 28
+    assert s.world.loot.bag.len() == 2 && s.world.loot.bag[0].no == 29 && s.world.loot.bag[1].no == 8
+    assert s.kept.head.contains("\"scene\":\"dressed\"")
+    let _ = bag_pictures(mut s, 0, 2)
+    bag_key(mut s, INPUT_BAG, 0.0)
+    s.input(INPUT_TAKE, 0.0, 0.0)
+    assert s.bag.asking.is_some()
+    let n = s.world.loot.bag.len()
+    s.input(INPUT_DRESS, 130.0, 0.0)
+    assert s.world.loot.bag.len() == n
+}
+
+// --- the sheet of a small screen ---------------------------------------------
+
+// The lines of one kind: `h` the heading, `w` the short words, `o` the rings'
+// names for the two buttons.
+priv fn sheet_lines(text: str, kind: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        if line.starts_with(kind) { out.push(line.clone()) }
+    }
+    out
+}
+
+test "sheet: pointing at slot after slot changes nothing" {
+    let s = detail_scene([rules.WHETSTONE], [rules.NICKED_EDGE])
+    for slot in 0..22u64 {
+        s.input(INPUT_BAG_POINT, slot.to_u32().to_f32(), 0.0)
+        assert s.bag.chosen == slot
+    }
+    assert s.bag.waiting.is_empty() && s.bag.swaps == 0 && s.bag.drops == 0
+}
+
+test "sheet: the two rings are named for the buttons only while it is asked" {
+    let s = detail_scene([rules.GRIT_RING, rules.DEW_RING], [rules.SPARK_RING])
+    assert sheet_lines(bag_panel(s), "o|").is_empty()
+    s.input(INPUT_TAKE, 0.0, 0.0)
+    let names = sheet_lines(bag_panel(s), "o|")
+    assert names.len() == 1 && names[0] == "o|Grit Ring|Dew Ring"
+    let text = bag_panel(s)
+    assert sheet_lines(text, "h|")[0] == "h|1|Shell|Spark Ring"
+    let words = sheet_lines(text, "w|")
+    assert words.len() == 3 && words[0] == "w|Which ring comes off?"
+    assert words[1].starts_with("w|▼ Grit Ring: Adds 1 to every sweep")
+    assert words[2].starts_with("w|▼ Dew Ring: ")
+}
+
+test "sheet: short words for a find for a filled place" {
+    let s = detail_scene([rules.WHETSTONE], [rules.NICKED_EDGE])
+    let text = bag_panel(s)
+    assert sheet_lines(text, "h|")[0] == "h|1|Shell|Nicked Edge"
+    let words = sheet_lines(text, "w|")
+    assert words.len() == 2 && words[0].starts_with("w|▲ ") && words[1].starts_with("w|▼ Adds 2 to every sweep")
+}
+
+test "sheet: short words for the same find with another number" {
+    let s = detail_scene([rules.WHETSTONE], [])
+    s.world.loot.bag.push(rules.Worn { no: rules.WHETSTONE, roll: 4 })
+    s.input(INPUT_BAG_POINT, 10.0, 0.0)
+    let more = sheet_lines(bag_panel(s), "w|")
+    assert more.len() == 1 && more[0].starts_with("w|▲ 2 more: Adds 4 to every sweep")
+    s.world.loot.worn[0].roll = 4
+    assert sheet_lines(bag_panel(s), "w|")[0].starts_with("w|The same: ")
+    s.world.loot.worn[0].roll = 6
+    assert sheet_lines(bag_panel(s), "w|")[0].starts_with("w|▼ 2 less: ")
+}
+
+test "sheet: short words for an empty place and for a third ring" {
+    let s = detail_scene([], [rules.ACORN_CAP])
+    let words = sheet_lines(bag_panel(s), "w|")
+    assert words.len() == 1 && words[0].starts_with("w|▲ Adds ")
+    let ring = detail_scene([rules.GRIT_RING, rules.DEW_RING], [rules.SPARK_RING])
+    let both = sheet_lines(bag_panel(ring), "w|")
+    assert both.len() == 2 && both[0].starts_with("w|▲ ") && both[1] == "w|▼ One of your two rings"
+}
+
+test "sheet: short words for a worn find, an empty place and an empty slot" {
+    let s = detail_scene([rules.WHETSTONE], [rules.NICKED_EDGE])
+    s.input(INPUT_BAG_POINT, 0.0, 0.0)
+    let worn = bag_panel(s)
+    assert sheet_lines(worn, "h|")[0] == "h|0|Pebble|Whetstone"
+    assert sheet_lines(worn, "w|").len() == 1
+    assert sheet_lines(worn, "w|")[0].starts_with("w|Adds 2 to every sweep")
+    s.input(INPUT_BAG_POINT, 5.0, 0.0)
+    let empty = bag_panel(s)
+    assert sheet_lines(empty, "h|")[0] == "h|-||Helmet"
+    assert sheet_lines(empty, "w|")[0] == "w|Nothing worn here"
+    s.input(INPUT_BAG_POINT, 15.0, 0.0)
+    let slot = bag_panel(s)
+    assert sheet_lines(slot, "h|")[0] == "h|-||Backpack"
+    assert sheet_lines(slot, "w|")[0] == "w|An empty slot"
+    let bare = detail_scene([], [])
+    bare.input(INPUT_BAG_POINT, 10.0, 0.0)
+    assert sheet_lines(bag_panel(bare), "w|")[0] == "w|Nothing carried yet"
 }

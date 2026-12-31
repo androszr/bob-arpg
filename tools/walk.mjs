@@ -177,10 +177,15 @@ async function shot(chrome, clip) {
   const got = await chrome.send('Page.captureScreenshot', { format: 'png', ...(clip ? { clip } : {}) });
   return got.data;
 }
-// Bob and what is round him.
+// Bob and what is round him, without the backpack's panel: it lies over a part
+// of the box, and a changed panel is not a changed Bob.
 async function bob(chrome, at) {
   const [x, y] = onScreen(at, at.x, at.y, 0.8);
-  return shot(chrome, { x: Math.round(x - 110), y: Math.round(y - 110), width: 220, height: 200, scale: 1 });
+  const hide = (value) => chrome.run(`document.getElementById('bag').style.visibility = '${value}'`);
+  await hide('hidden');
+  const picture = await shot(chrome, { x: Math.round(x - 110), y: Math.round(y - 110), width: 220, height: 200, scale: 1 });
+  await hide('');
+  return picture;
 }
 
 // --- the items ----------------------------------------------------------------
@@ -473,9 +478,10 @@ async function ranks(chrome, base) {
   await page.step(5);
   await page.tap('b');
   await page.step(1);
-  const rows = await chrome.run(`[...document.querySelectorAll('#bag .bag-row')]
-    .filter((r) => /rank-\\d/.test(r.className)).map((r) => ({ name: r.querySelector('.bag-name').textContent,
-      mark: getComputedStyle(r, '::before').content, colour: getComputedStyle(r, '::before').color }))`);
+  // A filled slot says its rank's word and shows its mark on its colour.
+  const rows = await chrome.run(`[...document.querySelectorAll('#bag .bag-slot.full')]
+    .map((r) => ({ name: r.getAttribute('aria-label'), mark: getComputedStyle(r, '::before').content,
+      colour: getComputedStyle(r, '::before').backgroundColor }))`);
   const word = (r) => (/Pebble|Shell|Pearl/.exec(r.name) ?? [''])[0];
   const green = (c) => {
     const [r, g, b] = c.match(/\d+/g).map(Number);
@@ -503,11 +509,12 @@ async function taking(chrome, base) {
   }
 }
 
-// What the backpack's panel lists: a row each for the five places, then the
-// finds carried. Changes show here at once; the rules hear of them on closing.
-const rowsShown = (chrome) => chrome.run(`[...document.querySelectorAll('#bag .bag-row')].map((r) => ({
-  kind: r.classList.contains('bag-c') ? 'carried' : r.classList.contains('bag-w') ? 'worn' : 'empty',
-  name: r.querySelector('.bag-name')?.textContent ?? '' }))`);
+// What the backpack's panel shows: a slot for each of the ten places, then the
+// twelve of the backpack. Changes show here at once; the rules hear of them on
+// closing.
+const rowsShown = (chrome) => chrome.run(`[...document.querySelectorAll('#bag [data-slot]')].map((r) => ({
+  kind: !r.classList.contains('full') ? 'empty' : Number(r.dataset.slot) >= 10 ? 'carried' : 'worn',
+  name: r.getAttribute('aria-label') }))`);
 
 async function backpack(chrome, base) {
   const page = await open(chrome, base, '?take=1&carried=3&seed=1');

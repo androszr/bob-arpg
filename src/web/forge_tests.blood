@@ -1,0 +1,130 @@
+namespace game
+
+// The maker of the inked pictures (forge.blood, items.blood, solids.blood).
+// Small squares: the tests run unoptimised.
+
+priv const SIDE: u32 = 48
+
+priv fn made_at(item: u32, side: u32, spots: u32) -> Vec<u8> {
+    let forge = Forge.new(item, side)
+    while !forge.done() {
+        forge.go_on(spots)
+    }
+    forge.picture()
+}
+
+// A spot is filled when its cover is over a half; the outermost ring of the
+// square stays empty; no spot is green.
+priv fn sound_picture(item: u32) {
+    let made = made_at(item, SIDE, 1000000)
+    let side = SIDE.to_u64()
+    assert made.len() == side * side * 4
+    let filled: u64 = 0
+    for y in 0..side {
+        for x in 0..side {
+            let at = (y * side + x) * 4
+            let cover = made[at + 3]
+            if cover > 127 { filled += 1 }
+            if x == 0 || y == 0 || x + 1 == side || y + 1 == side { assert cover < 128 }
+            if cover > 0 {
+                let red = made[at].to_u32()
+                let green = made[at + 1].to_u32()
+                let blue = made[at + 2].to_u32()
+                let most = if red > blue { red } else { blue }
+                assert green <= most + 5
+            }
+        }
+    }
+    assert filled * 100 >= side * side * 8
+    assert filled * 100 <= side * side * 60
+}
+
+test "Whetstone is a picture in its square" { sound_picture(7) }
+
+test "Reed Wraps are a picture in their square" { sound_picture(15) }
+
+test "Reed Cord is a picture in its square" { sound_picture(9) }
+
+test "Snail Brow is a picture in its square" { sound_picture(19) }
+
+test "Beetle Back is a picture in its square" { sound_picture(13) }
+
+test "Snap Belt is a picture in its square" { sound_picture(25) }
+
+test "Spark Ring is a picture in its square" { sound_picture(29) }
+
+test "Twin Cut is a picture in its square" { sound_picture(2) }
+
+test "Heron Brow is a picture in its square" { sound_picture(20) }
+
+test "Ink Wake is a picture in its square" { sound_picture(1) }
+
+test "no two of the ten pictures are alike" {
+    let all: [u32; 10] = [7, 15, 9, 19, 13, 25, 29, 2, 20, 1]
+    let made: Vec<Vec<u8>> = []
+    for item in all {
+        made.push(made_at(item, 20, 1000000))
+    }
+    for a in 0..10u64 {
+        for b in (a + 1)..10u64 {
+            let apart: u64 = 0
+            for i in 0..made[a].len() {
+                if made[a][i] != made[b][i] { apart += 1 }
+            }
+            assert apart > 40
+        }
+    }
+}
+
+test "slices of 64 give the same as one go" {
+    let once = made_at(7, SIDE, 1000000)
+    let sliced = made_at(7, SIDE, 64)
+    assert once.len() == sliced.len()
+    for i in 0..once.len() {
+        assert once[i] == sliced[i]
+    }
+}
+
+priv fn number_at(out: [u8], at: u64) -> u32 {
+    out[at].to_u32() + out[at + 1].to_u32() * 256 + out[at + 2].to_u32() * 65536 + out[at + 3].to_u32() * 16777216
+}
+
+test "the find asked for comes first, then the ranks in order" {
+    let maker = Maker.new(12)
+    let out: [u8; 584] = [0; 584]
+    assert maker.make(25, 1000000, mut out) == 584
+    assert number_at(out, 0) == 25 && number_at(out, 4) == 12
+    // Already made, and one that is none of the ten: the order goes on.
+    assert maker.make(25, 1000000, mut out) == 584
+    assert number_at(out, 0) == 7
+    assert maker.make(3, 1000000, mut out) == 584
+    assert number_at(out, 0) == 15
+    let count: u32 = 3
+    while maker.make(0, 1000000, mut out) == 584 {
+        count += 1
+    }
+    assert count == 10
+    assert maker.make(7, 1000000, mut out) == -1
+}
+
+test "work goes on until a picture is finished" {
+    let maker = Maker.new(12)
+    let out: [u8; 584] = [0; 584]
+    assert maker.make(7, 64, mut out) == 0
+    let answer: i64 = 0
+    while answer == 0 {
+        answer = maker.make(20, 64, mut out)
+    }
+    // A find asked for midway waits for the one in the making.
+    assert answer == 584 && number_at(out, 0) == 7
+}
+
+test "a bad handle and a small out are refused" {
+    let out: [u8; 584] = [0; 584]
+    assert items_make(0, 7, 64, mut out) == -1
+    assert !items_close(0)
+    let handle = items_open()
+    assert handle != 0
+    assert items_make(handle, 7, 64, mut out) == -100
+    assert items_close(handle)
+}

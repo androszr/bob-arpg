@@ -10,9 +10,8 @@
 // end of the recorded run replays/dungeon-1.json, which the page plays itself.
 // The address names the dungeon and a seed, so that each run gives much the same
 // pictures; nothing is painted in or cut out. The small play-bob-total-debug.png is
-// made from the fight's picture with sips, part of macOS; play-model-trains.png,
-// taken in another game, is not made here. Do not run it while a check is measuring speed: it takes
-// processor time from it.
+// made from the fight's picture with sips, part of macOS. Do not run it while a
+// check is measuring speed: it takes processor time from it.
 //
 // Exit 0 or 1.
 import { spawnSync } from 'node:child_process';
@@ -119,9 +118,14 @@ async function open(chrome, base, query) {
 const shoot = async (chrome) => Buffer.from(
   (await chrome.send('Page.captureScreenshot', { format: 'png' })).data, 'base64');
 
+// Saved 800 by 500: a level's stones and grain make a larger PNG than the
+// front page allows (tools/readme.test.mjs).
 function save(name, bytes) {
-  writeFileSync(`${OUT}/${name}.png`, bytes);
-  console.log(`picture docs/pictures/${name}.png, ${bytes.length} bytes`);
+  const out = `${OUT}/${name}.png`;
+  writeFileSync(out, bytes);
+  const done = spawnSync('sips', ['-z', '500', '800', out], { encoding: 'utf8' });
+  if (done.status !== 0) throw new Error(`sips could not shrink ${name}.png: ${(done.stderr || done.error?.message || '').trim()}`);
+  console.log(`picture docs/pictures/${name}.png, ${readFileSync(out).length} bytes`);
 }
 
 // A copy of a saved picture at 640 by 400, for the front page's small table.

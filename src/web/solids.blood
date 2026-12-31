@@ -1,0 +1,148 @@
+namespace game
+
+// Small sums for the inked pictures of the finds (items.blood, forge.blood):
+// vectors, noise, and how far a point is from a simple shape. Picture only.
+
+/// A point, a direction or a colour.
+@derive(Copy)
+pub struct Pt {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+}
+
+pub fn pt(x: f32, y: f32, z: f32) -> Pt { Pt { x: x, y: y, z: z } }
+pub fn pt_of(c: [f32; 3]) -> Pt { pt(c[0], c[1], c[2]) }
+pub fn pt_add(a: Pt, b: Pt) -> Pt { pt(a.x + b.x, a.y + b.y, a.z + b.z) }
+pub fn pt_sub(a: Pt, b: Pt) -> Pt { pt(a.x - b.x, a.y - b.y, a.z - b.z) }
+pub fn pt_mul(a: Pt, b: Pt) -> Pt { pt(a.x * b.x, a.y * b.y, a.z * b.z) }
+pub fn pt_by(a: Pt, k: f32) -> Pt { pt(a.x * k, a.y * k, a.z * k) }
+pub fn pt_dot(a: Pt, b: Pt) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+pub fn pt_long(a: Pt) -> f32 { std.f32.sqrt(a.x * a.x + a.y * a.y + a.z * a.z) }
+pub fn pt_mix(a: Pt, b: Pt, t: f32) -> Pt { pt_add(a, pt_by(pt_sub(b, a), t)) }
+
+pub fn pt_unit(a: Pt) -> Pt {
+    let long = pt_long(a)
+    if long == 0.0 { return pt(0.0, 1.0, 0.0) }
+    pt_by(a, 1.0 / long)
+}
+
+pub fn long2(x: f32, y: f32) -> f32 { std.f32.sqrt(x * x + y * y) }
+pub fn low(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+pub fn high(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+pub fn unit_held(x: f32) -> f32 { if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x } }
+pub fn size_of_it(x: f32) -> f32 { if x < 0.0 { -x } else { x } }
+pub fn frac_of(x: f32) -> f32 { x - std.f32.floor(x) }
+pub fn blend(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// 0 up to `from`, 1 from `to`, and a smooth step between; `from` may be above
+/// `to`.
+pub fn ease(from: f32, to: f32, x: f32) -> f32 {
+    let t = unit_held((x - from) / (to - from))
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// `x` and `y` turned by `angle`.
+pub fn spun(x: f32, y: f32, angle: f32) -> (f32, f32) {
+    let (s, c) = std.f32.sin_cos(angle)
+    (c * x - s * y, s * x + c * y)
+}
+
+// --- noise ------------------------------------------------------------------
+
+priv fn speck(x: f32, y: f32, z: f32) -> f32 {
+    let a = frac_of(x * 0.1031)
+    let b = frac_of(y * 0.11369)
+    let c = frac_of(z * 0.13787)
+    let d = a * (b + 19.19) + b * (c + 19.19) + c * (a + 19.19)
+    frac_of((a + d + b + d) * (c + d))
+}
+
+/// Smooth noise from 0 to 1, a new value each whole step.
+pub fn noise(p: Pt) -> f32 {
+    let ix = std.f32.floor(p.x)
+    let iy = std.f32.floor(p.y)
+    let iz = std.f32.floor(p.z)
+    let fx = p.x - ix
+    let fy = p.y - iy
+    let fz = p.z - iz
+    let u = fx * fx * (3.0 - 2.0 * fx)
+    let v = fy * fy * (3.0 - 2.0 * fy)
+    let w = fz * fz * (3.0 - 2.0 * fz)
+    let near = blend(blend(speck(ix, iy, iz), speck(ix + 1.0, iy, iz), u),
+        blend(speck(ix, iy + 1.0, iz), speck(ix + 1.0, iy + 1.0, iz), u), v)
+    let far = blend(blend(speck(ix, iy, iz + 1.0), speck(ix + 1.0, iy, iz + 1.0), u),
+        blend(speck(ix, iy + 1.0, iz + 1.0), speck(ix + 1.0, iy + 1.0, iz + 1.0), u), v)
+    blend(near, far, w)
+}
+
+/// Noise of four sizes on one another.
+pub fn rough(p: Pt) -> f32 {
+    noise(p) * 0.5 + noise(pt(p.x * 2.03 + 3.1, p.y * 2.03 + 3.1, p.z * 2.03 + 3.1)) * 0.26
+        + noise(pt(p.x * 4.1 + 7.7, p.y * 4.1 + 7.7, p.z * 4.1 + 7.7)) * 0.15
+        + noise(pt(p.x * 8.3 + 1.3, p.y * 8.3 + 1.3, p.z * 8.3 + 1.3)) * 0.09
+}
+
+// --- how far a shape is ------------------------------------------------------
+
+/// An oval ball of half widths `r`.
+pub fn oval(p: Pt, r: Pt) -> f32 {
+    let a = pt(p.x / r.x, p.y / r.y, p.z / r.z)
+    let k0 = pt_long(a)
+    let k1 = pt_long(pt(a.x / r.x, a.y / r.y, a.z / r.z))
+    if k1 == 0.0 { return -low(r.x, low(r.y, r.z)) }
+    k0 * (k0 - 1.0) / k1
+}
+
+/// A box of half widths `b` with edges rounded by `r`.
+pub fn box_shape(p: Pt, b: Pt, r: f32) -> f32 {
+    let qx = size_of_it(p.x) - b.x + r
+    let qy = size_of_it(p.y) - b.y + r
+    let qz = size_of_it(p.z) - b.z + r
+    pt_long(pt(high(qx, 0.0), high(qy, 0.0), high(qz, 0.0))) + low(high(qx, high(qy, qz)), 0.0) - r
+}
+
+/// A rod from `a` to `b`, `r` thick at `a` and `s` thick at `b`.
+pub fn taper(p: Pt, a: Pt, b: Pt, r: f32, s: f32) -> f32 {
+    let q = pt_sub(p, a)
+    let d = pt_sub(b, a)
+    let h = unit_held(pt_dot(q, d) / pt_dot(d, d))
+    pt_long(pt_sub(q, pt_by(d, h))) - blend(r, s, h)
+}
+
+pub fn bar(p: Pt, a: Pt, b: Pt, r: f32) -> f32 { taper(p, a, b, r, r) }
+
+/// A ring round the upright axis: `wide` to the middle of it, `thick` through.
+pub fn hoop(p: Pt, wide: f32, thick: f32) -> f32 { long2(long2(p.x, p.z) - wide, p.y) - thick }
+
+/// A short round post: radius `r`, half height `h`, edges rounded by `k`.
+pub fn post(p: Pt, r: f32, h: f32, k: f32) -> f32 {
+    let dx = long2(p.x, p.z) - r + k
+    let dy = size_of_it(p.y) - h + k
+    low(high(dx, dy), 0.0) + long2(high(dx, 0.0), high(dy, 0.0)) - k
+}
+
+/// Two shapes run together over `k`.
+pub fn melt(a: f32, b: f32, k: f32) -> f32 {
+    let h = high(k - size_of_it(a - b), 0.0) / k
+    low(a, b) - h * h * k * 0.25
+}
+
+/// An oval band round the body: half width, half depth, half height, thickness.
+pub fn strap(p: Pt, wide: f32, deep: f32, half: f32, thick: f32) -> f32 {
+    let k = long2(p.x / wide, p.z / deep)
+    let flat = (k - 1.0) * low(wide, deep)
+    let d = size_of_it(flat) * (if k >= 1.0 { 0.9 } else { 1.0 }) - thick
+    let qx = d + 0.02
+    let qy = size_of_it(p.y) - half + 0.02
+    low(high(qx, qy), 0.0) + long2(high(qx, 0.0), high(qy, 0.0)) - 0.02
+}
+
+/// A cut stone of half widths `r`.
+pub fn jewel(p: Pt, r: Pt) -> f32 {
+    let x = size_of_it(p.x / r.x)
+    let y = size_of_it(p.y / r.y)
+    let z = size_of_it(p.z / r.z)
+    let d = high(high(x * 0.866 + y * 0.5, y), high(x * 0.6 + z * 0.8, high(y * 0.62 + z * 0.8, z)))
+    (d - 0.8) * low(r.x, low(r.y, r.z))
+}

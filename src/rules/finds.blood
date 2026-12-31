@@ -1,12 +1,13 @@
 namespace rules
 
-// The seventeen finds as data (docs/fight.md, "Finds"): a number that never
+// The thirty finds as data (docs/fight.md, "Finds"): a number that never
 // changes its meaning and is never used again, a rank, the place it is worn and,
-// for seven of them, the range rolled when it drops.
+// for twelve of them, the range rolled when it drops.
 //
 // A run has a set of places (`Loot.gear`): 0, of older recordings, has three
-// places and the first twelve finds; 1 has five places and all seventeen; 2 has
-// the same places and finds, and what some of them do in the fight is more.
+// places and the first twelve finds; 1 has five places and seventeen finds; 2 has
+// the same places and finds, and what some of them do in the fight is more; 3 has
+// ten places and all thirty finds.
 
 pub const PEBBLE: u32 = 0
 pub const SHELL: u32 = 1
@@ -27,11 +28,20 @@ pub const GLOVES: u64 = 2
 pub const SHOES: u64 = 3
 pub const CHARM_PLACE: u64 = 4
 
+// The places set 3 adds. A ring goes into either of the last two (loot.blood).
+pub const HELMET: u64 = 5
+pub const NECKLACE: u64 = 6
+pub const BELT: u64 = 7
+pub const RING: u64 = 8
+pub const RING_TWO: u64 = 9
+
 /// The set a run of today is made with, and the newest these rules know.
-pub const GEAR_WORN: u32 = 2
-pub const MOST_GEAR: u32 = 2
+pub const GEAR_WORN: u32 = 3
+pub const MOST_GEAR: u32 = 3
 /// The first set in which a sword and shoes change the fight (loot.blood).
 pub const GEAR_FELT: u32 = 2
+/// The first set with ten places and thirty finds.
+pub const GEAR_TEN: u32 = 3
 
 pub const INK_WAKE: u32 = 1
 pub const TWIN_CUT: u32 = 2
@@ -50,23 +60,40 @@ pub const EBB_MAIL: u32 = 14
 pub const REED_WRAPS: u32 = 15
 pub const STONE_FISTS: u32 = 16
 pub const WASP_HANDS: u32 = 17
-pub const FINDS: u32 = 17
+pub const ACORN_CAP: u32 = 18
+pub const SNAIL_BROW: u32 = 19
+pub const HERON_BROW: u32 = 20
+pub const FLY_STRING: u32 = 21
+pub const RAIN_BEADS: u32 = 22
+pub const STILL_POND: u32 = 23
+pub const ROOT_BELT: u32 = 24
+pub const SNAP_BELT: u32 = 25
+pub const BREAKWATER: u32 = 26
+pub const GRIT_RING: u32 = 27
+pub const DEW_RING: u32 = 28
+pub const SPARK_RING: u32 = 29
+pub const SPLINTER_RING: u32 = 30
+pub const FINDS: u32 = 30
 
 /// How many finds a set holds, numbered from 1.
 pub fn finds_of(gear: u32) -> u32 {
-    if gear == 0 { 12 } else { FINDS }
+    if gear == 0 { return 12 }
+    if gear < GEAR_TEN { 17 } else { FINDS }
 }
 
 /// How many places a set has.
 pub fn places_of(gear: u32) -> u64 {
-    if gear == 0 { PLACES } else { 5 }
+    if gear == 0 { return PLACES }
+    if gear < GEAR_TEN { 5 } else { 10 }
 }
 
 pub fn find_rank(no: u32) -> u32 {
     if no == INK_WAKE || no == TWIN_CUT || no == ECHO_THROAT || no == UNDERTOW || no == EBB_MAIL
-        || no == WASP_HANDS { return PEARL }
+        || no == WASP_HANDS || no == HERON_BROW || no == STILL_POND || no == BREAKWATER
+        || no == SPLINTER_RING { return PEARL }
     if no == LONG_REED || no == SPRING_LEG || no == NICKED_EDGE || no == HIGH_WATER || no == BEETLE_BACK
-        || no == STONE_FISTS { return SHELL }
+        || no == STONE_FISTS || no == SNAIL_BROW || no == RAIN_BEADS || no == SNAP_BELT
+        || no == SPARK_RING { return SHELL }
     PEBBLE
 }
 
@@ -77,8 +104,12 @@ pub fn find_place(no: u32) -> u64 {
     CHARM
 }
 
-/// The place of a find in set 1.
+/// The place of a find from set 1 on; for a ring the first of the two.
 pub fn gear_place(no: u32) -> u64 {
+    if no >= ACORN_CAP && no <= HERON_BROW { return HELMET }
+    if no >= FLY_STRING && no <= STILL_POND { return NECKLACE }
+    if no >= ROOT_BELT && no <= BREAKWATER { return BELT }
+    if no >= GRIT_RING && no <= SPLINTER_RING { return RING }
     if no == TWIN_CUT || no == LONG_REED || no == WHETSTONE || no == NICKED_EDGE { return SWORD }
     if no == OLD_HIDE || no == BEETLE_BACK || no == EBB_MAIL { return ARMOR }
     if no == REED_WRAPS || no == STONE_FISTS || no == WASP_HANDS { return GLOVES }
@@ -99,6 +130,11 @@ pub fn roll_low(no: u32) -> i32 {
     if no == DEEP_BREATH { return 10 }
     if no == HIGH_WATER { return 30 }
     if no == BEETLE_BACK { return 2 }
+    if no == ACORN_CAP { return 8 }
+    if no == RAIN_BEADS { return 10 }
+    if no == ROOT_BELT { return 3 }
+    if no == DEW_RING { return 2 }
+    if no == SPARK_RING { return 4 }
     0
 }
 
@@ -110,6 +146,11 @@ pub fn roll_high(no: u32) -> i32 {
     if no == DEEP_BREATH { return 20 }
     if no == HIGH_WATER { return 60 }
     if no == BEETLE_BACK { return 3 }
+    if no == ACORN_CAP { return 15 }
+    if no == RAIN_BEADS { return 20 }
+    if no == ROOT_BELT { return 5 }
+    if no == DEW_RING { return 4 }
+    if no == SPARK_RING { return 6 }
     0
 }
 
@@ -131,6 +172,19 @@ pub fn find_name(no: u32) -> str {
     if no == REED_WRAPS { return "Reed Wraps" }
     if no == STONE_FISTS { return "Stone Fists" }
     if no == WASP_HANDS { return "Wasp Hands" }
+    if no == ACORN_CAP { return "Acorn Cap" }
+    if no == SNAIL_BROW { return "Snail Brow" }
+    if no == HERON_BROW { return "Heron Brow" }
+    if no == FLY_STRING { return "Fly String" }
+    if no == RAIN_BEADS { return "Rain Beads" }
+    if no == STILL_POND { return "Still Pond" }
+    if no == ROOT_BELT { return "Root Belt" }
+    if no == SNAP_BELT { return "Snap Belt" }
+    if no == BREAKWATER { return "Breakwater" }
+    if no == GRIT_RING { return "Grit Ring" }
+    if no == DEW_RING { return "Dew Ring" }
+    if no == SPARK_RING { return "Spark Ring" }
+    if no == SPLINTER_RING { return "Splinter Ring" }
     ""
 }
 
@@ -153,6 +207,19 @@ pub fn find_line(no: u32) -> str {
     if no == REED_WRAPS { return "you strike a little faster" }
     if no == STONE_FISTS { return "heavy hits are heavier" }
     if no == WASP_HANDS { return "you strike fast and run on" }
+    if no == ACORN_CAP { return "more life" }
+    if no == SNAIL_BROW { return "after a blow you are safe a little longer" }
+    if no == HERON_BROW { return "every fifth blow on you does nothing" }
+    if no == FLY_STRING { return "your tongue takes finds from farther" }
+    if no == RAIN_BEADS { return "your flare hurts more" }
+    if no == STILL_POND { return "when life runs low, your flare is ready at once" }
+    if no == ROOT_BELT { return "you run faster" }
+    if no == SNAP_BELT { return "you can dash again a little sooner" }
+    if no == BREAKWATER { return "your dash shoves bugs aside and stuns them" }
+    if no == GRIT_RING { return "your sweep hits harder" }
+    if no == DEW_RING { return "every fifth fall gives back more life" }
+    if no == SPARK_RING { return "more heavy hits" }
+    if no == SPLINTER_RING { return "your heavy hits also hurt one more bug" }
     ""
 }
 
@@ -182,5 +249,9 @@ pub fn place_name_in(gear: u32, place: u64) -> str {
     if place == ARMOR { return "Armor" }
     if place == GLOVES { return "Gloves" }
     if place == SHOES { return "Shoes" }
+    if place == HELMET { return "Helmet" }
+    if place == NECKLACE { return "Necklace" }
+    if place == BELT { return "Belt" }
+    if place == RING || place == RING_TWO { return "Ring" }
     "Charm"
 }

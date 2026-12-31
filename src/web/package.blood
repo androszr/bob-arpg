@@ -7,5 +7,5 @@ Package {
     caps: []
     test_caps: []
     deps: [Dep { name: "rules", caps: [] }, Dep { name: "web", caps: [] }]
-    ffi: Ffi { symbols: ["probe", "replay", "crowd_new", "crowd_tick", "crowd_drop", "scene_open", "scene_ask", "scene_play", "scene_frame", "scene_input", "scene_state", "scene_close", "sound_bank", "game_root"] }
+    ffi: Ffi { symbols: ["probe", "replay", "crowd_new", "crowd_tick", "crowd_drop", "scene_open", "scene_ask", "scene_play", "scene_frame", "scene_input", "scene_state", "scene_close", "sound_bank", "items_open", "items_make", "items_close", "game_root"] }
 }

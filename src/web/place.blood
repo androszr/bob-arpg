@@ -117,15 +117,21 @@ pub fn wall_places(tiles: [u8], centre_x: f32, centre_z: f32, bob_x: f32, bob_z:
     out
 }
 
+/// Where a lamp's post stands: a step behind the lamp's own spot, so it does
+/// not hide Bob when he stands there.
+pub fn lamp_spot(lamp: rules.Lamp) -> Ground {
+    Ground {
+        x: metres(lamp.x) - LAMP_BEHIND * std.f32.sin(YAW),
+        z: metres(lamp.y) - LAMP_BEHIND * std.f32.cos(YAW),
+    }
+}
+
 priv fn lamp_places(lamps: [rules.Lamp], lit: bool) -> Vec<f32> {
     let out: Vec<f32> = []
     for lamp in lamps {
         if lamp.lit != lit { continue }
-        // The post stands a step behind the lamp's own spot, so it does not hide
-        // Bob when he stands there.
-        let x = metres(lamp.x) - LAMP_BEHIND * std.f32.sin(YAW)
-        let z = metres(lamp.y) - LAMP_BEHIND * std.f32.cos(YAW)
-        put_place(mut out, x, z, std.f32.cos(YAW), -std.f32.sin(YAW), 1.0, 0.0)
+        let spot = lamp_spot(lamp)
+        put_place(mut out, spot.x, spot.z, std.f32.cos(YAW), -std.f32.sin(YAW), 1.0, 0.0)
     }
     out
 }
@@ -138,12 +144,32 @@ priv fn show_places(mut k: web.GpuBuf, mesh: u32, buffer: u32, corners: u32, mut
     draw(mut k, mesh, buffer, corners, count.to_u32())
 }
 
-/// The walls and lamps; nothing without a dungeon.
-pub fn draw_place(mut k: web.GpuBuf, s: Scene, centre_x: f32, centre_z: f32) {
+/// Sends this picture's walls and answers how many there are; they are drawn
+/// by draw_walls, or by a level's programs from `wall_buffer`.
+pub fn send_walls(mut k: web.GpuBuf, s: Scene, centre_x: f32, centre_z: f32) -> u32 {
+    if s.world.dungeon.number == 0 { return 0 }
+    let spots = wall_places(s.world.dungeon.tiles.view_of(), centre_x, centre_z, s.pose.x, s.pose.z)
+    let count = spots.len() / 6
+    if count == 0 { return 0 }
+    let bytes = bytes_of(spots.view_of())
+    k.update_buffer(WALL_PLACES, 0, bytes.view_of())
+    count.to_u32()
+}
+
+/// The buffer the walls' places are kept in.
+pub fn wall_buffer() -> u32 {
+    WALL_PLACES
+}
+
+/// Today's walls, for the places sent.
+pub fn draw_walls(mut k: web.GpuBuf, corners: PlaceCorners, count: u32) {
+    if count > 0 { draw(mut k, WALL_MESH, WALL_PLACES, corners.wall, count) }
+}
+
+/// The lamps; nothing without a dungeon.
+pub fn draw_lamps(mut k: web.GpuBuf, s: Scene) {
     if s.world.dungeon.number == 0 { return }
     let corners = s.place_corners
-    let walls = wall_places(s.world.dungeon.tiles.view_of(), centre_x, centre_z, s.pose.x, s.pose.z)
-    show_places(mut k, WALL_MESH, WALL_PLACES, corners.wall, mut walls)
     let lit = lamp_places(s.world.dungeon.lamps.view_of(), true)
     show_places(mut k, LIT_MESH, LIT_PLACES, corners.lit, mut lit)
     let dark = lamp_places(s.world.dungeon.lamps.view_of(), false)

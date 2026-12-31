@@ -211,3 +211,75 @@ test "no happenings, no effects" {
     assert f.bodies.is_empty() && f.trail.is_empty()
     assert f.shake_now() == 0.0 && f.take_hold() == 0.0 && f.rim() == 0.0
 }
+
+test "effects: a heavy hit gives one number with its damage, a plain one none" {
+    let plain: [rules.Event; 1] = [hit(1, false)]
+    assert heard(plain).numbers.is_empty()
+    let heavy: [rules.Event; 1] = [hit(1, true)]
+    let f = heard(heavy)
+    assert f.numbers.len() == 1
+    assert f.numbers[0].amount == 10
+    assert about(f.numbers[0].x, 2.0) && about(f.numbers[0].away_x, 1.0) && about(f.numbers[0].away_z, 0.0)
+}
+
+test "effects: thirty heavy hits leave the newest twelve" {
+    let f = Feel.new()
+    for i in 0..30i32 {
+        let events: [rules.Event; 1] = [rules.Event.of(rules.HIT, 1, east(2), east(0), i + 1, 1)]
+        f.hear(events, stance())
+    }
+    assert f.numbers.len() == MAX_NUMBERS
+    assert f.numbers[0].amount == 19
+    assert f.numbers[MAX_NUMBERS - 1].amount == 30
+}
+
+test "effects: a number is held to four digits, goes in time and on a new start" {
+    let events: [rules.Event; 2] = [
+        rules.Event.of(rules.HIT, 1, east(2), east(0), 2000000, 1),
+        rules.Event.of(rules.HIT, 2, east(2), east(0), -5, 1),
+    ]
+    let f = heard(events)
+    assert f.numbers[0].amount == 9999 && f.numbers[1].amount == 0
+    f.age(0.55)
+    assert f.numbers.len() == 2
+    f.age(0.1)
+    assert f.numbers.is_empty()
+    f.hear(events, stance())
+    let rose: [rules.Event; 1] = [rules.Event.of(rules.ROSE, 0, east(0), east(0), 0, 0)]
+    f.hear(rose, stance())
+    assert f.numbers.is_empty()
+}
+
+test "effects: a flare flashes for an eighth of a second, half when calm, and an echo does not" {
+    let flare: [rules.Event; 1] = [rules.Event.of(rules.FLARED, 0, east(0), east(0), 6000, 0)]
+    let f = Feel.new()
+    assert !f.flaring()
+    f.hear(flare, stance())
+    assert f.flaring()
+    f.age(0.11)
+    assert f.flaring()
+    f.age(0.02)
+    assert !f.flaring()
+    f.calm = true
+    f.hear(flare, stance())
+    f.age(0.05)
+    assert f.flaring()
+    f.age(0.02)
+    assert !f.flaring()
+    f.hear(flare, stance())
+    let rose: [rules.Event; 1] = [rules.Event.of(rules.ROSE, 0, east(0), east(0), 0, 0)]
+    f.hear(rose, stance())
+    assert !f.flaring()
+    let echo: [rules.Event; 1] = [rules.Event.of(rules.ECHOED, 0, east(0), east(0), 6000, 0)]
+    assert !heard(echo).flaring()
+}
+
+test "effects: a number keeps where Bob stood at the hit" {
+    let f = Feel.new()
+    let events: [rules.Event; 1] = [hit(1, true)]
+    f.hear(events, Stance { x: 0.5, z: -0.5, dashing: false, landed: false })
+    let none: [rules.Event; 0] = []
+    f.hear(none, Stance { x: 2.0, z: 0.0, dashing: true, landed: false })
+    f.age(0.1)
+    assert about(f.numbers[0].bob_x, 0.5) && about(f.numbers[0].bob_z, -0.5)
+}

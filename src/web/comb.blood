@@ -1,0 +1,298 @@
+namespace game
+
+// The Burning Comb (dungeons 3, 6, 9 and so on): walls of six-sided wax columns
+// of different heights, open cells near the floor with eggs or a glow, spikes,
+// and eggs, run wax and stumps at the foot. Picture only: nothing here stops
+// anybody or hurts, and every choice comes from level_mix, never from the
+// fight's own draws. The floor and the paint are COMB_SURFACE
+// (level_shaders.blood).
+
+/// The level's pieces and the lights of its glowing cells.
+pub struct Comb {
+    pub pieces: Vec<WallPiece>
+    pub lights: Vec<Light>
+}
+
+/// A column's width: a radius of 0.365 m, drawn in to 0.348 m at the top.
+pub const COLUMN_WIDE: f32 = 0.73
+/// How much the upper ring is drawn in, and how deep an open cell's bowl is.
+pub const COLUMN_CUT: f32 = 0.017
+pub const CELL_DEEP: f32 = 0.22
+
+// The grid of six-sided cells of 0.37 m radius: its step along a row, between
+// rows, and how many of each cover the arena. The floor's cells are the same
+// (COMB_SURFACE).
+priv const COMB_STEP_X: f32 = 0.6408588
+priv const COMB_STEP_Z: f32 = 0.555
+priv const COMB_ACROSS: u32 = 63
+priv const COMB_ROWS: u32 = 73
+// A column stands where its middle is this far inside a wall, and no corner of
+// it this far out before one.
+priv const COMB_INSIDE: f32 = 0.15
+priv const COMB_CORNER_OUT: f32 = 0.175
+// Within this of the floor a column may be open or carry a spike.
+priv const COMB_NEAR_FLOOR: f32 = 1.1
+// Room left under MOST_PIECES for the specks of the air.
+priv const COMB_MOST: u64 = MOST_PIECES - 128
+// How strong a glowing cell's light on the floor is.
+priv const COMB_LIGHT: f32 = 0.14
+// Glow on the floor stays this far from a lamp: 1.0 m and a cell's own reach.
+priv const COMB_MASK_WITHIN: f32 = 1.45
+// A turn of a twelfth: a column's points lie along z, as the grid asks.
+priv const COMB_TURN: f32 = 0.5235988
+
+// Where the three columns of a tile that stands alone stand, off its middle:
+// neighbours of one another, over the whole block, no corner further out than
+// COMB_CORNER_OUT.
+priv const LONE_AT: [[f32; 2]; 3] = [[-0.32, -0.25], [0.32, -0.25], [0.0, 0.305]]
+
+// Metres inside a wall at a spot (below 0 before it), from the red of the
+// distance picture, mixed from the four spots around it.
+priv fn inside_wall(field: [u8], x: f32, z: f32) -> f32 {
+    let last = FIELD_SIDE.to_f32() - 1.01
+    let u = std.f32.clamp((x + 20.0) * 8.0 - 0.5, 0.0, last)
+    let v = std.f32.clamp((z + 20.0) * 8.0 - 0.5, 0.0, last)
+    let i = std.f32.floor(u).to_u32()
+    let j = std.f32.floor(v).to_u32()
+    let f = u - i.to_f32()
+    let g = v - j.to_f32()
+    let at = ((j * FIELD_SIDE + i) * 4).to_u64()
+    let down = (FIELD_SIDE * 4).to_u64()
+    let top = field[at].to_u32().to_f32() * (1.0 - f) + field[at + 4].to_u32().to_f32() * f
+    let under = field[at + down].to_u32().to_f32() * (1.0 - f) + field[at + down + 4].to_u32().to_f32() * f
+    3.0 - (top * (1.0 - g) + under * g) / 255.0 * 6.0
+}
+
+// The tile a place in metres lies on.
+priv fn tile_at(x: f32) -> i32 {
+    rules.clamp_i32(std.f32.clamp(std.f32.floor(x + 20.0), 0.0, 39.0).to_i32().to_i64(), 0, 39)
+}
+
+// Whether a corner of a column would stand too far out before every wall.
+priv fn corner_out(tiles: [u8], x: f32, z: f32) -> bool {
+    let tx = tile_at(x)
+    let tz = tile_at(z)
+    if rules.solid(tiles, tx, tz) { return false }
+    for v in (tz - 1)..(tz + 2) {
+        for u in (tx - 1)..(tx + 2) {
+            if !rules.solid(tiles, u, v) { continue }
+            let left = u.to_f32() - 20.0
+            let near = v.to_f32() - 20.0
+            let dx = std.f32.max(std.f32.max(left - x, 0.0), x - left - 1.0)
+            let dz = std.f32.max(std.f32.max(near - z, 0.0), z - near - 1.0)
+            if dx * dx + dz * dz <= COMB_CORNER_OUT * COMB_CORNER_OUT { return false }
+        }
+    }
+    true
+}
+
+priv fn stays_in(tiles: [u8], x: f32, z: f32) -> bool {
+    let corners: [[f32; 2]; 6] = [
+        [0.0, 0.365], [0.0, -0.365], [0.316, 0.1825], [0.316, -0.1825], [-0.316, 0.1825], [-0.316, -0.1825],
+    ]
+    for c in corners {
+        if corner_out(tiles, x + c[0], z + c[1]) { return false }
+    }
+    true
+}
+
+priv fn add_wax(mut c: Comb, p: WallPiece) {
+    if c.pieces.len() < COMB_MOST { c.pieces.push(p) }
+}
+
+// A column, a stump or the bottom of a cell: a six-sided drum.
+priv fn add_drum(
+    mut c: Comb, form: u32, x: f32, foot: f32, z: f32, wide: f32, high: f32, turn: f32, cut: f32, shade: f32,
+    surface: f32,
+) {
+    add_wax(mut c, WallPiece {
+        x: x, foot: foot, z: z, turn: turn, sx: wide, sy: high, sz: wide, cut: cut, shade: shade,
+        surface: surface, ax: x, az: z, form: form,
+    })
+}
+
+priv fn add_egg(mut c: Comb, x: f32, y: f32, z: f32, wide: f32, high: f32, shade: f32) {
+    add_wax(mut c, WallPiece {
+        x: x, foot: y, z: z, turn: shade * 6.2831853, sx: wide, sy: high, sz: wide, cut: 0.0, shade: shade,
+        surface: SURFACE_PALE, ax: x, az: z, form: FORM_BALL,
+    })
+}
+
+// A limb from one point and radius to another, sinking with (ax, az).
+priv fn add_drip(mut c: Comb, a: [f32; 4], b: [f32; 4], surface: f32, shade: f32, ax: f32, az: f32) {
+    add_wax(mut c, WallPiece {
+        x: a[0], foot: a[1], z: a[2], turn: a[3], sx: b[0], sy: b[1], sz: b[2], cut: b[3], shade: shade,
+        surface: surface, ax: ax, az: az, form: FORM_LIMB,
+    })
+}
+
+// A column's height in the wall, `d` metres inside it: whole steps of 0.13 m.
+priv fn stepped(d: f32, u: f32) -> f32 {
+    let raw = 0.62 + 0.62 * std.f32.min(d, 1.4) + 0.5 * u
+    std.f32.floor(raw / 0.13 + 0.5) * 0.13
+}
+
+// One column at (x, z), `h` metres high and `d` metres inside its wall; `i` and
+// `j` are its own for the draws.
+priv fn raise_column(
+    mut c: Comb, number: u32, lamps: [rules.Lamp], i: u32, j: u32, x: f32, z: f32, d: f32, h: f32,
+) {
+    let u = level_mix(number, i, j, 7001)
+    let edge = d < COMB_NEAR_FLOOR
+    let free = lamp_free(lamps, x, z, 0.0)
+    let q = level_mix(number, i, j, 7002)
+    if !(edge && free && q < 0.42) {
+        add_drum(mut c, FORM_COLUMN, x, 0.0, z, COLUMN_WIDE, h, COMB_TURN, COLUMN_CUT, u, SURFACE_WAX)
+        if edge && free && q >= 0.42 && level_mix(number, i, j, 7003) < 0.07 {
+            add_drip(mut c, [x, h, z, 0.16], [x, h + 0.35, z, 0.1], SURFACE_WAX, u, x, z)
+            add_drip(mut c, [x, h + 0.35, z, 0.1], [x + 0.03, h + 0.62, z, 0.015], SURFACE_WAX, u, x, z)
+        }
+        return
+    }
+    add_drum(mut c, FORM_CELL, x, 0.0, z, COLUMN_WIDE, h, COMB_TURN, COLUMN_CUT, u, SURFACE_WAX)
+    let glows = q < 0.16
+    let surface = if glows { SURFACE_FLAME } else { SURFACE_HOLLOW }
+    add_drum(mut c, FORM_COLUMN, x, h - CELL_DEEP - 0.01, z, 0.444, 0.015, COMB_TURN, 0.0, u, surface)
+    if glows {
+        c.lights.push(Light { x: x, z: z, w: COMB_LIGHT })
+    } else if q < 0.28 {
+        add_egg(mut c, x, h - 0.1, z, 0.17, 0.22, u)
+    }
+}
+
+// The group on a tile that stands alone: three columns, one of each of three
+// bands of height from 0.7 to 1.6 m, so that no two are alike.
+priv fn group_columns(
+    mut c: Comb, number: u32, field: [u8], lamps: [rules.Lamp], tx: i32, tz: i32,
+) {
+    let i = 100 + rules.clamp_i32(tx.to_i64(), 0, 39).to_u32()
+    let j = rules.clamp_i32(tz.to_i64(), 0, 39).to_u32()
+    let turn = std.f32.clamp(level_mix(number, i, j, 7004) * 3.0, 0.0, 2.0).to_u32()
+    for k in 0..3u32 {
+        let off = LONE_AT[k.to_u64()]
+        let x = tx.to_f32() - 19.5 + off[0]
+        let z = tz.to_f32() - 19.5 + off[1]
+        let row = 100 + j * 3 + k
+        let h = 0.7 + 0.32 * ((k + turn) % 3).to_f32() + 0.26 * level_mix(number, i, row, 7001)
+        raise_column(mut c, number, lamps, i, row, x, z, inside_wall(field, x, z), h)
+    }
+}
+
+// The next of a stream of draws (cellars.blood), from 0 to 1.
+priv fn comb_roll(mut d: Draws) -> f32 {
+    d.k += 1
+    level_mix(d.number, d.x, d.z, d.k)
+}
+
+// The wax that has run down a wall at `along` on the run: four limbs, growing
+// thicker to the floor.
+priv fn run_wax(mut c: Comb, mut d: Draws, lamps: [rules.Lamp], run: WallRun, along: f32) {
+    let at = spot_on(run, along, 0.1)
+    if !lamp_free(lamps, at.x, at.z, 0.28) { return }
+    let behind = spot_on(run, along, -0.5)
+    let knots: [[f32; 2]; 5] = [[0.95, 0.02], [0.7, 0.07], [0.3, 0.1], [0.06, 0.2], [0.0, 0.28]]
+    let shade = comb_roll(mut d)
+    for k in 1..5u64 {
+        let a = knots[k - 1]
+        let b = knots[k]
+        add_drip(mut c, [at.x, a[0], at.z, a[1]], [at.x, b[0], at.z, b[1]], SURFACE_FOOT, shade, behind.x, behind.z)
+    }
+}
+
+// One draw for each metre of a wall: eggs, run wax, stumps or nothing.
+priv fn litter(mut c: Comb, number: u32, run: WallRun, lamps: [rules.Lamp]) {
+    let way = (run.dx + 1) * 3 + run.dz + 1
+    for k in run.from..run.to {
+        let d = draws(number, run.tile_x(k), run.tile_z(k), 300 + way.to_u32())
+        let which = comb_roll(mut d)
+        if which >= 0.52 { continue }
+        let along = k.to_f32() + 0.5 - 20.0
+        let at = spot_on(run, along, 0.2)
+        if which < 0.24 {
+            for _ in 0..5u32 {
+                let size = 0.07 + 0.07 * comb_roll(mut d)
+                let x = at.x + 0.5 * (comb_roll(mut d) - 0.5)
+                let z = at.z + 0.5 * (comb_roll(mut d) - 0.5)
+                let shade = comb_roll(mut d)
+                if lamp_free(lamps, x, z, size) { add_egg(mut c, x, size * 1.05, z, size, size * 1.4, shade) }
+            }
+        } else if which < 0.4 {
+            run_wax(mut c, mut d, lamps, run, along)
+        } else {
+            for _ in 0..3u32 {
+                let x = at.x + 0.45 * (comb_roll(mut d) - 0.5)
+                let z = at.z + 0.45 * (comb_roll(mut d) - 0.5)
+                let high = 0.05 + 0.16 * comb_roll(mut d)
+                let turn = comb_roll(mut d)
+                let shade = comb_roll(mut d)
+                if lamp_free(lamps, x, z, 0.11) {
+                    add_drum(mut c, FORM_COLUMN, x, 0.0, z, 0.22, high, turn, 0.0, shade, SURFACE_FOOT)
+                }
+            }
+        }
+    }
+}
+
+/// The Burning Comb of a number on these tiles, from their distance picture.
+/// The columns come first, so that the limit of pieces never takes wall away.
+pub fn comb_on(field: [u8], number: u32, tiles: [u8], lamps: [rules.Lamp]) -> Comb {
+    let c = Comb { pieces: [], lights: [] }
+    if tiles.len() < (rules.TILES * rules.TILES).to_u32().to_u64() { return c }
+    if field.len() < (FIELD_SIDE * FIELD_SIDE * 4).to_u64() { return c }
+    for j in 0..COMB_ROWS {
+        let z = j.to_f32() * COMB_STEP_Z - 20.0
+        for i in 0..COMB_ACROSS {
+            let x = i.to_f32() * COMB_STEP_X + (j % 2).to_f32() * COMB_STEP_X / 2.0 - 20.0
+            if x >= 20.0 || z >= 20.0 || !rules.solid(tiles, tile_at(x), tile_at(z)) { continue }
+            let d = inside_wall(field, x, z)
+            if d < COMB_INSIDE || !stays_in(tiles, x, z) || stands_alone(tiles, tile_at(x), tile_at(z)) {
+                continue
+            }
+            raise_column(mut c, number, lamps, i, j, x, z, d, stepped(d, level_mix(number, i, j, 7001)))
+        }
+    }
+    for tz in 0..rules.TILES {
+        for tx in 0..rules.TILES {
+            if stands_alone(tiles, tx, tz) { group_columns(mut c, number, field, lamps, tx, tz) }
+        }
+    }
+    for run in wall_runs(tiles) {
+        litter(mut c, number, run, lamps)
+    }
+    c
+}
+
+/// The same, with the distance picture worked out here.
+pub fn comb_level(number: u32, tiles: [u8], lamps: [rules.Lamp]) -> Comb {
+    let none: [Light; 0] = []
+    let field = field_of(tiles, none)
+    comb_on(field.view_of(), number, tiles, lamps)
+}
+
+/// Marks in the alpha of a distance picture where the floor may not be open nor
+/// glow: around every lamp and its post, the start and the finish among them.
+pub fn comb_mask(mut field: Vec<u8>, lamps: [rules.Lamp]) {
+    if field.len() < (FIELD_SIDE * FIELD_SIDE * 4).to_u64() { return }
+    for lamp in lamps {
+        let post = lamp_spot(lamp)
+        let spots: [[f32; 2]; 2] = [[metres(lamp.x), metres(lamp.y)], [post.x, post.z]]
+        for spot in spots {
+            let reach = (COMB_MASK_WITHIN * 8.0).to_u32() + 1
+            let ci = std.f32.clamp((spot[0] + 20.0) * 8.0, 0.0, 319.0).to_u32()
+            let cj = std.f32.clamp((spot[1] + 20.0) * 8.0, 0.0, 319.0).to_u32()
+            let i0 = if ci > reach { ci - reach } else { 0 }
+            let j0 = if cj > reach { cj - reach } else { 0 }
+            let i1 = if ci + reach + 1 < FIELD_SIDE { ci + reach + 1 } else { FIELD_SIDE }
+            let j1 = if cj + reach + 1 < FIELD_SIDE { cj + reach + 1 } else { FIELD_SIDE }
+            for j in j0..j1 {
+                for i in i0..i1 {
+                    let dx = (i.to_f32() + 0.5) / 8.0 - 20.0 - spot[0]
+                    let dz = (j.to_f32() + 0.5) / 8.0 - 20.0 - spot[1]
+                    if dx * dx + dz * dz < COMB_MASK_WITHIN * COMB_MASK_WITHIN {
+                        field[((j * FIELD_SIDE + i) * 4 + 3).to_u64()] = 0
+                    }
+                }
+            }
+        }
+    }
+}

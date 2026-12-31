@@ -20,12 +20,13 @@ last look.
 | `std.Malformed`, `std.Overflow` | refusing a damaged recording | a bad file is refused with its reason |
 | `std.bytes`, `std.text` | frame parts, words on screen, checkpoint lines | pictures, sounds and words cross to the page as flat bytes we define |
 | `std.sys`, `std.os` | the replay runner and tests that read files | the recordings are checked outside the browser; the rules themselves have `caps: []` |
+| `std.mem` | the finds' picture maker (`src/web/forge.blood`): taking the half-made picture out and putting it back | work on one picture is cut into slices with no copy of its buffers |
 | `std.hot` | keeping the game between calls from the page (`try_box_*`) | the page holds one handle; `with_box` is not used (5102) |
-| WebAssembly build with `@export` | `tools/build.sh`, `src/web/root.blood` | the whole game is one browser file, 667,500 bytes on 30 December 2026 (`bash tools/build.sh`) |
-| `blood test` | 510 tests on 30 December 2026 (`bash tools/test.sh`), unoptimised and optimised | the same rules answers four ways (`docs/proof.md`, *Same answers*) |
+| WebAssembly build with `@export` | `tools/build.sh`, `src/web/root.blood` | the whole game is one browser file, 747,202 bytes on 30 December 2026 (`bash tools/build.sh`) |
+| `blood test` | 538 tests on 30 December 2026 (`bash tools/test.sh`), unoptimised and optimised | the same rules answers four ways (`docs/proof.md`, *Same answers*) |
 | `blood check`, `blood lint`, `caps` | the gates | the rules cannot read a clock, a file or the network |
 | `blood profile`, `blood bench` | by hand, first on 29 December | the figures under *The first look* |
-| blood-web (`web.GpuBuf`) | `vendor/blood-web/`, four unchanged files | WebGL2 drawing orders written from Blood (`vendor/blood-web/VENDOR.md`) |
+| blood-web (`web.GpuBuf`) | `vendor/blood-web/`, four unchanged files | WebGL2 drawing orders written from Blood (`vendor/blood-web/VENDOR.md`); since the dungeon looks also its own pictures sent as textures, with one order of ours for a shadow picture (`src/web/gap.blood`) |
 
 ## What we could use next
 

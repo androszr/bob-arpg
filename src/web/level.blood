@@ -1,0 +1,531 @@
+namespace game
+
+// A dungeon's level on the graphics chip: the picture of how far every spot is
+// from a wall, sending a level once, painting it and casting its shadow. The
+// walls are the rules' own tiles, read only; which look and what it is made of
+// is looks.blood's.
+
+/// The programs: the floor and the blocks, the pieces, and the three that draw
+/// into the shadow.
+pub const LEVEL_CORE_PROGRAM: u32 = 5
+pub const LEVEL_PIECE_PROGRAM: u32 = 6
+pub const CORE_DEPTH_PROGRAM: u32 = 7
+pub const PIECE_DEPTH_PROGRAM: u32 = 8
+pub const BODY_DEPTH_PROGRAM: u32 = 9
+/// Every shape's mesh one after another, and the pieces sorted by shape.
+priv const LEVEL_MESH: u32 = 71
+priv const PIECE_PLACES: u32 = 72
+/// The kit's texture with the distance picture, and the units it and the shadow
+/// are read from. Kinds of sampler never share a unit.
+priv const FIELD_TEXTURE: u32 = 1
+priv const FIELD_UNIT: u32 = 3
+/// The kit's texture with the rock's heights (roots.blood), and its unit.
+priv const HIGH_TEXTURE: u32 = 2
+priv const HIGH_UNIT: u32 = 5
+pub const SHADOW_UNIT: u32 = 4
+/// The gap's target the shadow is drawn into, and its width.
+pub const SHADOW_TARGET: u32 = 7
+pub const SHADOW_SIZE: u32 = 2048
+
+/// Spots of the distance picture along each side: 8 a metre over 40 m.
+pub const FIELD_SIDE: u32 = 320
+priv const SPOTS_A_METRE: u32 = 8
+// Corners the shapes' buffer is made with room for.
+priv const MOST_CORNERS: u64 = 4000
+// FORMS, as an array length.
+priv const SHAPES: u64 = 12
+// A lit lamp's light stands this high.
+priv const LAMP_LIT_AT: f32 = 1.7
+
+/// A light of the level's own that never moves: where, and how strong.
+@derive(Copy)
+pub struct Light {
+    pub x: f32
+    pub z: f32
+    pub w: f32
+}
+
+/// What was last sent: the dungeon's number and look, how often a level was
+/// sent, and where each shape's mesh and pieces lie.
+@derive(Copy)
+pub struct LevelState {
+    pub number: u32
+    pub look: u32
+    pub sends: u32
+    pub core: u32
+    pub speck_first: u32
+    pub speck: u32
+    pub first: [u32; 12]
+    pub corners: [u32; 12]
+    pub counts: [u32; 12]
+    pub motes: u32
+    /// Whether the heights' texture has been made.
+    pub heights: bool
+}
+
+pub fn LevelState.none() -> LevelState {
+    LevelState {
+        number: 0, look: LOOK_TODAY, sends: 0, core: 0, speck_first: 0, speck: 0,
+        first: [0; 12], corners: [0; 12], counts: [0; 12], motes: 0, heights: false,
+    }
+}
+
+/// Whether the level of this number in this look is on the graphics chip.
+pub fn LevelState.ready(l: LevelState, number: u32, look: u32) -> bool {
+    look != LOOK_TODAY && l.number == number && l.look == look
+}
+
+@derive(Copy)
+priv struct Tile {
+    u: f32
+    v: f32
+}
+
+// Metres to the nearest wall face for every spot, below 0 inside a wall, held
+// to 3 either way.
+priv fn distances(tiles: [u8]) -> Vec<f32> {
+    let side = FIELD_SIDE.to_u64()
+    let out: Vec<f32> = Vec.filled(side * side, 3.0f32)
+    let step = 1.0 / SPOTS_A_METRE.to_f32()
+    for ty in 0..rules.TILES {
+        for tx in 0..rules.TILES {
+            let inside = rules.solid(tiles, tx, ty)
+            // Only tiles within 3 m of the other kind need the search.
+            let other: Vec<Tile> = []
+            for v in (ty - 3)..(ty + 4) {
+                for u in (tx - 3)..(tx + 4) {
+                    if rules.solid(tiles, u, v) != inside { other.push(Tile { u: u.to_f32(), v: v.to_f32() }) }
+                }
+            }
+            for j in 0..SPOTS_A_METRE {
+                for i in 0..SPOTS_A_METRE {
+                    let x = tx.to_f32() + (i.to_f32() + 0.5) * step
+                    let y = ty.to_f32() + (j.to_f32() + 0.5) * step
+                    let best: f32 = 9.0
+                    for t in other {
+                        let dx = std.f32.max(std.f32.max(t.u - x, 0.0), x - t.u - 1.0)
+                        let dy = std.f32.max(std.f32.max(t.v - y, 0.0), y - t.v - 1.0)
+                        best = std.f32.min(best, dx * dx + dy * dy)
+                    }
+                    let far = std.f32.sqrt(best)
+                    let at = (ty.to_u32() * SPOTS_A_METRE + j) * FIELD_SIDE + tx.to_u32() * SPOTS_A_METRE + i
+                    out[at.to_u64()] = if inside { -far } else { far }
+                }
+            }
+        }
+    }
+    out
+}
+
+// Each spot the average of the 5 along `step`, so that corners round off.
+priv fn smooth_along(a: [f32], step: u64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(a.len())
+    for k in 0..a.len() {
+        let sum: f32 = 0.0
+        let count: f32 = 0.0
+        for d in 0..5u64 {
+            let q = k + d * step
+            if q < 2 * step || q - 2 * step >= a.len() { continue }
+            sum += a[q - 2 * step]
+            count += 1.0
+        }
+        out.push(sum / count)
+    }
+    out
+}
+
+priv fn byte_of(v: f32) -> u8 {
+    std.f32.clamp(v, 0.0, 255.0).to_u8()
+}
+
+priv fn metres_byte(v: f32) -> u8 {
+    byte_of((v + 3.0) / 6.0 * 255.0)
+}
+
+/// The distance picture, four bytes a spot: red the metres to the nearest wall
+/// face (-3 to 3 as 0 to 255), green the same smoothed, blue the light of the
+/// level's own things, alpha full. Empty without a dungeon's tiles.
+pub fn field_of(tiles: [u8], lights: [Light]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if tiles.len() < (rules.TILES * rules.TILES).to_u32().to_u64() { return out }
+    let hard = distances(tiles)
+    let side = FIELD_SIDE.to_u64()
+    let soft = smooth_along(hard.view_of(), 1)
+    let soft_down = smooth_along(soft.view_of(), side)
+    let soft_again = smooth_along(soft_down.view_of(), 1)
+    let smoothed = smooth_along(soft_again.view_of(), side)
+    for at in 0..(FIELD_SIDE * FIELD_SIDE).to_u64() {
+        out.push(metres_byte(hard[at]))
+        out.push(metres_byte(smoothed[at]))
+        out.push(0)
+        out.push(255)
+    }
+    light_field(mut out, lights)
+    out
+}
+
+/// Writes the light of the level's own things into a distance picture.
+pub fn light_field(mut field: Vec<u8>, lights: [Light]) {
+    if lights.len() == 0 || field.len() < (FIELD_SIDE * FIELD_SIDE * 4).to_u64() { return }
+    let half = (rules.TILES / 2).to_f32()
+    let step = 1.0 / SPOTS_A_METRE.to_f32()
+    let lit: Vec<f32> = Vec.filled((FIELD_SIDE * FIELD_SIDE).to_u64(), 0.0f32)
+    let last = FIELD_SIDE.to_f32()
+    for l in lights {
+        let i0 = std.f32.clamp((l.x + half - 4.5) * 8.0 - 1.0, 0.0, last).to_u32()
+        let i1 = std.f32.clamp((l.x + half + 4.5) * 8.0 + 1.0, 0.0, last).to_u32()
+        let j0 = std.f32.clamp((l.z + half - 4.5) * 8.0 - 1.0, 0.0, last).to_u32()
+        let j1 = std.f32.clamp((l.z + half + 4.5) * 8.0 + 1.0, 0.0, last).to_u32()
+        for j in j0..j1 {
+            for i in i0..i1 {
+                let dx = (i.to_f32() + 0.5) * step - half - l.x
+                let dz = (j.to_f32() + 0.5) * step - half - l.z
+                let d = dx * dx + dz * dz
+                if d < 4.5 * 4.5 { lit[(j * FIELD_SIDE + i).to_u64()] += l.w / (1.0 + 1.5 * d) }
+            }
+        }
+    }
+    for at in 0..lit.len() {
+        field[at * 4 + 2] = byte_of(std.f32.min(lit[at], 1.0) * 255.0)
+    }
+}
+
+priv fn add_shape(mut data: Vec<f32>, s: Shape) {
+    for x in s.data { data.push(x) }
+}
+
+priv fn whole_surface(look: u32) -> str {
+    let text = LEVEL_HEAD.clone()
+    text.push(level_surface(look))
+    text.push(LEVEL_MAIN)
+    text
+}
+
+// The buffer `id`: made once with room for `room` numbers and then only updated,
+// as making it again would leave its slot switched on with nothing behind it.
+priv fn keep_buffer(mut k: web.GpuBuf, id: u32, mut numbers: Vec<f32>, room: u64, first: bool) {
+    if first {
+        numbers.reserve(room - numbers.len())
+        while numbers.len() < room { numbers.push(0.0) }
+        let bytes = bytes_of(numbers.view_of())
+        k.create_buffer(id, bytes.view_of(), true)
+    } else {
+        let bytes = bytes_of(numbers.view_of())
+        k.update_buffer(id, 0, bytes.view_of())
+    }
+}
+
+// Bugs this near Bob count toward a crowd; up to the first number their shadows
+// are whole, from the second on they weigh only CROWDED_SHADOW.
+priv const CROWD_WITHIN: f32 = 6.0
+priv const FEW_BUGS: f32 = 8.0
+priv const FULL_CROWD: f32 = 30.0
+priv const CROWDED_SHADOW: f32 = 0.15
+
+/// The time the level's lamps and specks move by: none while the Mac asks for
+/// calm, so no lamp flickers.
+pub fn level_time(seconds: f32, calm: bool) -> f32 { if calm { 0.0 } else { seconds } }
+
+/// How much bugs' shadows weigh with this many near Bob. A crowd's shadows
+/// would together darken the floor until the bugs on it are hard to see.
+pub fn bug_shadow(near: u32) -> f32 {
+    let part = std.f32.clamp((near.to_f32() - FEW_BUGS) / (FULL_CROWD - FEW_BUGS), 0.0, 1.0)
+    1.0 - part * (1.0 - CROWDED_SHADOW)
+}
+
+/// The bugs within reach of Bob.
+pub fn bugs_near(enemies: [rules.Enemy], x: f32, z: f32) -> u32 {
+    let n: u32 = 0
+    for e in enemies {
+        let dx = metres(e.x) - x
+        let dz = metres(e.y) - z
+        if dx * dx + dz * dz < CROWD_WITHIN * CROWD_WITHIN { n += 1 }
+    }
+    n
+}
+
+/// Sends the level of `number` in `look`: its programs, shapes, pieces and
+/// distance picture.
+pub fn send_level(
+    mut k: web.GpuBuf, mut l: LevelState, number: u32, look: u32, tiles: [u8], lamps: [rules.Lamp],
+) {
+    let first = l.sends == 0
+    let paint = whole_surface(look)
+    k.create_program(LEVEL_CORE_PROGRAM, CORE_VERT, paint)
+    k.create_program(LEVEL_PIECE_PROGRAM, PIECE_VERT, paint)
+    if first {
+        k.create_program(CORE_DEPTH_PROGRAM, CORE_VERT, EMPTY_FRAG)
+        k.create_program(PIECE_DEPTH_PROGRAM, PIECE_VERT, EMPTY_FRAG)
+        k.create_program(BODY_DEPTH_PROGRAM, SCENE_VERT, CAST_FRAG)
+    }
+    let core = level_core(look)
+    let speck = speck_shape()
+    let data: Vec<f32> = []
+    l.core = core.corners()
+    add_shape(mut data, core)
+    let next = l.core
+    for form in 0..SHAPES {
+        let shape = form_shape(rules.clamp_i32(form.to_i64(), 0, 11).to_u32())
+        l.first[form] = next
+        l.corners[form] = shape.corners()
+        next += shape.corners()
+        add_shape(mut data, shape)
+    }
+    l.speck_first = next
+    l.speck = speck.corners()
+    add_shape(mut data, speck)
+    keep_buffer(mut k, LEVEL_MESH, mut data, MOST_CORNERS * SHAPE_NUMBERS.to_u64(), first)
+    // The Roots and the Comb are worked out from the distances, once: pieces and
+    // lights, then the Roots' heights.
+    let walls: Vec<u8> = []
+    let made: Vec<WallPiece> = []
+    let lights: Vec<Light> = []
+    if look == LOOK_ROOTS {
+        let none: [Light; 0] = []
+        walls = field_of(tiles, none)
+        let roots = roots_on(walls.view_of(), number, tiles, lamps)
+        made = roots.pieces.slice(0, roots.pieces.len())
+        lights = roots.lights.slice(0, roots.lights.len())
+        let heights = height_picture(walls.view_of(), number)
+        if l.heights {
+            k.update_texture_rgba(HIGH_TEXTURE, FIELD_SIDE, FIELD_SIDE, heights.view_of())
+        } else {
+            // Nearest only: two bytes of one height are never to be mixed.
+            k.create_texture_rgba(HIGH_TEXTURE, FIELD_SIDE, FIELD_SIDE, heights.view_of(), false, false)
+            l.heights = true
+        }
+    } else if look == LOOK_COMB {
+        let none: [Light; 0] = []
+        walls = field_of(tiles, none)
+        let comb = comb_on(walls.view_of(), number, tiles, lamps)
+        made = comb.pieces.slice(0, comb.pieces.len())
+        lights = comb.lights.slice(0, comb.lights.len())
+    } else {
+        made = level_pieces(look, number, tiles, lamps)
+        lights = level_lights(look, number, tiles, lamps)
+    }
+    let specks = motes(look, number)
+    // Sorted by shape, one draw a shape.
+    let pieces: Vec<WallPiece> = []
+    for form in 0..SHAPES {
+        let count: u32 = 0
+        for p in made {
+            if p.form.to_u64() != form || pieces.len() >= MOST_PIECES { continue }
+            pieces.push(p)
+            count += 1
+        }
+        l.counts[form] = count
+    }
+    l.motes = specks.len().to_u32()
+    for p in specks {
+        if pieces.len() < MOST_PIECES { pieces.push(p) }
+    }
+    let numbers = piece_numbers(pieces.view_of())
+    keep_buffer(mut k, PIECE_PLACES, mut numbers, MOST_PIECES * PIECE_NUMBERS.to_u64(), first)
+    let field: Vec<u8> = []
+    if look == LOOK_ROOTS || look == LOOK_COMB {
+        light_field(mut walls, lights.view_of())
+        if look == LOOK_COMB { comb_mask(mut walls, lamps) }
+        field = walls.slice(0, walls.len())
+    } else {
+        field = field_of(tiles, lights.view_of())
+    }
+    if first {
+        k.create_texture_rgba(FIELD_TEXTURE, FIELD_SIDE, FIELD_SIDE, field.view_of(), true, false)
+    } else {
+        k.update_texture_rgba(FIELD_TEXTURE, FIELD_SIDE, FIELD_SIDE, field.view_of())
+    }
+    l.number = number
+    l.look = look
+    l.sends += 1
+}
+
+priv fn colour(mut k: web.GpuBuf, name: str, c: [f32; 3]) {
+    k.uniform_3f(name, c[0], c[1], c[2])
+}
+
+// What a vertex shader needs for rock: the heights and where Bob stands, as
+// each corner sinks by its own spot. The sampler has its own unit in every
+// program that names it, in every look.
+priv fn rock_uniforms(mut k: web.GpuBuf, look: u32, bob_x: f32, bob_z: f32) {
+    k.uniform_1f("u_rock", if look == LOOK_ROOTS { 1.0 } else { 0.0 })
+    k.uniform_1f("u_half", (rules.TILES / 2).to_f32())
+    k.uniform_2f("u_bob", bob_x, bob_z)
+    k.uniform_4f("u_sink", std.f32.sin(YAW), std.f32.cos(YAW), SINK_WITHIN, WALL_LOW / WALL_HIGH)
+    if look == LOOK_ROOTS {
+        k.bind_texture(HIGH_UNIT, HIGH_TEXTURE, "u_high")
+    } else {
+        k.uniform_1i("u_high", HIGH_UNIT.to_i32())
+    }
+}
+
+/// Where a wall's sinking is worked out: the constants of wall_sink handed to a
+/// level's vertex shader.
+priv fn sink_uniforms(mut k: web.GpuBuf) {
+    k.uniform_1f("u_low", WALL_LOW / WALL_HIGH)
+    k.uniform_1f("u_drop", WALL_HIGH - WALL_LOW)
+}
+
+priv fn piece_uniforms(mut k: web.GpuBuf, bob_x: f32, bob_z: f32, time: f32, embers: bool) {
+    k.uniform_2f("u_bob", bob_x, bob_z)
+    k.uniform_4f("u_sink", std.f32.sin(YAW), std.f32.cos(YAW), SINK_WITHIN, WALL_LOW / WALL_HIGH)
+    k.uniform_1f("u_time", time)
+    k.uniform_1f("u_rise", if embers { 1.0 } else { 0.0 })
+}
+
+/// What a level is painted with in one picture.
+pub struct Painting {
+    pub view: Mat4
+    pub sun: Mat4
+    pub bob_x: f32
+    pub bob_z: f32
+    pub spot: f32
+    pub mark_x: f32
+    pub mark_z: f32
+    pub mark_age: f32
+    pub time: f32
+}
+
+// The lit lamps of the dungeon, three at most, as the shader takes them.
+priv fn lamp_lights(lamps: [rules.Lamp]) -> [f32; 12] {
+    let out: [f32; 12] = [0.0; 12]
+    let at: u64 = 0
+    for lamp in lamps {
+        if !lamp.lit || at >= 12 { continue }
+        let spot = lamp_spot(lamp)
+        out[at] = spot.x
+        out[at + 1] = LAMP_LIT_AT
+        out[at + 2] = spot.z
+        out[at + 3] = 1.0
+        at += 4
+    }
+    out
+}
+
+// Chooses a level's program and tells it everything that paints it.
+priv fn paint_with(mut k: web.GpuBuf, program: u32, look: u32, p: Painting, lamps: [rules.Lamp]) {
+    let shades = shades_of(look)
+    k.use_program(program)
+    k.uniform_mat4("u_view_proj", p.view.at)
+    k.uniform_mat4("u_sun_view", p.sun.at)
+    colour(mut k, "u_floor", shades.floor)
+    colour(mut k, "u_floor2", shades.floor2)
+    colour(mut k, "u_top", shades.top)
+    colour(mut k, "u_side", shades.side)
+    colour(mut k, "u_ink", shades.ink)
+    colour(mut k, "u_fog", shades.fog)
+    colour(mut k, "u_sun", shades.sun)
+    colour(mut k, "u_sky", shades.sky)
+    colour(mut k, "u_lamp_colour", shades.lamp)
+    colour(mut k, "u_bone", shades.pale)
+    colour(mut k, "u_prop", shades.prop)
+    colour(mut k, "u_glow_colour", shades.glow)
+    k.uniform_3f("u_inks", INK, PAPER, GLOW_WHITE)
+    let w = shades.way
+    let long = std.f32.sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2])
+    k.uniform_3f("u_way", w[0] / long, w[1] / long, w[2] / long)
+    let lights = lamp_lights(lamps)
+    k.uniform_4fv("u_lamps[0]", lights)
+    k.uniform_3f("u_pale", p.bob_x, p.bob_z, 0.0)
+    k.uniform_3f("u_spot", p.bob_x, p.bob_z, p.spot)
+    k.uniform_3f("u_mark", p.mark_x, p.mark_z, p.mark_age)
+    k.uniform_1f("u_half", (rules.TILES / 2).to_f32())
+    k.uniform_1f("u_time", p.time)
+    k.uniform_1f("u_embers", if shades.embers { 1.0 } else { 0.0 })
+    k.bind_texture(FIELD_UNIT, FIELD_TEXTURE, "u_near")
+    k.uniform_1i("u_dark", SHADOW_UNIT.to_i32())
+}
+
+// Which blocks a tile standing alone leaves to its pillar: the floor and block
+// program reads the distance picture for its neighbours.
+priv fn pillar_uniforms(mut k: web.GpuBuf, look: u32) {
+    k.uniform_1f("u_pillars", if level_pillars(look) { 1.0 } else { 0.0 })
+    k.uniform_1f("u_inset", level_inset(look))
+    k.uniform_1f("u_half", (rules.TILES / 2).to_f32())
+    k.bind_texture(FIELD_UNIT, FIELD_TEXTURE, "u_near")
+}
+
+/// The floor and blocks' program, ready to paint.
+pub fn paint_cores(mut k: web.GpuBuf, look: u32, p: Painting, lamps: [rules.Lamp]) {
+    paint_with(mut k, LEVEL_CORE_PROGRAM, look, p, lamps)
+    sink_uniforms(mut k)
+    pillar_uniforms(mut k, look)
+    rock_uniforms(mut k, look, p.bob_x, p.bob_z)
+}
+
+/// The pieces' program, ready to paint.
+pub fn paint_pieces(mut k: web.GpuBuf, look: u32, p: Painting, lamps: [rules.Lamp]) {
+    paint_with(mut k, LEVEL_PIECE_PROGRAM, look, p, lamps)
+    piece_uniforms(mut k, p.bob_x, p.bob_z, p.time, shades_of(look).embers)
+    rock_uniforms(mut k, look, p.bob_x, p.bob_z)
+}
+
+/// The floor: the ground's own mesh and place, painted by the level.
+pub fn draw_level_floor(mut k: web.GpuBuf, mesh: u32, places: u32, corners: u32) {
+    k.uniform_1f("u_surface", 0.0)
+    k.bind_attrib(mesh, 0, 3, 28, 0)
+    k.bind_attrib(mesh, 1, 3, 28, 12)
+    k.bind_attrib_instanced(places, 3, 4, 24, 0, 1)
+    k.bind_attrib_instanced(places, 4, 2, 24, 16, 1)
+    k.draw_arrays_instanced(web.GPU_TRIANGLES, 0, corners, 1)
+}
+
+/// The blocks, one for each of the walls' places.
+pub fn draw_level_blocks(mut k: web.GpuBuf, l: LevelState, places: u32, walls: u32) {
+    if walls == 0 { return }
+    k.uniform_1f("u_surface", 1.0)
+    k.bind_attrib(LEVEL_MESH, 0, 3, 36, 0)
+    k.bind_attrib(LEVEL_MESH, 1, 3, 36, 12)
+    k.bind_attrib_instanced(places, 3, 4, 24, 0, 1)
+    k.bind_attrib_instanced(places, 4, 2, 24, 16, 1)
+    k.draw_arrays_instanced(web.GPU_TRIANGLES, 0, l.core, walls)
+}
+
+// One shape's part of the mesh, once for each of its part of the pieces.
+priv fn draw_shape(mut k: web.GpuBuf, first: u32, corners: u32, from: u32, count: u32) {
+    if count == 0 { return }
+    let at = from * PIECE_NUMBERS * 4
+    k.bind_attrib(LEVEL_MESH, 0, 3, 36, 0)
+    k.bind_attrib(LEVEL_MESH, 1, 3, 36, 12)
+    k.bind_attrib(LEVEL_MESH, 2, 3, 36, 24)
+    k.bind_attrib_instanced(PIECE_PLACES, 3, 4, 48, at, 1)
+    k.bind_attrib_instanced(PIECE_PLACES, 4, 4, 48, at + 16, 1)
+    k.bind_attrib_instanced(PIECE_PLACES, 5, 4, 48, at + 32, 1)
+    k.draw_arrays_instanced(web.GPU_TRIANGLES, first, corners, count)
+}
+
+/// The walls' pieces, shape by shape.
+pub fn draw_wall_pieces(mut k: web.GpuBuf, l: LevelState) {
+    let from: u32 = 0
+    for form in 0..SHAPES {
+        // What the vertex shader makes of the shape: a patch of rock, a limb
+        // from one point to another, or the shape as it is.
+        let as_form: f32 = if form == FORM_PATCH.to_u64() { 1.0 } else if form == FORM_LIMB.to_u64() { 2.0 } else { 0.0 }
+        k.uniform_1f("u_form", as_form)
+        draw_shape(mut k, l.first[form], l.corners[form], from, l.counts[form])
+        from += l.counts[form]
+    }
+}
+
+/// The specks in the air.
+pub fn draw_specks(mut k: web.GpuBuf, l: LevelState) {
+    let walls: u32 = 0
+    for form in 0..SHAPES { walls += l.counts[form] }
+    k.uniform_1f("u_form", 0.0)
+    draw_shape(mut k, l.speck_first, l.speck, walls, l.motes)
+}
+
+/// The walls and their pieces as the light sees them.
+pub fn cast_walls(mut k: web.GpuBuf, l: LevelState, sun: Mat4, places: u32, walls: u32, bob_x: f32, bob_z: f32) {
+    k.use_program(CORE_DEPTH_PROGRAM)
+    k.uniform_mat4("u_view_proj", sun.at)
+    sink_uniforms(mut k)
+    pillar_uniforms(mut k, l.look)
+    rock_uniforms(mut k, l.look, bob_x, bob_z)
+    draw_level_blocks(mut k, l, places, walls)
+    k.use_program(PIECE_DEPTH_PROGRAM)
+    k.uniform_mat4("u_view_proj", sun.at)
+    piece_uniforms(mut k, bob_x, bob_z, 0.0, false)
+    rock_uniforms(mut k, l.look, bob_x, bob_z)
+    draw_wall_pieces(mut k, l)
+}

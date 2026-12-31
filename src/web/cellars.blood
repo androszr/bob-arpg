@@ -1,0 +1,396 @@
+namespace game
+
+// The Old Cellars (dungeons 1, 4, 7 and so on): walls of laid stones under worn
+// cap stones, a round pillar on every tile that stands alone, banners, and
+// barrels, jars, rubble and candles along the walls. Picture only: nothing here
+// stops anybody, and every choice comes from level_mix, never from the fight's
+// own draws. The floor and the paint are CELLARS_SURFACE (level_shaders.blood).
+
+/// A straight stretch of wall that faces floor: the way it faces, the line of
+/// tiles it is on, and from which tile to before which along that line.
+@derive(Copy)
+pub struct WallRun {
+    pub dx: i32
+    pub dz: i32
+    pub line: i32
+    pub from: i32
+    pub to: i32
+}
+
+/// The tile at `k` along the run.
+pub fn WallRun.tile_x(r: WallRun, k: i32) -> i32 { if r.dx != 0 { r.line } else { k } }
+pub fn WallRun.tile_z(r: WallRun, k: i32) -> i32 { if r.dx != 0 { k } else { r.line } }
+
+/// Where its face is, in metres across the run.
+pub fn WallRun.face(r: WallRun) -> f32 {
+    let edge = if r.dx + r.dz > 0 { r.line + 1 } else { r.line }
+    edge.to_f32() - CELLAR_HALF
+}
+
+/// The level's pieces and the lights of its candles.
+pub struct Cellars {
+    pub pieces: Vec<WallPiece>
+    pub lights: Vec<Light>
+}
+
+// Half the arena's width in metres, rules.TILES tiles of 1 m.
+priv const CELLAR_HALF: f32 = 20.0
+// Room left under MOST_PIECES for the specks of the air.
+priv const CELLAR_MOST: u64 = MOST_PIECES - 128
+// Nothing stands within this of a lamp or its post.
+priv const LAMP_CLEAR: f32 = 1.0
+// How bright a candle group's light on the floor is.
+priv const CANDLE_LIGHT: f32 = 0.62
+
+/// Every straight stretch of wall that faces floor, one way after another.
+pub fn wall_runs(tiles: [u8]) -> Vec<WallRun> {
+    let out: Vec<WallRun> = []
+    let ways: [[i32; 2]; 4] = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+    for way in ways {
+        let dx = way[0]
+        let dz = way[1]
+        for line in 0..rules.TILES {
+            let from: i32 = -1
+            for k in 0..(rules.TILES + 1) {
+                let x = if dx != 0 { line } else { k }
+                let z = if dx != 0 { k } else { line }
+                let on = k < rules.TILES && rules.solid(tiles, x, z) && !rules.solid(tiles, x + dx, z + dz)
+                if on && from < 0 { from = k }
+                if !on && from >= 0 {
+                    out.push(WallRun { dx: dx, dz: dz, line: line, from: from, to: k })
+                    from = -1
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A wall tile with floor on all four sides.
+pub fn stands_alone(tiles: [u8], tx: i32, ty: i32) -> bool {
+    rules.solid(tiles, tx, ty) && !rules.solid(tiles, tx + 1, ty) && !rules.solid(tiles, tx - 1, ty)
+        && !rules.solid(tiles, tx, ty + 1) && !rules.solid(tiles, tx, ty - 1)
+}
+
+// One stream of draws for a tile and a purpose, from level_mix alone.
+priv struct Draws {
+    number: u32
+    x: u32
+    z: u32
+    k: u32
+}
+
+priv fn draws(number: u32, tx: i32, tz: i32, purpose: u32) -> Draws {
+    Draws {
+        number: number, x: rules.clamp_i32(tx.to_i64(), 0, 63).to_u32(),
+        z: rules.clamp_i32(tz.to_i64(), 0, 63).to_u32(), k: purpose * 256,
+    }
+}
+
+priv fn Draws.next(mut d: Draws) -> f32 {
+    d.k += 1
+    level_mix(d.number, d.x, d.z, d.k)
+}
+
+// The middle of a tile, in metres.
+priv fn mid(t: i32) -> f32 {
+    t.to_f32() + 0.5 - CELLAR_HALF
+}
+
+priv fn add_piece(mut c: Cellars, p: WallPiece) {
+    if c.pieces.len() < CELLAR_MOST { c.pieces.push(p) }
+}
+
+// A block: its middle, its foot, its size along x, y and z, the cut of its upper
+// edges, and the spot it sinks with.
+@derive(Copy)
+priv struct Block {
+    x: f32
+    foot: f32
+    z: f32
+    sx: f32
+    sy: f32
+    sz: f32
+    cut: f32
+    surface: f32
+    shade: f32
+    ax: f32
+    az: f32
+}
+
+priv fn add_block(mut c: Cellars, b: Block) {
+    add_piece(mut c, WallPiece {
+        x: b.x, foot: b.foot, z: b.z, turn: 0.0, sx: b.sx, sy: b.sy, sz: b.sz, cut: b.cut, shade: b.shade,
+        surface: b.surface, ax: b.ax, az: b.az, form: FORM_BLOCK,
+    })
+}
+
+// The part of a stretch of wall from s0 to s1 along it, from `deep` inside its
+// face to `out` before it, from y0 to y1. It sinks with the tile behind it.
+@derive(Copy)
+priv struct Course {
+    s0: f32
+    s1: f32
+    deep: f32
+    out: f32
+    y0: f32
+    y1: f32
+    surface: f32
+    shade: f32
+    cut: f32
+}
+
+priv fn add_course(mut c: Cellars, r: WallRun, s: Course) {
+    let sg = (r.dx + r.dz).to_f32()
+    let across = r.face() + sg * (s.out - s.deep) * 0.5
+    let thick = s.deep + s.out
+    let along = (s.s0 + s.s1) * 0.5
+    let long = s.s1 - s.s0
+    let behind = r.face() - sg * 0.5
+    let k = std.f32.floor(along + CELLAR_HALF).to_i32()
+    let tile = mid(rules.clamp_i32(k.to_i64(), r.from, r.to - 1))
+    let flat_x = r.dx != 0
+    add_block(mut c, Block {
+        x: if flat_x { across } else { along }, foot: s.y0, z: if flat_x { along } else { across },
+        sx: if flat_x { thick } else { long }, sy: s.y1 - s.y0, sz: if flat_x { long } else { thick }, cut: s.cut,
+        surface: s.surface, shade: s.shade,
+        ax: if flat_x { behind } else { tile }, az: if flat_x { tile } else { behind },
+    })
+}
+
+// A spot `out` before the face at `along` on the run.
+priv fn spot_on(r: WallRun, along: f32, out: f32) -> Ground {
+    let sg = (r.dx + r.dz).to_f32()
+    let across = r.face() + sg * out
+    if r.dx != 0 { Ground { x: across, z: along } } else { Ground { x: along, z: across } }
+}
+
+// Whether something reaching `reach` from (x, z) stays clear of every lamp.
+priv fn lamp_free(lamps: [rules.Lamp], x: f32, z: f32, reach: f32) -> bool {
+    for lamp in lamps {
+        let post = lamp_spot(lamp)
+        let spots: [[f32; 2]; 2] = [[metres(lamp.x), metres(lamp.y)], [post.x, post.z]]
+        for spot in spots {
+            let dx = x - spot[0]
+            let dz = z - spot[1]
+            let least = LAMP_CLEAR + reach
+            if dx * dx + dz * dz < least * least { return false }
+        }
+    }
+    true
+}
+
+// Three rows of stones along a run. The middle row starts with a shorter one, so
+// that the joints do not line up.
+priv fn lay_stones(mut c: Cellars, number: u32, r: WallRun) {
+    let feet: [f32; 3] = [0.0, 0.46, 0.88]
+    let tops: [f32; 3] = [0.46, 0.88, 1.30]
+    let from = r.from.to_f32() - CELLAR_HALF
+    let to = r.to.to_f32() - CELLAR_HALF
+    let way = (r.dx + 1) * 3 + r.dz + 1
+    for row in 0..3u64 {
+        let d = draws(number, r.tile_x(r.from), r.tile_z(r.from), 1 + way.to_u32() * 4 + row.to_u32())
+        let s = from
+        loop {
+            if s >= to - 0.01 { break }
+            let base: f32 = if row == 1 && s == from { 0.34 } else { 0.5 }
+            let long = base + 0.55 * d.next()
+            if to - s - long < 0.35 { long = to - s }
+            let out = 0.01 + 0.075 * d.next()
+            let shade = d.next()
+            add_course(mut c, r, Course {
+                s0: s + 0.015, s1: s + long - 0.015, deep: 0.3, out: out, y0: feet[row], y1: tops[row] - 0.015,
+                surface: SURFACE_STONE, shade: shade, cut: 0.035,
+            })
+            s += long
+        }
+    }
+}
+
+// Cap stones along a run. One in ten is missing; of those, six in ten lie on the
+// floor before it.
+priv fn lay_caps(mut c: Cellars, number: u32, r: WallRun, lamps: [rules.Lamp]) {
+    let way = (r.dx + 1) * 3 + r.dz + 1
+    let d = draws(number, r.tile_x(r.from), r.tile_z(r.from), 40 + way.to_u32())
+    let to = r.to.to_f32() - CELLAR_HALF
+    let s = r.from.to_f32() - CELLAR_HALF - 0.06
+    loop {
+        if s >= to { break }
+        let long = 0.65 + 0.7 * d.next()
+        if to - s - long < 0.4 { long = to + 0.06 - s }
+        let there = d.next()
+        let out = 0.1 + 0.03 * d.next()
+        let high = 1.42 + 0.07 * d.next()
+        let shade = d.next()
+        if there > 0.1 {
+            add_course(mut c, r, Course {
+                s0: s + 0.012, s1: s + long - 0.012, deep: 0.42, out: out, y0: 1.27, y1: high,
+                surface: SURFACE_CAP, shade: shade, cut: 0.04,
+            })
+        } else if d.next() > 0.4 {
+            let before = 0.3 + 0.1 * d.next()
+            let at = spot_on(r, s + long * 0.5, before)
+            if lamp_free(lamps, at.x, at.z, 0.25) {
+                let behind = spot_on(r, s + long * 0.5, -0.5)
+                add_block(mut c, Block {
+                    x: at.x - 0.005, foot: 0.0, z: at.z - 0.005, sx: 0.31, sy: 0.2, sz: 0.25, cut: 0.05,
+                    surface: SURFACE_CAP, shade: shade, ax: behind.x, az: behind.z,
+                })
+            }
+        }
+        s += long
+    }
+}
+
+// Cloth on a long wall the camera sees, with a pole over it.
+priv fn hang_banners(mut c: Cellars, number: u32, r: WallRun, lamps: [rules.Lamp]) {
+    if r.dx + r.dz <= 0 || r.to - r.from < 3 { return }
+    let d = draws(number, r.tile_x(r.from), r.tile_z(r.from), 60 + rules.clamp_i32(r.dx.to_i64(), 0, 1).to_u32())
+    let along = r.from.to_f32() - CELLAR_HALF + 1.5
+    loop {
+        if along >= r.to.to_f32() - CELLAR_HALF - 0.6 { break }
+        let at = spot_on(r, along, 0.15)
+        let shade = d.next()
+        if lamp_free(lamps, at.x, at.z, 0.46) {
+            let tile = mid(std.f32.floor(along + CELLAR_HALF).to_i32())
+            let behind = r.face() - (r.dx + r.dz).to_f32() * 0.5
+            let flat_x = r.dx != 0
+            let ax = if flat_x { behind } else { tile }
+            let az = if flat_x { tile } else { behind }
+            add_piece(mut c, WallPiece {
+                x: at.x, foot: 0.3, z: at.z, turn: if flat_x { 1.5707964 } else { 0.0 }, sx: 0.72, sy: 1.2, sz: 0.05,
+                cut: 0.0, shade: shade, surface: SURFACE_CLOTH, ax: ax, az: az, form: FORM_BANNER,
+            })
+            add_block(mut c, Block {
+                x: at.x, foot: 1.495, z: at.z, sx: if flat_x { 0.07 } else { 0.92 }, sy: 0.07,
+                sz: if flat_x { 0.92 } else { 0.07 }, cut: 0.0, surface: SURFACE_CLOTH, shade: shade, ax: ax, az: az,
+            })
+        }
+        along += 3.0 + 2.0 * d.next()
+    }
+}
+
+// Four candles, each with its flame, and one light for the group.
+priv fn light_candles(mut c: Cellars, mut d: Draws, at: Ground) {
+    for _ in 0..4u32 {
+        let x = at.x + 0.34 * (d.next() - 0.5)
+        let z = at.z + 0.34 * (d.next() - 0.5)
+        let high = 0.1 + 0.28 * d.next()
+        let shade = d.next()
+        add_piece(mut c, WallPiece {
+            x: x, foot: 0.0, z: z, turn: 0.0, sx: 0.1, sy: high, sz: 0.1, cut: 0.0, shade: shade,
+            surface: SURFACE_CANDLE, ax: x, az: z, form: FORM_DRUM,
+        })
+        add_piece(mut c, WallPiece {
+            x: x, foot: high - 0.005, z: z, turn: 0.0, sx: 0.07, sy: 0.15, sz: 0.07, cut: 0.0, shade: 0.5,
+            surface: SURFACE_FLAME, ax: x, az: z, form: FORM_FLAME,
+        })
+    }
+    c.lights.push(Light { x: at.x, z: at.z, w: CANDLE_LIGHT })
+}
+
+// Five small stones in a heap.
+priv fn drop_rubble(mut c: Cellars, mut d: Draws, r: WallRun, along: f32) {
+    for _ in 0..5u32 {
+        let size = 0.04 + 0.1 * d.next()
+        let a = along + 0.5 * (d.next() - 0.5)
+        let out = 0.3 + 0.3 * (d.next() - 0.5)
+        let shade = d.next()
+        let at = spot_on(r, a, out)
+        add_block(mut c, Block {
+            x: at.x, foot: 0.0, z: at.z + size * 0.1, sx: 2.0 * size, sy: 1.2 * size, sz: 1.8 * size,
+            cut: size * 0.3, surface: SURFACE_RUBBLE, shade: shade, ax: at.x, az: at.z,
+        })
+    }
+}
+
+// A barrel or a jar, standing at `at`.
+priv fn stand_one(mut c: Cellars, at: Ground, form: u32, wide: f32, high: f32, surface: f32, shade: f32) {
+    add_piece(mut c, WallPiece {
+        x: at.x, foot: 0.0, z: at.z, turn: shade * 6.2831853, sx: wide, sy: high, sz: wide, cut: 0.0, shade: shade,
+        surface: surface, ax: at.x, az: at.z, form: form,
+    })
+}
+
+// Once a metre of wall, 0.3 m out: a barrel, four candles, a jar, rubble, or
+// nothing.
+priv fn stand_things(mut c: Cellars, number: u32, r: WallRun, lamps: [rules.Lamp]) {
+    let way = (r.dx + 1) * 3 + r.dz + 1
+    for k in r.from..r.to {
+        let d = draws(number, r.tile_x(k), r.tile_z(k), 80 + way.to_u32())
+        let which = d.next()
+        if which >= 0.42 { continue }
+        let along = k.to_f32() + 0.5 - CELLAR_HALF + 0.3 * (d.next() - 0.5)
+        let at = spot_on(r, along, 0.3)
+        let reach: f32 = if which >= 0.23 { 0.5 } else { 0.26 }
+        if !lamp_free(lamps, at.x, at.z, reach) { continue }
+        if which < 0.09 {
+            let shade = d.next()
+            stand_one(mut c, at, FORM_BARREL, 0.5, 0.66, SURFACE_BARREL, shade)
+        } else if which < 0.16 {
+            light_candles(mut c, mut d, at)
+        } else if which < 0.23 {
+            let shade = d.next()
+            stand_one(mut c, at, FORM_JAR, 0.44, 0.47, SURFACE_JAR, shade)
+        } else {
+            drop_rubble(mut c, mut d, r, along)
+        }
+    }
+}
+
+priv fn drum(mut c: Cellars, x: f32, z: f32, foot: f32, high: f32, turn: f32, cut: f32, shade: f32) {
+    add_piece(mut c, WallPiece {
+        x: x, foot: foot, z: z, turn: turn, sx: 0.68, sy: high, sz: 0.68, cut: cut, shade: shade,
+        surface: SURFACE_CAP, ax: x, az: z, form: FORM_DRUM,
+    })
+}
+
+// A round pillar on a foot; about a third are broken off.
+priv fn raise_pillar(mut c: Cellars, number: u32, tx: i32, tz: i32) {
+    let d = draws(number, tx, tz, 120)
+    let x = mid(tx)
+    let z = mid(tz)
+    let broken = d.next() < 0.35
+    let high: f32 = if broken { 1.0 } else { 1.55 }
+    add_block(mut c, Block {
+        x: x, foot: 0.0, z: z, sx: 1.0, sy: 0.2, sz: 1.0, cut: 0.04, surface: SURFACE_CAP, shade: 0.4, ax: x, az: z,
+    })
+    add_block(mut c, Block {
+        x: x, foot: 0.2, z: z, sx: 0.84, sy: 0.14, sz: 0.84, cut: 0.05, surface: SURFACE_STONE, shade: 0.5,
+        ax: x, az: z,
+    })
+    let part = (high - 0.34) / 3.0
+    for k in 0..3u32 {
+        let cut: f32 = if broken && k == 2 { 0.07 } else { 0.0 }
+        let shade = d.next()
+        drum(mut c, x, z, 0.34 + part * k.to_f32(), part - 0.02, k.to_f32() * 0.2, cut, shade)
+    }
+    if broken { return }
+    add_block(mut c, Block {
+        x: x, foot: high, z: z, sx: 0.8, sy: 0.15, sz: 0.8, cut: 0.04, surface: SURFACE_CAP, shade: 0.7, ax: x, az: z,
+    })
+    add_block(mut c, Block {
+        x: x, foot: high + 0.15, z: z, sx: 0.96, sy: 0.15, sz: 0.96, cut: 0.05, surface: SURFACE_CAP, shade: 0.3,
+        ax: x, az: z,
+    })
+}
+
+/// The Old Cellars of a number on these tiles, its things kept clear of the
+/// lamps.
+pub fn cellars_level(number: u32, tiles: [u8], lamps: [rules.Lamp]) -> Cellars {
+    let c = Cellars { pieces: [], lights: [] }
+    if tiles.len() < (rules.TILES * rules.TILES).to_u32().to_u64() { return c }
+    for r in wall_runs(tiles) {
+        if r.to - r.from == 1 && stands_alone(tiles, r.tile_x(r.from), r.tile_z(r.from)) { continue }
+        lay_stones(mut c, number, r)
+        lay_caps(mut c, number, r, lamps)
+        hang_banners(mut c, number, r, lamps)
+        stand_things(mut c, number, r, lamps)
+    }
+    for ty in 0..rules.TILES {
+        for tx in 0..rules.TILES {
+            if stands_alone(tiles, tx, ty) { raise_pillar(mut c, number, tx, ty) }
+        }
+    }
+    c
+}

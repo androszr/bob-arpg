@@ -1,0 +1,235 @@
+namespace game
+
+// The Burning Comb (comb.blood): the columns, the cells, what lies at the foot
+// and the lights, as plain numbers. No browser.
+
+priv fn comb_scene(number: u32) -> Scene {
+    let s = open_scene(1, 0, -1, false, true, true, false)
+    s.open_dungeon(number, 0, false)
+    s
+}
+
+priv fn comb_tiles(s: Scene) -> Vec<u8> {
+    s.world.dungeon.tiles.slice(0, s.world.dungeon.tiles.len())
+}
+
+priv fn comb_of(number: u32) -> Comb {
+    let s = comb_scene(number)
+    comb_level(number, s.world.dungeon.tiles.view_of(), s.world.dungeon.lamps.view_of())
+}
+
+// A column of the walls, open or not: not a stump nor the bottom of a cell.
+priv fn is_column(p: WallPiece) -> bool {
+    (p.form == FORM_COLUMN || p.form == FORM_CELL) && std.f32.abs(p.sx - COLUMN_WIDE) < 0.001
+}
+
+priv fn tile_under(x: f32) -> i32 {
+    std.f32.floor(x + 20.0).to_i32()
+}
+
+test "comb: never more than 6000 pieces up to dungeon 300, and there is room left" {
+    for number in [3u32, 6, 9, 12, 33, 60, 99, 150, 201, 252, 300] {
+        let made = comb_of(number)
+        assert made.pieces.len() > 2000
+        assert made.pieces.len() + motes(LOOK_COMB, number).len() <= MOST_PIECES
+        // Nothing was cut off for the limit.
+        assert made.pieces.len() < MOST_PIECES - 128
+    }
+}
+
+test "comb: a number gives the same list twice, 3 and 6 do not" {
+    let first = piece_numbers(comb_of(3).pieces.view_of())
+    let again = piece_numbers(comb_of(3).pieces.view_of())
+    let sixth = piece_numbers(comb_of(6).pieces.view_of())
+    assert first.len() == again.len() && first.len() != sixth.len()
+    for i in 0..first.len() { assert first[i] == again[i] }
+}
+
+test "comb: every wall tile holds the middle of a column" {
+    for number in [3u32, 6, 9, 12, 99, 201, 300] {
+        let tiles = comb_tiles(comb_scene(number))
+        let held: Vec<bool> = Vec.filled(1600, false)
+        for p in comb_of(number).pieces {
+            if !is_column(p) { continue }
+            let tx = tile_under(p.x)
+            let tz = tile_under(p.z)
+            assert rules.solid(tiles.view_of(), tx, tz)
+            held[(tz * 40 + tx).to_u32().to_u64()] = true
+        }
+        for tz in 0..40i32 {
+            for tx in 0..40i32 {
+                if rules.solid(tiles.view_of(), tx, tz) { assert held[(tz * 40 + tx).to_u32().to_u64()] }
+            }
+        }
+    }
+}
+
+// How far a spot of the ground is from the nearest wall tile.
+priv fn before_wall(tiles: [u8], x: f32, z: f32) -> f32 {
+    let best: f32 = 9.0
+    for v in (tile_under(z) - 1)..(tile_under(z) + 2) {
+        for u in (tile_under(x) - 1)..(tile_under(x) + 2) {
+            if !rules.solid(tiles, u, v) { continue }
+            let left = u.to_f32() - 20.0
+            let near = v.to_f32() - 20.0
+            let dx = std.f32.max(std.f32.max(left - x, 0.0), x - left - 1.0)
+            let dz = std.f32.max(std.f32.max(near - z, 0.0), z - near - 1.0)
+            best = std.f32.min(best, std.f32.sqrt(dx * dx + dz * dz))
+        }
+    }
+    best
+}
+
+test "comb: no column's corner stands further than 0.18 m before a wall" {
+    for number in [3u32, 6, 9, 150] {
+        let tiles = comb_tiles(comb_scene(number))
+        let out: u32 = 0
+        for p in comb_of(number).pieces {
+            if !is_column(p) { continue }
+            for k in 0..6u32 {
+                let a = 0.5235988 + 1.0471976 * k.to_f32()
+                let x = p.x + 0.365 * std.f32.cos(a)
+                let z = p.z + 0.365 * std.f32.sin(a)
+                let far = before_wall(tiles.view_of(), x, z)
+                if far > 0.0 { out += 1 }
+                assert far <= 0.18
+            }
+        }
+        assert out > 100
+    }
+}
+
+test "comb: heights are whole steps of 0.13 m but on tiles that stand alone" {
+    let lone: u32 = 0
+    for number in [3u32, 6, 9, 12, 15] {
+        let tiles = comb_tiles(comb_scene(number))
+        let low: f32 = 9.0
+        let high: f32 = 0.0
+        for p in comb_of(number).pieces {
+            if !is_column(p) { continue }
+            if stands_alone(tiles.view_of(), tile_under(p.x), tile_under(p.z)) {
+                lone += 1
+                assert p.sy >= 0.7 && p.sy <= 1.6
+                continue
+            }
+            let steps = p.sy / 0.13
+            assert std.f32.abs(steps - std.f32.floor(steps + 0.5)) < 0.001
+            low = std.f32.min(low, p.sy)
+            high = std.f32.max(high, p.sy)
+        }
+        // Taller than the low core, and of many heights.
+        assert low > 0.45 && high > low + 0.7 && high < 2.05
+    }
+    assert lone > 0
+}
+
+test "comb: as many lights as glowing cells, open cells and eggs" {
+    for number in [3u32, 6, 9] {
+        let made = comb_of(number)
+        let glowing: u64 = 0
+        let open: u64 = 0
+        let columns: u64 = 0
+        let eggs: u64 = 0
+        for p in made.pieces {
+            if p.surface == SURFACE_FLAME { glowing += 1 }
+            if p.form == FORM_CELL { open += 1 }
+            if is_column(p) { columns += 1 }
+            if p.surface == SURFACE_PALE { eggs += 1 }
+        }
+        assert glowing > 20
+        assert made.lights.len() == glowing
+        assert open > glowing && open * 2 < columns
+        assert eggs > 100
+    }
+}
+
+test "comb: only columns stand within 1.0 m of a lamp or its post" {
+    for number in [3u32, 6, 9, 60] {
+        let s = comb_scene(number)
+        let things: u32 = 0
+        for p in comb_of(number).pieces {
+            if is_column(p) { continue }
+            // The dark bottom of an open cell is part of its column.
+            if p.surface == SURFACE_HOLLOW { continue }
+            things += 1
+            for lamp in s.world.dungeon.lamps {
+                let post = lamp_spot(lamp)
+                let spots: [[f32; 2]; 2] = [[metres(lamp.x), metres(lamp.y)], [post.x, post.z]]
+                for spot in spots {
+                    let dx = p.x - spot[0]
+                    let dz = p.z - spot[1]
+                    assert dx * dx + dz * dz >= 1.0
+                }
+            }
+        }
+        assert things > 200
+    }
+}
+
+test "comb: the floor's picture keeps the lamps' surroundings from glowing" {
+    let s = comb_scene(3)
+    let tiles = comb_tiles(s)
+    let none: [Light; 0] = []
+    let field = field_of(tiles.view_of(), none)
+    comb_mask(mut field, s.world.dungeon.lamps.view_of())
+    let cleared: u32 = 0
+    for j in 0..320u32 {
+        for i in 0..320u32 {
+            let at = ((j * 320 + i) * 4 + 3).to_u64()
+            let x = (i.to_f32() + 0.5) / 8.0 - 20.0
+            let z = (j.to_f32() + 0.5) / 8.0 - 20.0
+            for lamp in s.world.dungeon.lamps {
+                let dx = x - metres(lamp.x)
+                let dz = z - metres(lamp.y)
+                if dx * dx + dz * dz < 1.3 * 1.3 { assert field[at] == 0 }
+            }
+            if field[at] == 0 { cleared += 1 }
+        }
+    }
+    assert cleared > 100 && cleared < 320 * 320 / 8
+}
+
+test "comb: its own floor, a low core and no pillars" {
+    assert level_surface(LOOK_COMB) == COMB_SURFACE
+    assert !level_pillars(LOOK_COMB)
+    let core = level_core(LOOK_COMB)
+    for at in 0..core.corners().to_u64() { assert core.data[at * 9 + 1] <= 0.45 }
+}
+
+test "comb: dungeon 3 goes out under 2 MiB a picture with every find worn" {
+    let s = comb_scene(2)
+    rules.wear_most(mut s.world)
+    for i in 0..5u32 {
+        let frame = s.picture(i.to_f64() * 17.0, 1600.0, 1000.0, 2.0)
+        assert frame.len() <= 2097152
+    }
+    s.world.dungeon.finished = true
+    s.input(INPUT_NEXT, 0.0, 0.0)
+    for i in 5..10u32 {
+        let frame = s.picture(i.to_f64() * 17.0, 1600.0, 1000.0, 2.0)
+        assert frame.len() <= 2097152
+    }
+    assert s.level.sends == 2 && s.level.look == LOOK_COMB
+}
+
+test "comb: a block that stands alone is three columns of different heights" {
+    let lone: u32 = 0
+    for number in [3u32, 6, 9, 12, 15, 99] {
+        let tiles = comb_tiles(comb_scene(number))
+        let made = comb_of(number)
+        for tz in 0..40i32 {
+            for tx in 0..40i32 {
+                if !stands_alone(tiles.view_of(), tx, tz) { continue }
+                lone += 1
+                let heights: Vec<f32> = []
+                for p in made.pieces {
+                    if !is_column(p) || tile_under(p.x) != tx || tile_under(p.z) != tz { continue }
+                    for h in heights { assert std.f32.abs(h - p.sy) > 0.04 }
+                    heights.push(p.sy)
+                }
+                assert heights.len() == 3
+            }
+        }
+    }
+    assert lone > 0
+}

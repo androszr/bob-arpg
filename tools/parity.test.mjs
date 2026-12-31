@@ -193,6 +193,18 @@ test('the reader gives defaults, ignores unknown keys and reads a large seed exa
   assert.deepEqual([got.name, got.content, got.heap, got.inputs, got.expect], ['', 'crowd-1', false, [], []]);
 });
 
+test('the reader gives the finds a run starts with, and refuses what is not a list of them', () => {
+  const bare = { format: 1, seed: '1', ticks: 1, bodies: 0 };
+  const read = (more) => readRecording(JSON.stringify({ ...bare, ...more }));
+  assert.deepEqual([read({}).worn, read({}).carried], [[], []]);
+  const worn = [{ at: 0, no: 7, roll: 3 }];
+  assert.deepEqual(read({ worn }).worn, worn);
+  assert.throws(() => read({ worn: 7 }), /worn/);
+  assert.throws(() => read({ carried: [{ no: 'seven' }] }), /carried/);
+  assert.throws(() => read({ carried: [{}] }), /carried/);
+  assert.throws(() => read({ carried: Array(13).fill({ no: 2 }) }), /carried/);
+});
+
 test('the reader refuses a higher format and a number where text belongs', () => {
   assert.throws(() => readRecording('{"format":2}'), /newer format than this reader knows \(1\)/);
   assert.throws(() => readRecording('{"format":1,"seed":1,"bodies":1,"ticks":5}'), /seed/);

@@ -4,17 +4,18 @@ Written 28 December 2026. The picture and the sound are built from this file. [`
 fight document (`docs/fight.md`, not written yet when this was) decides when
 something happens and how long it lasts; this file decides how it appears inside
 that time. A number here is a starting value, turned by playing. A number marked
-`target` has not been measured. Desktop Chrome only; there is no mobile
-behaviour.
+`target` has not been measured. Desktop Chrome first, and phones by touch ("On a
+phone").
 
 ## The look in one paragraph
 
-A moving print in black ink. The ground near Bob is pale paper, and it darkens
-with distance into solid ink through pen hatching. Ants, wasps and beetles are
-black shapes with a thin paper edge and white eyes. In the middle stands Bob, a
-green pixel frog with a sword, the one coloured thing on the picture apart from
-the pink of his tongue for a blink. Light is white, there is very little glow,
-kills leave ink splashes that soon fade, and the sound is made by our own code.
+A moving print in ink. Each dungeon level has one main colour of its own, sand,
+cold blue or dark red, in its ground, walls and light. The ground near Bob is
+pale and it darkens with distance into the level's ink through pen hatching.
+Ants, wasps and beetles are black in every level, with a thin paper edge and
+white eyes. In the middle stands Bob, a green pixel frog with a sword, the one
+green thing on the picture. There is very little glow, kills leave ink splashes
+that soon fade, and the sound is made by our own code.
 Fast to read comes before pretty: where the two disagree, you must still find
 Bob, the danger and the finds.
 
@@ -64,8 +65,43 @@ the rules give him; the rules' circle is what counts.
   and 1.0 s of warning.
 - A wider window shows more at the sides. The height shown stays the same.
 
+A picture narrower than 11 m at Bob's distance, as a phone held upright, opens
+the field of view until 11 m fit from side to side. A picture at least as wide as
+high is not changed.
+
+### On a phone
+
+By touch the buttons stand in the thumbs' corners, words on dark rounded plates
+with a pale edge: Strike 84 px at the bottom right, Dash and Flare 60 px beside
+and above it (Flare dim until ready), Backpack 48 px high at the top right with
+Take and the find's name beside it, Next dungeon and Again 52 px high under the
+closing words. The stick is a pale ring 112 px across with a knob, where the left
+thumb lands. Life and tide move to the top left, in squares of 8 px, life in rows
+of 15 with the tide under them; the Flare button stands in for the diamond. No
+word on the screen names a key. The open backpack is a sheet ("The backpack's
+sheet" below), and its closing cross takes the Backpack button's work. The sound starts as the first finger lifts, which is when Chrome allows it.
+
 The camera does not pull back in the proof. That comes with bosses, later; the
 distance is one number, so it must stay a number that can change while playing.
+
+### Champions
+
+A champion (`docs/fight.md`, "Enemies") is its kind drawn 1.25 times as large,
+with a shape on its back that says what it does. Size and shape alone tell it
+from a common bug and the three from each other: ink and paper only, no colour
+and no glow. The shape rises, lunges, warns and flashes with its bug, and a
+fallen champion keeps its size and its shape while it tumbles.
+
+| Champion | On its back | How high: ant, beetle, wasp |
+|---|---|---|
+| Hard shell | a second shell, a dome 1.0 m long and 0.9 m wide with two pale bands | 0.30 m, 0.86 m, 0.10 m above its own height |
+| Quick | two long blades from the shoulders, swept back, up and apart, each with a pale upper edge | the same |
+| Bursting | a ball with eight spikes, their tips pale | the same |
+
+Where a Bursting one falls, its mark lies until it bursts: a ring at exactly
+2.0 m, a second that grows from the middle and meets it at the burst, and eight
+spikes across the outer one, so that no other ring looks like it. There is no
+filled disc, so that black bugs stay readable on it. No splash covers it.
 
 ## Staying readable in a crowd
 
@@ -80,7 +116,8 @@ ground, not brightness alone.
 5. **Ground.** Pale paper near Bob, hatched and then ink farther out.
 
 The colours are named by role. Paper, ink, hatching (ink lines on paper) and
-white (what glows) live in the one palette file, `src/web/palette.blood`. Bob's
+white (what glows) live in the one palette file, `src/web/palette.blood`, and
+with them one named set of colours for each level. Bob's
 greens (body, belly, cheeks, eyes), his pupils and his tongue come from his own
 pictures (architecture rule R14). How they must relate, worked out from the
 colour values as a contrast ratio (lighter brightness plus 0.05 over darker plus
@@ -92,17 +129,20 @@ colour values as a contrast ratio (lighter brightness plus 0.05 over darker plus
 | Bob's body green against paper, and against ink | at least 3 to 1 each |
 | A bug's ink body against the paper ground | at least 8 to 1 |
 | A bug's paper edge against ink | at least 8 to 1, so black bugs stay visible on black ground |
-| White (the bugs' eyes, lights) | the only grey above paper |
+| White (the bugs' eyes, lights) | above paper, as are a level's own small lights |
 
 Rules:
 
 - **Green is Bob's alone.** Nothing else uses it. His pink tongue, only while it
-  is out, and the three ranks of finds are the only other colours.
+  is out, the three ranks of finds and the level's one main colour are the only
+  other colours. A find drawn in ink in the backpack is the exception: it may
+  have the quiet colours of what it is made of, leather, steel, bone and straw
+  (the `MATTER_*` set in `src/web/palette.blood`), never green.
 - **An enemy about to strike** shows it by shape and by light, never by colour
   alone: it takes its warning pose, its paper edge widens and flashes white, and
   a mark appears on the ground (a ring, or a wedge along a charge).
-- **A find's rank is told by colour, by shape and by word.** Finds are the only
-  other colour in the world, three of them, never green, and never the only sign:
+- **A find's rank is told by colour, by shape and by word.** Finds have three
+  colours of their own, never green, and never the only sign:
   without colour the three still differ. The names and contents are the fight
   document's.
 
@@ -120,14 +160,53 @@ Rules:
   colours are set in `src/web/palette.blood`; `web/page.css` mirrors them.
   A name shows when Bob is within 6 m, for no more than two finds; the one E
   would take is always one of them, with a framed E before it.
-- **The backpack panel** stands at the left, a dark plate with pale words, at
-  most 36 in 100 of the picture's width, so that the fight and Bob stay in view.
-  A row has the rank's bar and mark, the name, the rank word, the place and what
-  it does; the chosen row is framed. Its rows and Drop buttons take no focus.
+- **The backpack panel** stands at the right, a dark plate with pale words, 400
+  by 616 units of one scale: at most 36 in 100 of the picture's width, never
+  scrolling. His picture and every filled slot lie on pale paper, because dark
+  finds would vanish on a dark plate; empty slots are dark with a broken line.
+  A filled slot has a frame in the rank's colour and the rank's mark in the
+  corner, and the rank's word stands in the details, so the three ranks are told
+  apart without colour. Nothing in it takes focus. The chosen filled slot has a
+  dark square with an X in its top left corner, 17 units and never under 14 px,
+  which drops; a click anywhere else on the slot wears. By touch, as in the
+  sheet, it is hidden.
+- **The frames** say the rank by shape: Pebble one line 2.6 units wide; Shell
+  the same and a second line 0.7 wide, 1 inside it; Pearl both lines and pointed
+  corners 9 long at the three corners without the mark (7 where a slot of the
+  sheet is 44 high). Every find has its rank's frame, drawn or not. They lie
+  inside the slot; the rings of the chosen slot and of a question stay outside.
+- **The backpack's sheet** (by touch, or a window under 760 wide or 480 high)
+  is the same dark plate with the same pictures, without words under them: at
+  the bottom upright, about 430 px high; at the right on its side, 52 in 100 of
+  the width. Places 5 across and 2 down, slots 6 and 2; upright the slots are 50
+  px or more, on its side every slot and button 44 px or more. Wear is pale and
+  takes two thirds, Drop a third. A 44 px cross closes it, on the top edge
+  upright, inside at the top right on its side. Nothing scrolls.
+- **The pictures** of the finds and of dressed Bob come from one source
+  (`src/web/pictures.blood`), made from the drawings Bob is made of: swords from
+  their rows with a grip, leaning 36 degrees; armor, gloves, shoes, helmets and
+  belts from the pieces he wears (one glove and one shoe of the pair, large;
+  armor and belts stretched upward); charms, necklaces and rings from small
+  drawings of our own (`small_rows` in `src/web/gear.blood`). Each part has an
+  ink edge, since paper on paper vanishes. The four charms differ in the panel
+  only; on Bob a charm stays one framed stone. Rings show in the panel only.
+- **Finds drawn in ink** ("Forged and inked", chosen on 30 December 2026). In
+  the slots a find is no longer drawn in Bob's pixels but as the thing itself:
+  shaped, lit and then drawn in ink, on pale paper that darkens to the edge,
+  whole in its slot with 9 in 100 free on each side. Ten are so: Whetstone, Reed
+  Wraps, Reed Cord, Snail Brow, Beetle Back, Snap Belt, Spark Ring, Twin Cut,
+  Heron Brow and Ink Wake. The other twenty, and the faint pictures in empty
+  worn slots, keep the old drawings until the next card. Stones, shells, feathers
+  and claws are in the rank's colour. The ink: an outline 0.018 of the side
+  wide, a line where depth jumps or the material changes, brightness pressed to
+  steps and slanted pen lines in the dark. The game makes each picture itself,
+  256 by 256, on the processor (`src/web/forge.blood`, `items.blood`,
+  `solids.blood`), a slice after each picture of play: a quarter of the gap, 2 to
+  4 ms, 8 ms with the backpack open. Until one is ready, the old one stands.
 - **Ink splashes fade** out within 4 s, so the ground around Bob stays pale.
 - **Above 100 enemies on the picture,** effects thin out first, in the
   architecture's order: marks and sparks (splashes included), then small lights,
-  then glow, then the lamp's shadow. Enemies, warnings, finds and Bob never give
+  then glow, then the level's shadow. Enemies, warnings, finds and Bob never give
   way.
 
 **Bob's legs in a crowd.** Chosen from the three ways: a pale ring of ground
@@ -154,31 +233,40 @@ without this. Walls still sink before him, to keep the ground there readable.
 
 - **Light becomes paper, hatching or solid ink.** Full light is bare paper, less
   light is pen lines, then crossed lines, then ink.
-- **One white lamp stays near Bob,** above and slightly to one side, and casts
-  real shadows, which are hatched like any other dark.
+- **One light from the side,** a fixed way in each level, casts real shadows,
+  hatched like any other dark. A white lamp near Bob shades him and the bugs.
+- **Bugs' cast shadows fade as a crowd gathers near Bob:** whole with up to 8
+  bugs within 6 m of him, then weaker, and from 30 bugs on only 0.15 of their
+  weight, so that a crowd does not darken the floor it stands on.
+- **The floor near Bob never goes near black,** in shadow, at a wall's foot or
+  under the pen: within 6 m of him it stands at least 3 to 1 against ink, so a
+  warning's ring or wedge shows on it (fading out by 8 m).
+- **While the Mac asks for calm,** no lamp flickers and no specks float.
 - **Dark spots** lie under bodies, and under a wasp in the air, so you see where
   it is over the ground.
-- **A fade to ink by distance** takes the place of mist.
+- **A fade to the level's darkest ink** by distance.
 - **Kills are ink splashes** on the ground.
-- **Small white lights** (cast by sparks of a heavy hit and by finds) are at
-  most 16.
+- **Small lights** have the level's colour: lit lamps, and what a level itself
+  has. Those that never move are worked out once, when the dungeon starts.
 - **Very little glow,** only above paper, worked out at half and quarter size.
 - **Hatching is fixed to the ground and to the bodies,** never to the window, so
   it does not flicker when the picture moves. A calmer setting is planned for
   tired eyes: less contrast between ink and paper, wider and softer lines.
-- **No wet stone and no coloured light.**
+- **One main colour for each level, never green.** Its ground, walls and light
+  share it, so no level is many-coloured. This replaced the grey world on 30
+  December 2026, by the person's choice.
 
 **How Bob's colour reaches the screen.** The final pass reads three amounts, one
-each for red, green and blue. The world writes the same number three times, so it
-is drawn in greys; in the world only the inside and mark of a find on the ground
-write the colour of its rank. Bob, his tongue and what he wears write, for each
+each for red, green and blue. A level writes the amounts that give its colours;
+the arena, the bugs and the marks write the same number three times. A find's
+inside and mark write the colour of its rank. Bob, his tongue and what he wears write, for each
 channel, the amount that gives their own colour (worn pieces in ink, two greys,
 steel, and their find's rank colour): from 0 (ink) to 1 (paper), and from 1 to 2 for the
 part above paper, which the final pass mixes toward white. Two of his colours
 need that part: the green of his eyes (0.93 against paper's 0.88) and the red of
 his tongue (0.91). So that they do not glow, the glow's first pass keeps only what
-the smallest of the three channels has above 1. The world's glow is grey, so it
-passes whole. Each colour of Bob's has at least one channel at or below paper, so
+the smallest of the three channels has above 1. The world's grey glow passes
+whole. A level says its glow in the fourth number of a pixel. Each colour of Bob's has at least one channel at or below paper, so
 none glows. This needs no drawing target of its own and keeps smooth edges.
 
 ## What each part costs
@@ -186,24 +274,66 @@ none glows. This needs no drawing target of its own and keeps smooth edges.
 The graphics chip has 6.5 ms for one picture (`architecture.md`, "The game loop
 and the time budget"). This divides it. Step 03 drew bodies, ground, one light,
 glow and the final picture together and finished 170 to 381 whole pictures a
-second at 3,200 by 2,000 pixels, but the chip's own time was not read, so every
-number below is a target.
+second at 3,200 by 2,000 pixels. The time of a whole picture is measured (below);
+the share of each part is not, so every number in this table is a target.
 
 `First to go` is the order of cutting when it gets slow: 1 goes first.
 
 | Part | Milliseconds | How known | First to go |
 |---|---|---|---|
 | Bodies, Bob's outline through them included | 2.2 | target, measured in step 10; drawn by step 03, time not read | never: enemies and Bob do not give way |
-| Ground | 0.6 | target, measured in step 10; drawn by step 03, time not read | 7: no hatching on the far ground |
-| Lamp shadow | 1.0 | target, measured in step 10 | 4: dark spots only |
-| Small lights | 0.5 | target, measured in step 10 | 2: fewer of the 16 |
-| Mist (the fade to ink) | 0.1 | target, measured in step 10 | 5: a plain fade with no hatching in it |
+| Walls and floor of a level | 1.0 | target; whole pictures measured, hidden (`context.md`) | 7: no hatching on the far ground |
+| Level shadow | 1.0 | target; whole pictures measured, hidden | 4: bugs get dark spots only, then the shadow is half as wide |
+| Small lights | 0.1 | target; those that never move are worked out once | never |
+| Mist and floating specks | 0.1 | target | 1, with the marks |
+| Drawn edges | 0.2 | target | 5 |
 | Marks and sparks | 0.5 | target, measured in step 10 | 1: fewer marks |
 | Glow | 0.4 | target, measured in step 10; drawn by step 03, time not read | 3: off |
 | Final colours (paper, hatching and ink, smooth edges) | 0.5 | target, measured in step 10; drawn by step 03, time not read | never |
 | On-picture text | 0.2 | target, measured in step 10 | 6: damage numbers off, find names stay |
 
-The sum is 6.0 ms, which leaves 0.5 ms spare.
+The sum is 6.2 ms, which leaves 0.3 ms spare.
+
+### Measured: the room left
+
+`node tools/chip-time.mjs`, 31 December 2026, commit `580c1d7`, Apple M5 Max,
+mains power, 3,200 by 2,000 pixels, hidden, load 20 at the start and 32 at the
+end (other programs busy). One picture of the whole game, the middle of three
+runs:
+
+| Scene | Bugs in view | Milliseconds a picture |
+|---|---|---|
+| Arena | 275 | 0.95 |
+| Old Cellars | 202 | 5.06 |
+| Drowned Roots | 202 | 5.10 |
+| Burning Comb, the chip busy (quietest tenth 3.38) | 202 | 4.08 |
+
+The glow's cost does not show: the Roots without it took 5.16 ms (the chip busy,
+quietest tenth 4.89), no less than with it. Beside the slowest look 1.4 ms of the
+6.5 are left, but the chip was busy with other work in part of the run, so what
+fits is not settled. The finds on the floor need 0.2 ms, the first three monsters
+0.1 more and the other three 0.1 more.
+
+| What | Fits |
+|---|---|
+| Finds on the floor | not settled |
+| New monsters, first three | not settled |
+| New monsters, other three | not settled |
+
+The monsters' figures are sketch figures, without shots and rings. Each later
+card that draws more runs `node tools/chip-time.mjs` again, on a quiet Mac, and
+writes its answer here. The chip's own clock is not used: on this Mac it counts
+overlapping work.
+
+Bob's green outline draws him nine times more. Run again with it on 31 December
+2026 (same Mac, the chip busy with other work for most of the run, load 8 to 13
+at the end): arena 1.40, Cellars 3.57, Roots 7.08 and Comb 1.79 ms a picture.
+Under such a load the figures say nothing about the outline, and what fits stays
+not settled. By turns with `7d4f8cd`, the version just before it, three times
+each in the full great hall, hidden (`node tools/check-dungeon.mjs smooth`), the
+two could not be told apart: pictures finished a second in the Roots 224, 195
+and 103 before and 244, 118 and 104 with it, in the Comb 315, 274 and 118 before
+and 301, 130 and 147 with it. Both missed the 99% within 18 ms in some runs.
 
 ## Bodies and places
 
@@ -236,8 +366,8 @@ Places and things:
 
 | Thing | Silhouette | Parts | Triangles at most |
 |---|---|---|---|
-| Stone | a low cluster of rough lumps | 3 | 200 |
-| Wall | a row of rough blocks 1.4 m high, a little lower than Bob, with an ink gap between them | 1 block, repeated | 60 a block |
+| Stone | a low cluster of rough lumps (the arena's posts). In the Old Cellars, a tile of wall that stands alone is a round pillar on two square foot stones with two more on top; about one in three is broken off low and narrows. In the Drowned Roots it is three pointed stones, the tallest 1.7 m, standing in the rock. In the Burning Comb it is three wax columns of different heights, 0.7 to 1.6 m, which cover the low dark block under them; the block shows only in the thin gaps between them | 1 pillar of 5 to 7 pieces | about 250 a pillar |
+| Wall | a row of rough blocks 1.4 m high, a little lower than Bob, with an ink gap between them. In the Old Cellars: three rows of separate laid stones over a lower core, worn cap stones on top (one in ten missing, some fallen), dark cloth banners with two pale stripes on long walls, and barrels, jars, rubble and candles along the foot, which Bob walks through; the floor is uneven cracked flagstones with dirt by the walls and barred window light away from him. In the Drowned Roots: rounded rock that rises in ledges to about 1.6 m, with no straight line, drawn from a picture of heights worked out once for a dungeon (8 spots a metre); roots as thick as an arm over the ledges and out on the floor, and mushrooms (most glow and light the floor), reeds and pebbles at the foot, which Bob walks through; the floor is packed mud with fine height lines and still pools along some walls. Water is at most 0.2 strong within 2.5 m of Bob, so he never stands dark on dark, and a low mist lies only from 3.6 m away, never over a bug (both stand still when the Mac asks for calm). Feet may dip into rock: it slopes up to 0.6 m out at floor height. In the Burning Comb: six-sided wax columns of 0.37 m radius on one grid, 0.65 to about 2 m high in steps of 0.13 m, rising away from the floor, over a low dark core; a column stands where its middle is 0.15 m inside a wall, so its corner is at most 0.18 m out. Within 1.1 m of the floor 42% are open cells, some with eggs and 16% glowing and lighting the floor, and thin spikes stand on some; eggs, wax run down the wall and small stumps lie at the foot, which Bob walks through. The floor is worn comb, pale and nearly plain where one walks; within 0.9 m of a wall some cells are dark or glow and thin cracks (0.03 m) burn, never within 1.0 m of a lamp, the start or the finish, and never in a ring or a long straight line, which are the warnings' shapes. Within 2.5 m of Bob that glow falls to a third; the cells' pulse and the embers stop when the Mac asks for calm. Picture only: nothing hot hurts | 1 block, repeated; the Cellars about 2,300 pieces of 6 shapes; the Roots about 3,000 to 4,000 pieces of 4 shapes; the Comb about 3,600 pieces of 4 shapes | 60 a block; a barrel or jar about 110 |
 | Lamp (the place to stand up again) | a bent post with a hanging white light | 4 | 200 |
 | Finds | the three outlines in the table above | 2 | 40 |
 
@@ -287,7 +417,7 @@ everything else run over him. His greens stay clear: shading, hatch lines includ
 green below 0.75 of its own luminance (the brightness the contrast ratios
 measure), and hatching lines do not cross his eyes. At that floor his body green
 still stands 3.2 to 1 against ink and 4.8 to 1 against paper. The
-bugs' lines are as thick as his outline, about a third of one of his pixels.
+bugs' lines are as thick as his ink outline, about a third of one of his pixels.
 
 Built so: he turns at most 45 degrees toward where he goes, changes side only
 when at least a fifth of his way leads up or down the picture, and leans back
@@ -298,21 +428,22 @@ and never more than 57 degrees, so that he is round in about a tenth of a second
 at rest, and otherwise in his hand: trailing past his side while he moves, and
 in an attack's movement, from which it swings back to where the next movement
 wants it. From behind it stays over his shoulder. It is one sword, so it goes
-from each place to the next without a jump. In the hand it is a blade of its own, with the green edge on all four
-sides and two thin streaks behind it (no streaks when the Mac asks for less
+from each place to the next without a jump. In the hand it is a blade of its own, with his green outline round it
+and two thin streaks behind it (no streaks when the Mac asks for less
 motion). Its length is the sword's own, 1.35 to 2.1 m, and it ends within 2.4 m
 of him, within 3.1 m for Long Reed; the arc on the ground, not the blade, tells
 the reach.
 
 ### What he wears
 
-Each find he puts on shows on him at once, in the game and beside the open
-backpack, standing, running, dashing and striking. His body is always bare Bob.
-The swords are our own drawings in his grid (`src/web/gear.blood`); armor, gloves,
-shoes and the charm are things of their own laid over him
+Each find he puts on shows on him at once, in the game and on his picture in the
+backpack's panel, standing, running, dashing and striking. His body is always bare Bob.
+The swords are our own drawings in his grid (`src/web/gear.blood`); helmet, armor,
+necklace, belt, gloves, shoes and the charm are things of their own laid over him
 (`src/web/wear.blood`), so that they stand out from him and lean, squash, fold and
 turn with him. They are paper, ink, two greys (0.30 and 0.62) and the colour of
-the find's rank, never green.
+the find's rank, never green. Rings do not show on him: one would be smaller than
+a single pixel of his and would lie under most gloves. They show in their slots.
 
 | Place | What is seen |
 |---|---|
@@ -326,26 +457,50 @@ the find's rank, never green.
 | Reed Cord | a sole wider than his foot and one strap over it |
 | Spring Leg | a coloured boot top, a pale coil, a dark sole |
 | Ink Wake | a dark boot with a pale top and a coloured toe that sticks out |
+| Acorn Cap | a cap with its stem, two dark spots and a coloured band on the brim |
+| Snail Brow | a dark brow with cheek guards beside his eyes and the coloured shell on top |
+| Heron Brow | a pale brim and a crest of three feathers, the middle one coloured |
+| Fly String | four pale beads and a coloured one between them |
+| Rain Beads | two pale beads, two coloured drops and a pale one hanging between |
+| Still Pond | a bare dark cord and one large coloured stone |
+| Root Belt | a plain pale band with a stripe and one coloured loose end |
+| Snap Belt | a dark band with two coloured clasps |
+| Breakwater | a wide pale band with waves and a coloured clasp |
 | Charm | a framed stone in the rank's colour, about one and a half of his pixels, low on his chest in front of any armor, with no cord; the same for all four, from the front only |
+
+A helmet stays above his eyes; the ink under it ends at line 4.8, so that it
+never lies on their white. From behind a helmet is the same outline without marks
+or rank colour, a belt is its band alone and a necklace is not seen. Under a worn
+belt Old Hide has no belt of its own. Bare or over Old Hide a belt goes right
+round him. Over Ebb Mail and Beetle Back it is shorter and thinner and lies on
+the armor alone, on the foot of the shirt or on the rim, so that it takes none of
+his green.
 
 **How a piece is drawn.** A piece is a box that stands at least 0.08 m in front
 of his body and reaches past his outline. It has a line of ink round it, a third
 of one of his pixels wide and half a pixel below, which reads as its shadow; small
 marks on it have none. Its front and sides take the same light and pen lines as
-his green, and in shade it is half as bright. His green edge goes round body and
-pieces together, outside their ink and thinner beside a piece, so it never runs
-across what he wears: it goes round each piece as the camera sees it, its top and
-underside with it. That holds seen head on. When he turns, a side of a piece can
-reach past the edge, and a thin green strip of it can lie across that side, as
-happens with a side of his own body. From behind, the sword over his shoulder lies over whatever
-he wears under it, armor or glove, and its green edge comes forward with it.
+his green, and in shade it is half as bright. His green outline is his own
+drawing, stepped 0.03 m eight ways across the picture behind a mask of himself,
+so that it goes round body, pieces and sword at rest as the camera sees them, at
+any turn, and never runs across him. Both lie nearer to the eye than anything in
+the world, so it shows through bugs and walls. Gaps narrower than 0.06 m, as
+between Twin Cut's blades, fill with green. From behind, the sword over his
+shoulder still lies over whatever he wears under it, armor, glove, helmet or
+belt. A flat green edge remains only as the shape he leaves behind in a dash.
 
-**Limits**, held by `src/web/wear_tests.blood` in every outfit: nothing is above
-line 8 of his picture and green stays under his pupils; nothing reaches below his
-feet; at most three inked shapes a side for each find, besides its one coloured
-mark; green worth at least 8 of his pixels stays uncovered below his eyes, ink
-counting as covering; body and edge together are at most 11,016 corners from the
-front and 11,376 from behind. To pay for the shapes, the sides between two pixels
+**Limits**, held by `src/web/wear_tests.blood`: nothing but a helmet is above
+line 8 of his picture and green stays under his pupils; a helmet lies between
+lines 0.2 and 4.8 (from behind, one line lower), but for Snail Brow's guards,
+which stay outside column 1.5 and whose ink ends by line 8; nothing reaches below his feet; a necklace ends by
+line 10.1 and a belt's clasps lie beside the middle, clear of the charm; at most
+three inked shapes a side for each find, besides its one coloured mark; green
+worth at least 8 of his pixels stays uncovered below his eyes, ink counting as
+covering; body and the shape behind a dash together are at most 11,016 corners from the front and
+11,376 from behind. Measured on 30 December 2026, the dearest outfit with all the
+drawn places filled (the sword, drawn apart, left out) has 5,574 corners from the
+front and 4,968 from behind; bare Bob has more, 5,808 and 5,604, so the limits
+did not rise. To pay for the shapes, the sides between two pixels
 of his body of one depth are not drawn, nor the ink behind a pixel with
 neighbours on every side.
 
@@ -356,23 +511,24 @@ His own meshes are made again when what he wears changes, and only then.
 attack movements, is pushed by the change of his speed, not by his speed: a
 start leaves the parts behind, a stop or a landing carries them on, and a turn
 or a squash in a strike or a spin pushes them too. A part is held at its top line
-and loose toward its lower one; ink, small marks and his green edge at a height
-take the same share, so no line stays behind.
+and loose toward its lower one; ink and small marks at a height take the same
+share, as does the shape behind a dash, and the green outline is his own drawing,
+so no line stays behind.
 
 | Part | Share of the swing at its lowest line |
 |---|---|
-| The charm's stone, Reed Wraps' loose end, Ebb Mail's hem tabs | 1 |
-| Old Hide's flaps (the closed back from behind), Wasp Hands' sting, Reed Cord's strap and its ends | 0.7 |
-| Beetle Back's shoulder plates and wing cases, Spring Leg's boot top, Stone Fists, Ink Wake's toe | 0.4 |
-| Belts, the breastplate and its scale, Old Hide's shoulder pads, Ebb Mail's shirt and sleeves, bands round a wrist, Wasp Hands' cuff and hand, soles | 0 |
+| The charm's stone, Reed Wraps' loose end, Ebb Mail's hem tabs, Root Belt's loose end | 1 |
+| Old Hide's flaps (the closed back from behind), Wasp Hands' sting, Reed Cord's strap and its ends, Rain Beads' drops, Still Pond's stone | 0.7 |
+| Beetle Back's shoulder plates and wing cases, Spring Leg's boot top, Stone Fists, Ink Wake's toe, Heron Brow's feathers (held at their feet) | 0.4 |
+| Belt bands and clasps, helmets but the feathers, Fly String, the breastplate and its scale, Old Hide's shoulder pads, Ebb Mail's shirt and sleeves, bands round a wrist, Wasp Hands' cuff and hand, soles | 0 |
 
 Nothing of his own body, face, legs or sword trails, and soles stay on the
 ground. The swing is at most 0.1 m, two thirds of one of his pixels, comes to
 rest (under 0.005 m) within 30 ticks of the last push and crosses the middle at
 most twice; running straight it keeps only a little of the hop. Height pushes
 less than movement along the ground, so that a run does not wobble. A fall, a
-new run, a jump of more than a metre in a tick and the open backpack start it
-anew at rest; a pause after a blow holds it. With less motion asked for the
+new run and a jump of more than a metre in a tick start it anew at rest; a pause
+after a blow and the open backpack hold it. With less motion asked for the
 parts stay with him.
 
 **How it moves him.** Shoes and armor change how he moves (`Gait` in
@@ -401,7 +557,10 @@ before it has landed, Whetstone or Stone Fists carry his turn, squash and blade
 Wraps or Wasp Hands his hand leads from tick 8 to where a next swing may begin.
 
 While the backpack is open the camera looks straight at him, without its lead,
-so that he stands clear of the list whichever way he ran, and his eyes are open.
+so that he stands clear of the panel whichever way he ran; he keeps the pose he
+was in, and his eyes are open. Under the backpack's sheet the picture moves by
+half the covered part, so that he is in the middle of what is left; the camera
+stays, and closing jumps nowhere.
 
 Nothing to approve: nothing is bought or downloaded.
 
@@ -529,6 +688,8 @@ never draw from the rules' chance numbers, so replays stay the same.
 | Hit | only the struck body flashes, from ink to paper; 2 sparks | hit | 40 flashes and 80 sparks in a picture |
 | Heavy hit | the flash, 6 sparks, a number, a short hold | heavy hit | 12 numbers at once; 1 hold of 0.05 s in any 0.25 s |
 | Kill | an ink splash and flying bits | kill | 150 splashes alive, each gone within 4 s |
+| Champion's fall | a splash of 0.9 as well | kill | among the 150 splashes |
+| Burst | 12 sparks, a splash of 1.1 and a shake as for a dash | the kill's splat, lower, ahead of the other bugs' sounds | among the sparks, splashes and voices above |
 | Many kills at once (5 or more in a tick) | one larger splash and shake, with a short hold | kill, lower and louder | 1 hold of 0.05 s in any 0.25 s |
 | Enemy warns | warning pose, edge flash and ground mark | a short click | 3 warning sounds within 0.5 s; every mark is shown |
 | Dash | trailing shapes of Bob and a thump of ink on landing | dash | 3 trailing shapes |
@@ -538,6 +699,19 @@ never draw from the rules' chance numbers, so replays stay the same.
 | Drop by rank | the find's outline, light column and ground mark | one note, two notes or three notes | 6 finds on the ground, each with its column |
 | Pick-up | his pink tongue snatches the find | pick-up | 1 tongue out, 0.15 s |
 | Stand up | the lamp brightens and Bob hops up | rising croak | 1 at a time |
+
+Starting values of the number and the flare's flash:
+
+- A heavy hit's number shows for 0.6 s: pale digits with a dark edge, 20 pixels
+  tall and bold, full for the first half and then fading. It starts 0.9 m above
+  the struck place and moves 0.5 m away from Bob. One that would start on
+  his body stands beside where he was at the hit; a wide swing, his weapon or a
+  step over the spot can still bring him under a number.
+- The white flash is a disc on the ground, 2 m from Bob each way, a little past
+  paper white, for 0.12 s. It lies under the bugs and every warning.
+- With the Mac's setting for less motion the flash lasts half as long and the
+  numbers stand still.
+- With the backpack open neither shows.
 
 Ceilings for every effect together:
 
@@ -584,6 +758,16 @@ Limits: at most 24 voices at once. The same sound plays at most 4 times within
 not from the rules' chance. When voices run out, hero sounds come first, then
 warnings, then finds, then enemies, then the background.
 
+Starting values, the loudness as a part of full scale (the other sounds are
+between 0.3 and 0.55):
+
+- The warning click: 0.03 s, falling from 2,400 to 1,700 a second, loudness 0.4.
+  At most 3 within 0.5 s, and it takes none of the 16 voices of the enemies.
+- The hum: 4 s, looped without a join, loudness 0.05. It comes up over 2 s from
+  the first press, keeps one of the 24 voices and is silenced by the sound key
+  and a hidden tab.
+- The drip: 0.18 s, rising, loudness 0.07, every 6 to 14 s.
+
 ## From source to game
 
 | Part | Made by | Where it will live | Origin and licence |
@@ -593,7 +777,11 @@ warnings, then finds, then enemies, then the background.
 | Sword and tongue | our own code | `src/web/bob.blood` | our own, in his grid |
 | Ant, wasp, beetle | our own code | `src/web/shapes.blood` | our own |
 | Stone, wall, lamp | our own code | `src/web/shapes.blood` | our own |
+| The Old Cellars' walls, pillars, banners, barrels, jars, rubble, candles and floor | our own code | `src/web/cellars.blood`, `src/web/pieces.blood`, `src/web/level_shaders.blood` | our own |
+| The Drowned Roots' rock, pointed stones, roots, mushrooms, reeds, pebbles, mud, water and mist | our own code | `src/web/roots.blood`, `src/web/pieces.blood`, `src/web/level_shaders.blood` | our own |
+| The Burning Comb's columns, cells, spikes, eggs, wax, stumps, lights and floor | our own code | `src/web/comb.blood`, `src/web/pieces.blood`, `src/web/level_shaders.blood` | our own |
 | Finds | our own code | `src/web/shapes.blood` | our own |
+| The inked pictures of finds | our own code: the game makes them as it plays | `src/web/items.blood`, `src/web/solids.blood`, `src/web/forge.blood` | our own |
 | Ground, hatching, paper and ink | our own code | `src/web/shaders.blood`, `src/web/palette.blood` | our own |
 | Shadows, lights and glow | our own code | `src/web/shaders.blood` | our own |
 | Movement | our own code | `src/web/` | our own |
@@ -617,7 +805,8 @@ game.
 | Rule | Check without looking | Step that adds it |
 |---|---|---|
 | Order of brightness and the contrast relations | work the ratios out from the palette and Bob's colours | 07 |
-| Nothing but Bob is green | every palette value is grey but the three ranks, none with a hue from 60 to 190 degrees; only Bob's own file holds a green | 07 |
+| Nothing but Bob is green | every palette value is grey but the three ranks, the levels' sets and what finds are made of (`MATTER_*`, `ITEM_INK`); none has a hue from 60 to 190 degrees, and a level's colours lie within 30 degrees of its main one; only Bob's own file holds a green; `bash tools/test.sh` finds no green spot in any made picture | 07 |
+| Each level reads | for each level's set the floor stands at least 8 to 1 against ink, a wall's side is darker than its top and the top no lighter than the floor; `node tools/check-dungeon.mjs looks` measures the floor in Chrome against Bob, the ranks and ink | levels |
 | Bob's back exists and the right side is shown (weak spot: his back) | for each running direction, ask which side is drawn; standing gives the face | 08 |
 | Less of a sticker (weak spot) | Bob goes through the same light, shadow and outline passes; his darkest shaded green still meets the contrast relation | 08 |
 | Bob's legs stay readable (weak spot) | draw a frozen picture with 100 bugs around him and count the share of his outline still visible: at least 95% | 09 |
@@ -625,14 +814,18 @@ game.
 | Limits on marks, voices, numbers, holds and shake | run a crowd through the picture code and read the counts | 10 |
 | Effects stay out of the rules | a replay gives the same fingerprints with effects on and off | 10 |
 | Pictures a second | step 03's measuring tool at 100 and at 300 enemies, at least 60, aim 120 | 10 |
-| Time on the graphics chip | read the chip's time for each part against the cost table | 10 |
+| Time on the graphics chip | `node tools/chip-time.mjs`, by hand and hidden: one picture drawn 1, 2, 4 and 8 times, the slope of the line | 10 |
+| Finds drawn in ink, in the frame of their rank | `node tools/check-bag.mjs items` and `node tools/check-touch.mjs items`, with pictures in `build/bag-check/` and `build/touch-check/` | inked items |
 | His feet do not slide, each press shows in the next picture, and nothing jumps | `node tools/check-steps.mjs feet`, `quick`, `flow`, `stand`, `replay` and `wall` press the real buttons and keys, measure his feet and save picture strips | added later |
 | He blinks in everything he does, clearly at the game's own distance, and his eyes are shut while he is down | `node tools/check-steps.mjs blink` counts the blinks, measures the pale of his eyes open and shut in each movement and saves pictures | added later |
+| His green outline goes all the way round him in every direction, and shows through bugs and walls | `node tools/check-steps.mjs edge` runs him standing and eight ways, bare and dressed, with the sword at rest and in his hand, and measures the outer contour without outline (at most 1%), outline pixels more than 5 px from him (none) and the outline still green with bugs or a wall in front (at least 90%) | added later |
 | Every movement shows, at once, at random and never twice in a row | `node tools/check-moves.mjs show`, `keys`, `cut`, `fight` and `replay` press the real buttons and keys, count what showed and save pictures | added later |
+| Champions told by shape, and the mark of a burst | `node tools/check-champions.mjs look` and `burst`: the common bug and the three champions of each kind on one sheet, each two of a kind differing in at least 8 in 100 of their squares' pixels; the outer ring read at 24 places in every picture of the mark | champions |
 | Finds readable without colour (weak spot) | each rank has its own outline, column height, ground mark and mark before the words | 11 |
-| What he wears | `node tools/check-gear.mjs looks`, `compare`, `swap`, `open` and `replay`: each find alone and four outfits in every pose, a sheet of each in `build/gear-check/`; any two finds of a place differ in at least 60 of his pixels, in colour and grey | gear |
+| What he wears | `node tools/check-gear.mjs looks`, `compare`, `swap`, `open` and `replay`: each find alone, four outfits and two of ten in every pose, a sheet of each in `build/gear-check/`; any two finds of a place differ in at least 60 of his pixels, in colour and grey | gear |
 | What he wears is felt | `node tools/check-gear.mjs move` and `press`: in bare, each sword, armor, gloves and shoes and four outfits, the hop, brake and dash heights stand in the order of the tables, his feet keep their spot, nothing jumps, the swings are the sword's and each press shows in its first picture | felt |
 | The ranks' colours | three in the palette, contrast at least 3 to paper and to ink, hues at least 45 degrees apart; `node tools/check-loot.mjs ranks` sees them in Chrome and saves a picture with and without colour | finds |
+| A heavy hit's number, the warning click, the hum and the flare's flash | `node tools/check-feel.mjs effects` counts the numbers, the clicks in any half second, the hum before and after the first press and the sound key, and the white pixels of a flare in the arena and on the floors of the three looks, with pictures in `build/feel-effects/` | added later |
 | Nothing near Bob is hidden by a wall | `node tools/check-walls.mjs` draws the same moment with and without walls and counts what they hide of Bob, of bugs beside him and of charge warnings | added later |
 
 Only an eye can judge these, in step 10 and again in step 15: whether you find
@@ -671,6 +864,9 @@ Decisions made without the person, each cheap to change:
   light columns stay white.
 - Splashes fade within 4 s; shake at most 0.2 m; a hold at most once in 0.25 s.
 - The cost shares, all targets.
+- Inked finds: made in Blood on the processor, not on the graphics chip, at 256
+  by 256; every find has its rank's frame; empty worn slots keep the old faint
+  pictures for now.
 - Move lengths, where the sketch gave none.
 - Sound is our own code, not Blood's `audio` package.
 - The first-run words stand low in the middle, 110 px up, light on a dark plate

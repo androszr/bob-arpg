@@ -19,6 +19,9 @@ pub const MOST_CARRIED: u64 = 12
 pub const BAG_WEAR: u32 = 1
 pub const BAG_DROP: u32 = 2
 pub const BAG_DROP_WORN: u32 = 3
+/// Wear the carried ring at Order.slot in the first or the second ring place.
+pub const BAG_WEAR_RING: u32 = 4
+pub const BAG_WEAR_RING_TWO: u32 = 5
 
 pub const ECHO_AFTER: u32 = 30
 pub const ECHO_PERCENT: i32 = -50
@@ -38,6 +41,18 @@ pub const INK_WAIT: u32 = 20
 pub const REED_REACH: i32 = 4659
 /// 120 degrees wide.
 pub const REED_COS: i32 = 512
+// What the finds of set 3 do (docs/fight.md, "Finds").
+pub const SNAIL_WAIT: u32 = 30
+pub const HERON_EVERY: u32 = 5
+pub const FLY_REACH: i32 = 4608
+pub const CALM_WAIT: u32 = 1200
+pub const SNAP_LESS: u32 = 3
+pub const SNAP_LEAST: u32 = 18
+pub const BREAK_PUSH: i32 = 716
+pub const BREAK_STAGGER: u32 = 10
+pub const DEW_EVERY: u32 = 5
+pub const SPLINTER_REACH: i32 = 3072
+pub const SPLINTER_DAMAGE: i32 = 8
 
 /// A find that is worn; `no` 0 is an empty place.
 @derive(Copy)
@@ -118,6 +133,10 @@ pub struct Loot {
     pub passed: Vec<u32>
     /// The dash before was made ready by Spring Leg.
     pub sprung: bool
+    /// Blows that would have landed with Heron Brow worn.
+    pub blows: u32
+    /// Ticks until Still Pond readies the flare again.
+    pub calm_wait: u32
 }
 
 /// No finds: loot is off until loot_on.
@@ -130,7 +149,7 @@ pub fn Loot.new(seed: u64) -> Loot {
     Loot {
         on: false, every: false, gear: 0, rng: stream(seed, 3), worn: move worn, bags: false, bag: [], ground: [], next_serial: 1, falls: 0,
         drops: 0, moved: false, high: false, wanted: 0, taking: 0, lays: false, sweeps: 0, round: false, echo_left: 0,
-        echo_reach: 0, wakes: [], drawing: 0, marked: [], passed: [], sprung: false, blade: 0,
+        echo_reach: 0, wakes: [], drawing: 0, marked: [], passed: [], sprung: false, blade: 0, blows: 0, calm_wait: 0,
     }
 }
 
@@ -161,15 +180,48 @@ priv fn empty_places(mut loot: Loot, count: u64) {
     loot.worn = move worn
 }
 
+/// The place of a find in a set of places.
+pub fn place_for(gear: u32, no: u32) -> u64 {
+    if gear == 0 { return find_place(no) }
+    gear_place(no)
+}
+
 /// The one way from a find to its place in this run.
 pub fn place_in(loot: Loot, no: u32) -> u64 {
-    if loot.gear == 0 { return find_place(no) }
-    gear_place(no)
+    place_for(loot.gear, no)
+}
+
+/// Whether this find is one of the rings, which have two places.
+pub fn is_ring(loot: Loot, no: u32) -> bool {
+    loot.gear >= GEAR_TEN && gear_place(no) == RING
+}
+
+/// The place a find has, or would take, among what is `worn`. For a ring: where
+/// the same ring is, else the first empty ring place, else the one of the lower
+/// rank, of two alike the first. So a worn find is always found where it is.
+pub fn place_for_worn(loot: Loot, worn: [Worn], no: u32) -> u64 {
+    if !is_ring(loot, no) || worn.len() <= RING_TWO { return place_in(loot, no) }
+    if worn[RING].no == no { return RING }
+    if worn[RING_TWO].no == no { return RING_TWO }
+    if worn[RING].no == 0 { return RING }
+    if worn[RING_TWO].no == 0 { return RING_TWO }
+    if find_rank(worn[RING_TWO].no) < find_rank(worn[RING].no) { return RING_TWO }
+    RING
+}
+
+// The same place for what is worn now.
+priv fn place_now(loot: Loot, no: u32) -> u64 {
+    place_for_worn(loot, loot.worn.view_of(), no)
+}
+
+// The two ring places count as one where a find's kind of place is meant.
+priv fn one_place(place: u64) -> u64 {
+    if place == RING_TWO { RING } else { place }
 }
 
 /// Whether taking this find needs a place in the backpack and there is none.
 pub fn no_room(loot: Loot, no: u32) -> bool {
-    loot.bags && loot.bag.len() >= MOST_CARRIED && loot.worn[place_in(loot, no)].no != 0
+    loot.bags && loot.bag.len() >= MOST_CARRIED && loot.worn[place_now(loot, no)].no != 0
 }
 
 pub fn loot_every(mut world: World) {
@@ -193,36 +245,38 @@ pub fn Loot.again(old: Loot, seed: u64) -> Loot {
 pub fn has_find(world: World, no: u32) -> bool {
     if !world.loot.on || no > finds_of(world.loot.gear) { return false }
     if world.loot.every { return true }
-    world.loot.worn[place_in(world.loot, no)].no == no
+    world.loot.worn[place_now(world.loot, no)].no == no
 }
 
 // What a worn find's range gave; 0 when it is not worn.
 priv fn amount(world: World, no: u32) -> i32 {
     if !has_find(world, no) { return 0 }
     if world.loot.every { return (roll_low(no) + roll_high(no)) / 2 }
-    world.loot.worn[place_in(world.loot, no)].roll
+    world.loot.worn[place_now(world.loot, no)].roll
 }
 
 // Every number below is worked out from what is worn now, so that the order of
 // taking does not matter.
 
 pub fn most_life(world: World) -> i32 {
-    HERO_LIFE + amount(world, OLD_HIDE)
+    HERO_LIFE + amount(world, OLD_HIDE) + amount(world, ACORN_CAP)
 }
 
 /// What a find adds to a sweep's roll.
 pub fn sweep_added(world: World) -> i32 {
-    amount(world, WHETSTONE)
+    let grit: i32 = if has_find(world, GRIT_RING) { 1 } else { 0 }
+    amount(world, WHETSTONE) + grit
 }
 
 /// In 100.
 pub fn heavy_chance(world: World) -> i32 {
-    HEAVY_CHANCE + amount(world, NICKED_EDGE)
+    HEAVY_CHANCE + amount(world, NICKED_EDGE) + amount(world, SPARK_RING)
 }
 
-/// Bob's run a tick: a full tide is 20 in 100, and Reed Cord adds its own.
+/// Bob's run a tick: a full tide is 20 in 100, and Reed Cord and Root Belt add
+/// their own.
 pub fn run_speed_of(world: World, speed: i32, tide: i32) -> i32 {
-    speed * (5 * TIDE_FULL + tide + amount(world, REED_CORD) * TIDE_FULL / 20) / (5 * TIDE_FULL)
+    speed * (5 * TIDE_FULL + tide + (amount(world, REED_CORD) + amount(world, ROOT_BELT)) * TIDE_FULL / 20) / (5 * TIDE_FULL)
 }
 
 /// From the first tick of one sweep to the first tick of the next. Never under
@@ -253,6 +307,56 @@ pub fn blunted(world: World, blow: i32) -> i32 {
     let less = amount(world, BEETLE_BACK)
     if less == 0 { return blow }
     if blow - less < 1 { 1 } else { blow - less }
+}
+
+/// How long he is safe after a blow.
+pub fn hurt_wait_of(world: World) -> u32 {
+    if has_find(world, SNAIL_BROW) { SNAIL_WAIT } else { HURT_WAIT }
+}
+
+/// Counts a blow that would land, and answers whether Heron Brow turns it.
+pub fn turns_aside(mut world: World) -> bool {
+    if !has_find(world, HERON_BROW) { return false }
+    world.loot.blows += 1
+    world.loot.blows % HERON_EVERY == 0
+}
+
+/// Still Pond, after a blow took his life from `before` to what it is now: at a
+/// quarter of the most or less, from above it, the flare is ready at once.
+pub fn calm(mut world: World, mut p: Player, before: i32) {
+    if !has_find(world, STILL_POND) || world.loot.calm_wait > 0 || p.life <= 0 { return }
+    let most = most_life(world)
+    if before * 4 <= most || p.life * 4 > most { return }
+    p.flare_wait = 0
+    world.loot.calm_wait = CALM_WAIT
+}
+
+/// Whether Still Pond answered a blow during the windup of the flare firing
+/// now: that flare then leaves no wait, or the blow would have bought nothing.
+pub fn calmed_winding(loot: Loot) -> bool {
+    loot.calm_wait >= CALM_WAIT - FLARE_WINDUP
+}
+
+/// In 100, what Rain Beads adds to a flare and to its echo.
+pub fn flare_added(world: World) -> i32 {
+    amount(world, RAIN_BEADS)
+}
+
+/// The life Dew Ring adds to the fall being counted now. The drops count the
+/// falls at the end of the tick, so this tick's fallen are added here.
+pub fn dew_back(world: World) -> i32 {
+    if !has_find(world, DEW_RING) { return 0 }
+    let fallen = world.loot.falls
+    for e in world.enemies {
+        if e.life <= 0 { fallen += 1 }
+    }
+    if fallen % DEW_EVERY != 0 { return 0 }
+    amount(world, DEW_RING)
+}
+
+/// How far the tongue takes a find from.
+pub fn take_reach_of(world: World) -> i32 {
+    if has_find(world, FLY_STRING) { FLY_REACH } else { TAKE_REACH }
 }
 
 /// From the first tick of one flare to the first tick of the next.
@@ -314,6 +418,10 @@ pub fn tune_of(world: World) -> Tune {
     if !felt(world.loot) { return tune }
     if has_find(world, SPRING_LEG) { tune.dash_step = SPRING_STEP }
     if has_find(world, INK_WAKE) { tune.dash_wait = INK_WAIT }
+    if has_find(world, SNAP_BELT) && tune.dash_wait > SNAP_LEAST {
+        let less = tune.dash_wait - SNAP_LESS
+        tune.dash_wait = if less < SNAP_LEAST { SNAP_LEAST } else { less }
+    }
     tune
 }
 
@@ -452,7 +560,7 @@ priv fn take_off(mut loot: Loot, at: u64) {
 /// heal. Life never stays above the most.
 pub fn wear(mut world: World, no: u32, roll: i32) {
     let before = most_life(world)
-    let place = place_in(world.loot, no)
+    let place = place_now(world.loot, no)
     world.loot.worn[place] = Worn { no: no, roll: roll }
     let after = most_life(world)
     if world.players.is_empty() { return }
@@ -460,6 +568,29 @@ pub fn wear(mut world: World, no: u32, roll: i32) {
     if p.down { return }
     if after > before && !world.loot.bags { p.life += after - before }
     if p.life > after { p.life = after }
+    world.players[0] = p
+}
+
+/// What Bob had at the end of the run before, put on him at the start of this
+/// one: `worn` lists the places in order, an empty one with `no` 0, and
+/// `carried` keeps its order, at most MOST_CARRIED. His life starts at the most
+/// this allows. No chance is drawn and the promises count none of it.
+pub fn bring(mut world: World, worn: [Worn], carried: [Worn]) {
+    if !world.loot.on || !world.loot.bags { return }
+    for i in 0..worn.len() {
+        let find = worn[i]
+        if find.no == 0 { continue }
+        // A ring keeps its own place; anything else goes where this set has it.
+        let place = if i >= RING && is_ring(world.loot, find.no) { i } else { place_now(world.loot, find.no) }
+        world.loot.worn[place] = find
+    }
+    for find in carried {
+        if world.loot.bag.len() >= MOST_CARRIED { break }
+        world.loot.bag.push(find)
+    }
+    if world.players.is_empty() { return }
+    let p = world.players[0]
+    p.life = most_life(world)
     world.players[0] = p
 }
 
@@ -491,8 +622,15 @@ pub fn rearrange(run: Loot, mut worn: Vec<Worn>, mut bag: Vec<Worn>, what: u32, 
         bag = without(bag.view_of(), at)
         return held
     }
-    if what != BAG_WEAR { return none }
-    let place = place_in(run, held.no)
+    let asks_ring = what == BAG_WEAR_RING || what == BAG_WEAR_RING_TWO
+    if what != BAG_WEAR && !(asks_ring && is_ring(run, held.no)) { return none }
+    let place = place_for_worn(run, worn.view_of(), held.no)
+    if asks_ring {
+        let asked = if what == BAG_WEAR_RING { RING } else { RING_TWO }
+        let other = if asked == RING { RING_TWO } else { RING }
+        // Never the same ring twice.
+        place = if worn[other].no == held.no { other } else { asked }
+    }
     if place >= worn.len() { return none }
     let old = worn[place]
     worn[place] = held
@@ -513,7 +651,11 @@ priv fn let_fall(mut world: World, out: Worn) {
 // The place a change fills or empties by choice; std.u64.MAX for none.
 priv fn chosen_place(loot: Loot, what: u32, slot: u32) -> u64 {
     let at = slot.to_u64()
-    if what == BAG_WEAR && at < loot.bag.len() { return place_in(loot, loot.bag[at].no) }
+    if at < loot.bag.len() {
+        let no = loot.bag[at].no
+        let asks_ring = what == BAG_WEAR_RING || what == BAG_WEAR_RING_TWO
+        if what == BAG_WEAR || (asks_ring && is_ring(loot, no)) { return place_in(loot, no) }
+    }
     if what == BAG_DROP_WORN && at < loot.worn.len() && loot.worn[at].no != 0 { return at }
     std.u64.MAX
 }
@@ -554,15 +696,14 @@ priv fn within(world: World) -> Option<u64> {
     // No place ever has this number.
     let asked: u64 = std.u64.MAX
     for f in world.loot.ground {
-        if f.serial == world.loot.wanted { asked = place_in(world.loot, f.no) }
+        if f.serial == world.loot.wanted { asked = one_place(place_in(world.loot, f.no)) }
     }
     for i in 0..world.loot.ground.len() {
         let f = world.loot.ground[i]
-        if length(f.x - p.x, f.y - p.y) > TAKE_REACH || !sees(world.dungeon, p.x, p.y, f.x, f.y) { continue }
+        if length(f.x - p.x, f.y - p.y) > take_reach_of(world) || !sees(world.dungeon, p.x, p.y, f.x, f.y) { continue }
         if f.serial == world.loot.wanted { return .Some(i) }
-        let place = place_in(world.loot, f.no)
-        if place == asked || f.passed_over || no_room(world.loot, f.no) { continue }
-        if better(world.loot.worn[place], f) { return .Some(i) }
+        if one_place(place_in(world.loot, f.no)) == asked || f.passed_over || no_room(world.loot, f.no) { continue }
+        if better(world.loot.worn[place_now(world.loot, f.no)], f) { return .Some(i) }
     }
     .None
 }
@@ -570,7 +711,7 @@ priv fn within(world: World) -> Option<u64> {
 // He chose one for this place: the others already lying are left to a click.
 priv fn pass_over(mut loot: Loot, place: u64) {
     for i in 0..loot.ground.len() {
-        if place_in(loot, loot.ground[i].no) == place { loot.ground[i].passed_over = true }
+        if one_place(place_in(loot, loot.ground[i].no)) == one_place(place) { loot.ground[i].passed_over = true }
     }
 }
 
@@ -616,7 +757,7 @@ pub fn nearest_find(world: World) -> u32 {
 priv fn take_up(mut world: World, i: u64, lays: bool) {
     let f = world.loot.ground[i]
     take_off(mut world.loot, i)
-    let old = world.loot.worn[place_in(world.loot, f.no)]
+    let old = world.loot.worn[place_now(world.loot, f.no)]
     if !world.loot.bags || better(old, f) {
         wear(mut world, f.no, f.roll)
         if world.loot.bags && old.no != 0 { world.loot.bag.push(old) }
@@ -678,7 +819,7 @@ pub fn finds(mut world: World) {
         if e.life > 0 { continue }
         let kind = last_of(world, i)
         let got = drop_roll(mut world.loot, Fallen {
-            kind: e.kind, champion: false, last_side: kind == ROOM_SIDE, last_hall: kind == ROOM_HALL,
+            kind: e.kind, champion: e.champion != 0, last_side: kind == ROOM_SIDE, last_hall: kind == ROOM_HALL,
         })
         if got.no == 0 { continue }
         let serial = lay(mut world, got.no, got.roll, e.x, e.y)

@@ -1,0 +1,136 @@
+namespace game
+
+// Which look a dungeon has, and what a look is made of. The number alone says
+// it, so the same number always looks the same. A later card gives a level its
+// own shapes and floor in the three functions at the end; the arena has none of
+// this and keeps today's look. Picture only.
+
+/// The look of the arena and of the checks' crowd.
+pub const LOOK_TODAY: u32 = 0
+/// The Old Cellars, warm sand.
+pub const LOOK_CELLARS: u32 = 1
+/// The Drowned Roots, cold blue.
+pub const LOOK_ROOTS: u32 = 2
+/// The Burning Comb, dark red.
+pub const LOOK_COMB: u32 = 3
+/// The order the dungeons take them in: 1, 2, 3, and so again from 4.
+pub const LOOK_ORDER: [u32; 3] = [LOOK_CELLARS, LOOK_ROOTS, LOOK_COMB]
+
+/// The look of a dungeon's number; 0 is no dungeon.
+pub fn look_of(number: u32) -> u32 {
+    if number == 0 { return LOOK_TODAY }
+    LOOK_ORDER[((number - 1) % 3).to_u64()]
+}
+
+// Every product is meant to wrap.
+@overflow(wrap)
+priv fn stirred(number: u32, x: u32, z: u32, k: u32) -> u32 {
+    let h: u32 = number * 374761393 + x * 668265263 + z * 2147483629 + k * 1103515245 + 12345
+    h = (h + h / 8192) * 1274126177
+    h = (h + h / 65536) * 2246822519
+    h
+}
+
+/// A number from 0 to 1 that depends only on the dungeon's number, a tile and
+/// `k`. All decoration uses it.
+pub fn level_mix(number: u32, x: u32, z: u32, k: u32) -> f32 {
+    (stirred(number, x, z, k) / 65536).to_f32() / 65535.0
+}
+
+/// A level's colours (palette.blood), the way to its one light and its specks.
+pub struct Shades {
+    pub floor: [f32; 3]
+    pub floor2: [f32; 3]
+    pub top: [f32; 3]
+    pub side: [f32; 3]
+    pub ink: [f32; 3]
+    pub fog: [f32; 3]
+    pub sun: [f32; 3]
+    pub sky: [f32; 3]
+    pub lamp: [f32; 3]
+    pub prop: [f32; 3]
+    pub pale: [f32; 3]
+    pub glow: [f32; 3]
+    /// Toward the light, not yet of length 1.
+    pub way: [f32; 3]
+    pub motes: u32
+    /// Embers rise and glow; dust and spores drift.
+    pub embers: bool
+}
+
+/// The set of a look; today's is never drawn by the level's programs, and
+/// answers the first.
+pub fn shades_of(look: u32) -> Shades {
+    if look == LOOK_ROOTS {
+        return Shades {
+            floor: ROOTS_FLOOR, floor2: ROOTS_FLOOR_2, top: ROOTS_TOP, side: ROOTS_SIDE, ink: ROOTS_INK,
+            fog: ROOTS_FOG, sun: ROOTS_SUN, sky: ROOTS_SKY, lamp: ROOTS_LAMP, prop: ROOTS_PROP, pale: ROOTS_PALE,
+            glow: ROOTS_GLOW, way: [-0.35, 0.95, -0.30], motes: 80, embers: false,
+        }
+    }
+    if look == LOOK_COMB {
+        return Shades {
+            floor: COMB_FLOOR, floor2: COMB_FLOOR_2, top: COMB_TOP, side: COMB_SIDE, ink: COMB_INK,
+            fog: COMB_FOG, sun: COMB_SUN, sky: COMB_SKY, lamp: COMB_LAMP, prop: COMB_PROP, pale: COMB_PALE,
+            glow: COMB_GLOW, way: [0.35, 0.93, -0.42], motes: 110, embers: true,
+        }
+    }
+    Shades {
+        floor: CELLARS_FLOOR, floor2: CELLARS_FLOOR_2, top: CELLARS_TOP, side: CELLARS_SIDE, ink: CELLARS_INK,
+        fog: CELLARS_FOG, sun: CELLARS_SUN, sky: CELLARS_SKY, lamp: CELLARS_LAMP, prop: CELLARS_PROP,
+        pale: CELLARS_PALE, glow: CELLARS_GLOW, way: [-0.55, 0.92, 0.22], motes: 90, embers: false,
+    }
+}
+
+// The Cellars' wall core is lower than today's, under their cap stones.
+priv const CELLARS_CORE: f32 = 1.2
+// The Comb's lies under its lowest column, so that no floor shows between them.
+priv const COMB_CORE: f32 = 0.45
+
+/// The pieces of a look's walls, each level's own: cellars.blood, roots.blood
+/// and comb.blood. Today's has none.
+pub fn level_pieces(look: u32, number: u32, tiles: [u8], lamps: [rules.Lamp]) -> Vec<WallPiece> {
+    if look == LOOK_CELLARS { return cellars_level(number, tiles, lamps).pieces }
+    if look == LOOK_ROOTS { return roots_level(number, tiles, lamps).pieces }
+    if look == LOOK_COMB { return comb_level(number, tiles, lamps).pieces }
+    []
+}
+
+/// The lights of a look's own things, which never move.
+pub fn level_lights(look: u32, number: u32, tiles: [u8], lamps: [rules.Lamp]) -> Vec<Light> {
+    if look == LOOK_CELLARS { return cellars_level(number, tiles, lamps).lights }
+    if look == LOOK_ROOTS { return roots_level(number, tiles, lamps).lights }
+    if look == LOOK_COMB { return comb_level(number, tiles, lamps).lights }
+    []
+}
+
+/// The block every wall tile of a look is. The Roots' is a patch of rock
+/// (roots.blood), the Comb's a low dark block under its columns.
+pub fn level_core(look: u32) -> Shape {
+    if look == LOOK_ROOTS { return patch_shape() }
+    if look == LOOK_CELLARS { return core_of(CELLARS_CORE) }
+    if look == LOOK_COMB { return core_of(COMB_CORE) }
+    core_shape()
+}
+
+/// Whether a look draws no block on a tile that stands alone: its pillar is
+/// there instead.
+pub fn level_pillars(look: u32) -> bool {
+    look == LOOK_CELLARS
+}
+
+/// How far a block's sides that face floor are drawn in, in metres: the Comb's
+/// lies wholly under its columns.
+pub fn level_inset(look: u32) -> f32 {
+    if look == LOOK_COMB { return 0.22 }
+    0.0
+}
+
+/// How a look paints its floor, blocks and pieces (level_shaders.blood): today's
+/// pen lines on the level's colours, until a level brings its own.
+pub fn level_surface(look: u32) -> str {
+    if look == LOOK_CELLARS { return CELLARS_SURFACE }
+    if look == LOOK_ROOTS { return ROOTS_SURFACE }
+    if look == LOOK_COMB { return COMB_SURFACE }
+    PLAIN_SURFACE
+}

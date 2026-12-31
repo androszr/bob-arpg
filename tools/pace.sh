@@ -6,7 +6,7 @@
 # and fails when either is more than 10% slower than the ticks. Not a gate.
 #
 # With --outfits it prints instead one line each for Bob bare, in each find alone
-# and in four full outfits: speed, time between attacks, time for a pack, dash
+# and in six full outfits: speed, time between attacks, time for a pack, dash
 # length and time between dashes. Exit 1 when one is worse than bare or misses a
 # target.
 #
@@ -27,7 +27,7 @@ mkdir -p build/pace
 if [ "$mode" = outfits ]; then
   log=build/pace/outfits.log
   BLOOD_NO_VERDICT_CACHE=1 "$BLOOD" test -k "pace: every outfit" --show-output > "$log" 2>&1 || true
-  if ! grep -q 'PACEOUTFIT outfit 4' "$log"; then
+  if ! grep -q 'PACEOUTFIT outfit 6' "$log"; then
     echo "pace.sh: the rules test printed no outfits:" >&2
     cat "$log" >&2
     exit 2

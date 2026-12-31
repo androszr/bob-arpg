@@ -29,7 +29,7 @@ Mac: Apple M5 Max, macOS 27.2.1, display at 120 Hz. Blood 0.0.26.
 | One rules tick, 300 moving bodies, under Node | 0.169 ms median, 0.377 ms slowest | `node tools/parity.mjs --timing` | 02 |
 | One rules tick, 1,200 moving bodies, under Node | 0.959 ms median, 1.313 ms slowest | `node tools/parity.mjs --timing` | 02 |
 | Pictures a second, 1,200 bodies | 120.0 visible, 132.2 with no rate limit | `node tools/measure.mjs --take-the-screen` | 03 |
-| Graphics chip time for one picture | target: not read | no tool reads it yet | 10 |
+| Graphics chip time for one whole picture | 0.95 ms in the arena, 4.1 to 5.1 ms in the three looks (31 December 2026, part of the run with the chip busy) | `node tools/chip-time.mjs`; `docs/look.md`, "Measured: the room left" | inked items |
 
 The rules measured so far only move bodies and push them apart. Nothing fights,
 takes input, makes a sound or saves, so every share below leaves room for that.
@@ -42,7 +42,7 @@ takes input, makes a sound or saves, so every share below leaves room for that.
 | Mac app | its own window, the Mac's graphics directly | our own drawing link before anything shows | a browser version is a second drawing layer |
 | A web page inside an app shell | an icon to click | an outside package, not approved | two things to keep current |
 
-**Chosen:** browser first, because it is built and draws 300 bodies at 120 pictures a second. A Mac app later moves the rules package over unchanged. This is desktop Chrome only; there is no mobile behaviour.
+**Chosen:** browser first, because it is built and draws 300 bodies at 120 pictures a second. A Mac app later moves the rules package over unchanged. It is desktop Chrome first; a phone plays by touch, and Safari has not been tried.
 
 ## Drawing
 
@@ -109,7 +109,7 @@ The rules package's public surface is five kinds of call:
 
 | Kind | Today |
 |---|---|
-| start | `rules.start_arena` and `rules.start_quiet` (no packs); `rules.start` and `rules.start_heap` for a crowd with no player; `rules.start_run`, `rules.start_swing` and `rules.start_pack` for the trial scenes; `rules.start_dungeon_loot`, `rules.start_dungeon_worn` and `rules.start_dungeon_measure` for a dungeon |
+| start | `rules.start_arena` and `rules.start_quiet` (no packs); `rules.start` and `rules.start_heap` for a crowd with no player; `rules.start_run`, `rules.start_swing` and `rules.start_pack` for the trial scenes; `rules.start_dungeon_loot`, `rules.start_dungeon_from` (with the finds of the one before), `rules.start_dungeon_worn` and `rules.start_dungeon_measure` for a dungeon; `rules.start_champions` for the champion check, and `rules.champions_on`, which the played starts call |
 | step | `rules.step` with a list of `rules.Order` |
 | view | reading the public fields of `rules.World` without changing them |
 | save and load | not built |
@@ -137,8 +137,12 @@ Where today's code differs:
 - There is no save code yet; the sounds are made in `src/web/sound.blood`.
 - The page with `?bodies=` or `?freeze=` shows the picture checks' crowd of ants,
   which walks to the middle. `?arena=1` (also `?quiet=1`, `?measure=1` and
-  `?worn=`) shows Bob in the arena; otherwise the page shows a dungeon,
-  `?dungeon=<number>`, or number 1.
+  `?worn=`) shows Bob in the arena, and `?champions=1` the twelve still bugs of
+  the champion check; otherwise the page shows a dungeon,
+  `?dungeon=<number>`, or number 1. A run's seed is the time, or
+  `&seed=<number>` if given. The checks' scenes outside a dungeon (`?bodies=`,
+  `?freeze=`, `?quiet=`, `?measure=`, `?worn=`, `?take=`, `?carried=`,
+  `?dress=`, `?pack=`, `?champions=`) keep seed 1 unless one is given.
 
 The loader passes pointer and keys to `scene_input` and calls `scene_ask`
 before `scene_frame`; `scene_state` is read only
@@ -154,18 +158,19 @@ Blood's memory layout. Rules take and give whole numbers. Positions are in
 
 | Message | From | To | How often | Shape |
 |---|---|---|---|---|
-| Raw pointer and keys | loader | drawing and app | as they happen | numbers: kind, window position or key (W, A, S, D as a way, 1, 2, H, "every key up", and for the backpack B, X, Escape, the arrows and a press on a row) |
+| Raw pointer and keys | loader | drawing and app | as they happen | numbers: kind, window position or key (W, A, S, D as a way, 1, 2, H, "every key up", a thumb's way and whether fingers steer (`web/touch.js`), and for the backpack B, X, Escape, the arrows, a press on a slot, the pointer coming to one and how much of the picture its sheet covers, from below or from the right) |
 | Player inputs for a tick: move target, held, dash, skill, aim, turned number | drawing and app | rules | every tick they change | `rules.Order`: player number, target, held, dash and flare with their aim, Shift, the enemy pressed on, the way the keys push, a change of the backpack; turned numbers are not there yet |
 | Tick call | drawing and app | rules | 60 a second | `rules.step` with the tick's orders |
 | Read-only view of the state | rules | drawing and app | every picture | the public fields of `rules.World` |
-| Events of the tick: hit, fall, warning, sweep, flare, dash, Bob hurt, down and up; drop, pick-up, a full backpack and a find gone | rules | drawing and app | every tick | `rules.World.events`: kind and whole numbers, not in the fingerprint |
+| Events of the tick: hit, fall, warning, sweep, flare, dash, Bob hurt, down and up; drop, pick-up, a full backpack and a find gone; a champion's fall and a burst | rules | drawing and app | every tick | `rules.World.events`: kind and whole numbers, not in the fingerprint |
 | Fingerprint | rules | checks | every 300 ticks of a recording and at listed ticks | one 64-bit number, stored as 16 hexadecimal digits |
 | Recording | file in `replays/` | rules | in checks | plain JSON with a version: seed, inputs by tick, expected fingerprints (`docs/replay-format.md`) |
 | Save bytes | rules and app | loader, browser storage | between places | our own versioned bytes |
 | Settings | drawing and app | loader, browser storage | when changed | kept apart from the save: `web/settings.js`, so far whether the first-run words were seen |
 | Drawing orders | drawing and app | loader | every picture | `scene_frame` writes parts, each a kind and a length: kit orders (`web.GpuBuf`), gap orders, or a fact to count |
-| Sound orders | drawing and app | loader | when something sounds | a part of the frame: for each start the sound, its variant, how loud and how fast; the samples are made once at load by the export `sound_bank` (`src/web/sound.blood`, `web/sound.js`) |
-| Words over the picture: the line about a find, what is worn, names near Bob, the closing words, the first-run words, the backpack panel | drawing and app | loader (`web/words.js`) | when they change | a part of the frame: a slot and text |
+| Finds' pictures | loader | drawing and app | a slice after a picture, until all are made | the exports `items_open`, `items_make` (the find wanted and how many spots; answers 0, or a finished picture: number, side, then red, green, blue and cover) and `items_close` (`src/web/forge.blood`); the page times the slices, since the game reads no clock |
+| Sound orders | drawing and app | loader | when something sounds | a part of the frame: for each start the sound, its variant, how loud and how fast; the samples are made once at load by the export `sound_bank` (`src/web/sound.blood`, `web/sound.js`). The hum is the one sound the page starts itself, looped, at the first press |
+| Words over the picture: the line about a find, what is worn, names near Bob, what the touch buttons show, the closing words, the first-run words, the backpack panel, the pictures of the finds and of dressed Bob, the numbers over heavy hits | drawing and app | loader (`web/words.js`) | when they change | a part of the frame: a slot and text |
 | Counts of use | drawing and app | loader | when something happens | a part of the frame: a code and a whole number; counted in the player's browser only. An import into the browser file was not used: the linker flag it needs breaks the native test build |
 
 Recordings are read only by `src/rules/replay.blood`: the Blood tests, the native
@@ -179,7 +184,7 @@ so a new field of `World` or `Body` goes into it.
 
 ### Where the game's numbers live
 
-The seventeen finds are a table of their own, `src/rules/finds.blood`.
+The thirty finds are a table of their own, `src/rules/finds.blood`.
 The numbers for skills, enemies, waves and finds are compiled into package
 `rules`, as constants and tables in `src/rules/content.blood` (step 08 starts it, with the movement and dash numbers;
 split it into more `content` files beside it if it grows). They are not read from
@@ -224,7 +229,7 @@ second with at least 100 enemies on the picture; 120 is the aim.
 | Drawing orders | processor | 1.0 | target; step 03 measured 0.1 ms median to hand them over |
 | Sound and input | processor | 0.5 | target; built in step 10, not timed apart: all Blood work of a picture, sound picking included, is what `node tools/check-feel.mjs smooth` prints, hidden or on the screen |
 | Left free for the browser | processor | 3.8 | target; what the other shares leave |
-| Graphics chip, whole picture | graphics chip | 6.5 | target; the chip's time was not read; step 03 finished whole pictures of today's scene at 170.3 to 380.8 a second with no rate limit, at 3,200 by 2,000 pixels |
+| Graphics chip, whole picture | graphics chip | 6.5 | target; measured 0.95 to 5.1 ms on 31 December 2026 (`docs/look.md`, "Measured: the room left"); step 03 finished whole pictures of today's scene at 170.3 to 380.8 a second with no rate limit, at 3,200 by 2,000 pixels |
 
 Step 05 divides the graphics chip's share in `docs/look.md`.
 
@@ -237,12 +242,12 @@ Step 05 divides the graphics chip's share in `docs/look.md`.
 | Shots | 200 | target | the frame check step 10 writes | 10 |
 | Drops on the ground | 64 | target | the loot checks and the frame check | 11 |
 | Effect marks | 2,000 | target | the frame check step 10 writes | 10 |
-| Lights | 1 lamp that casts shadow, 16 small ones | target; 1 lamp measured | the frame check step 10 writes | 10 |
+| Lights | 1 light that casts shadow; small ones that never move are worked out once a dungeon | 1 light measured | the frame check step 10 writes | 10 |
 
 The rules hold at most 5,000 bodies (`rules.MAX_BODIES`).
 
 When time runs short, effects give way first: marks and sparks, then small
-lights, then glow, then the lamp's shadow. Enemies, rules ticks and what keeps
+lights, then glow, then the level's shadow. Enemies, rules ticks and what keeps
 Bob readable never give way.
 
 ## One thread
@@ -336,14 +341,14 @@ Each of its checks is also run against a planted bad example.
 | R4 | Drawing never changes rules state; it reads the state and hands inputs to a tick | `node --test tools/skeleton.test.mjs` | exists |
 | R5 | No shifts on 8 or 16 bit numbers: the check refuses any shift in `src/` that is not marked as a masked 32-bit one | `node --test tools/skeleton.test.mjs` | exists |
 | R6 | No `?` inside a closure | `node --test tools/skeleton.test.mjs` | exists; a closure with no parameter inside an `if` or `while` header is left to review |
-| R7 | No value is changed inside another call's arguments; the check finds a `mut` argument written there, review covers methods that change their receiver | `node --test tools/skeleton.test.mjs` | exists |
+| R7 | No value is changed inside another call's arguments; the check finds a `mut` argument or a draw (`.next()`) written there, review covers other methods that change their receiver | `node --test tools/skeleton.test.mjs` | exists |
 | R8 | One command builds for the browser, with 128-bit SIMD off set inside it; a file with vector instructions is refused | `bash tools/build.sh` | exists |
 | R9 | Every recording gives the same fingerprints in the tests, the native program and the browser file | `bash tools/test.sh` | exists |
 | R10 | No game decision is made in `web/` | `node --test tools/skeleton.test.mjs` | exists |
-| R11 | No game decision is made in `src/web/` | `node --test tools/skeleton.test.mjs` | exists: orders are made only from pointer and keys (`input.blood`) and by the timing export |
+| R11 | No game decision is made in `src/web/` | `node --test tools/skeleton.test.mjs` | exists: orders are made only from pointer, keys and fingers (`input.blood`) and by the timing export |
 | R12 | Every outside package has a written reason why Blood cannot do its job | `node --test tools/skeleton.test.mjs` | exists |
 | R13 | Nothing is sent over the network | `node --test tools/skeleton.test.mjs` | exists, and `node tools/play_check.mjs open` watches the requests Chrome makes; `node tools/check-network.mjs`, by hand, records every connection of a check's Chrome, its own traffic included (not the Chrome a person plays in) |
-| R14 | The picture's colours are set only in `src/web/palette.blood`, all greys but the three ranks of finds, which `web/page.css` mirrors, and the shaders write amounts of light; Bob's pictures, those we draw in his grid and his tongue effect are exempt and carry their own colours | `node --test tools/skeleton.test.mjs` | exists |
+| R14 | The picture's colours are set only in `src/web/palette.blood`, all greys but the three ranks of finds, which `web/page.css` mirrors, and one set of one main colour for each dungeon level, never green, and the quiet set of what finds are made of and lit by (`MATTER_*`, `ITEM_INK`), never green, and the shaders write amounts of light; Bob's pictures, those we draw in his grid and his tongue effect are exempt and carry their own colours | `node --test tools/skeleton.test.mjs` | exists |
 | R15 | No `std.ffi`, `std.hot.with_box` or `std.hot.try_with_box` | `bash tools/lint.sh` | exists |
 | R16 | Vendored files stay unchanged | `bash tools/lint.sh` | exists |
 | R17 | No check opens a window or takes the keyboard by itself | `node --test tools/chrome.test.mjs` | exists; `tools/chrome.mjs` also refuses a window without its word, and `node tools/check-background.mjs` asks macOS |
@@ -379,5 +384,5 @@ under `## Blood` in `AGENTS.md`.
 | Checks | the four gate scripts, run on this Mac and again by the one publishing workflow before it publishes (`docs/deploy.md`) | a second build by the host, which would publish files that were not checked |
 | Counts of use | kept in the player's browser | any sending |
 | Processor shares | rules 2.0, picture 1.0, orders 1.0, sound and input 0.5, free 3.8 | the first sketch of 1.5 each for picture and orders, five and fifteen times what was measured |
-| Small lights | 16, as a target | no stated number |
+| Small lights | those that never move are worked out once a dungeon, into a picture of distances | 16 moving lights as a target |
 | Skill, enemy, wave and find numbers | compiled into `rules`, in `src/rules/content.blood` | files read by the page and passed to start, which needs a format and a reader before the first fight |

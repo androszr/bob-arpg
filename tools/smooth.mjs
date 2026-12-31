@@ -159,7 +159,7 @@ async function open(chrome, url) {
 }
 
 // One run: its figures, or a word for why there are none.
-async function one(base, { scene, dashes, press, onScreen }) {
+async function one(base, { scene, dashes, press, onScreen, look }) {
   const chrome = await startChrome(onScreen
     ? { window: 'measure', args: ['--window-position=0,0', `--window-size=${WIDTH},${HEIGHT + 100}`] }
     : { args: ['--disable-frame-rate-limit', '--disable-gpu-vsync'] });
@@ -178,6 +178,8 @@ async function one(base, { scene, dashes, press, onScreen }) {
     if (!onScreen) await graphics(chrome);
     await chrome.run(`(window.game.stop(), window.game.setSize(${WIDTH}, ${HEIGHT}), `
       + `window.game.draw(${onScreen ? 'performance.now()' : '0'}))`);
+    // A dungeon's look is asked before counting (src/web/input.blood, INPUT_LOOK).
+    if (look) await chrome.run(`window.game.input(32, ${look}, 0)`);
     // The first press, so that the sound plays while we measure.
     if (press) {
       const at = { x: WIDTH / 2, y: 400, button: 'left', clickCount: 1 };
@@ -200,7 +202,7 @@ async function one(base, { scene, dashes, press, onScreen }) {
 
 // Three runs of `scene`, a line for each, then what tools/check-rules.mjs makes
 // of them, told to `report`. `feel` also prints what only the feel check counts.
-export async function smooth(base, { scene, dashes = false, press = false, finds = false, feel = false, onScreen, report }) {
+export async function smooth(base, { scene, dashes = false, press = false, finds = false, feel = false, look = 0, onScreen, report }) {
   if (onScreen && (locked() || asleep())) {
     report('smooth', false, 'NOT MEASURED: the screen is locked or the display asleep');
     return;
@@ -218,7 +220,7 @@ export async function smooth(base, { scene, dashes = false, press = false, finds
   const runs = [];
   try {
     for (let n = 1; n <= 3; n += 1) {
-      const got = await one(base, { scene, dashes, press, onScreen });
+      const got = await one(base, { scene, dashes, press, onScreen, look });
       if (got.not) {
         report('smooth', false, `run ${n} NOT MEASURED: ${got.not}`);
         return;

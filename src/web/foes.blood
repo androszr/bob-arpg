@@ -24,8 +24,6 @@ priv const ARC_PLACES: u32 = 33
 priv const UNDER_PLACES: u32 = 34
 priv const OVER_PLACES: u32 = 35
 priv const HOLE_PLACES: u32 = 36
-priv const SWORD_EDGE_MESH: u32 = 37
-priv const SWORD_EDGE_BACK_MESH: u32 = 38
 priv const DIPPED_MESH: u32 = 39
 priv const DIPPED_FOES: u32 = 40
 priv const SPLASH_MESH: u32 = 41
@@ -38,6 +36,12 @@ priv const REED_ARC_MESH: u32 = 62
 priv const ROUND_MESH: u32 = 63
 // Twin Cut's wider arc, from set 2.
 priv const TWIN_ARC_MESH: u32 = 68
+// The flare's white flash on the ground, how far it reaches and how high it
+// lies: over the splashes, under a wasp's dark spot and every warning.
+priv const FLASH_MESH: u32 = 69
+priv const FLASH_PLACES: u32 = 70
+priv const FLASH_REACH: f32 = 2.0
+priv const FLASH_HIGH: f32 = 0.012
 // The pale ring under Bob, which no splash covers.
 priv const CLEAR_AROUND: f32 = 0.6
 // A warning ring's radius as a share of its enemy's, and a charge wedge's size.
@@ -52,6 +56,21 @@ pub const KIND_CHARGE: f32 = -0.75
 priv const WEDGE_PARTS: u32 = 28
 // The splash mesh's farthest point, for a size of 1.
 priv const SPLASH_REACH: f32 = 1.15
+// The shapes champions carry, their places, and the spikes of a burst's mark.
+priv const HARD_MESH: u32 = 73
+priv const QUICK_MESH: u32 = 74
+priv const BURSTING_MESH: u32 = 75
+priv const HARD_PLACES: u32 = 76
+priv const QUICK_PLACES: u32 = 77
+priv const BURSTING_PLACES: u32 = 78
+priv const BURST_PLACES: u32 = 79
+/// How much larger a champion's body is drawn.
+pub const CHAMPION_SIZE: f32 = 1.25
+// The spikes across a mark's outer ring, their size, and how far the mark
+// reaches past that ring.
+priv const BURST_SPIKES: u32 = 8
+priv const SPIKE_SIZE: f32 = 0.7
+priv const MARK_PAST: f32 = 0.35
 // The ant's mesh is the crowd's, under its own number.
 priv const ANT_MESH_FOE: u32 = 1
 
@@ -76,21 +95,23 @@ pub struct FoeCorners {
     pub paper: u32
     pub outline: u32
     pub outline_back: u32
-    pub sword_edge: u32
-    pub sword_edge_back: u32
     pub dipped: u32
     pub splash: u32
     pub shard: u32
     pub reed_arc: u32
     pub round: u32
     pub twin_arc: u32
+    pub hard_crest: u32
+    pub quick_crest: u32
+    pub bursting_crest: u32
+    pub flash: u32
 }
 
 pub fn FoeCorners.none() -> FoeCorners {
     FoeCorners {
         ant: 0, wasp: 0, beetle: 0, ring: 0, disc: 0, wedge: 0, arc: 0, ink: 0, paper: 0,
-        outline: 0, outline_back: 0, sword_edge: 0, sword_edge_back: 0, dipped: 0, splash: 0, shard: 0,
-        reed_arc: 0, round: 0, twin_arc: 0,
+        outline: 0, outline_back: 0, dipped: 0, splash: 0, shard: 0,
+        reed_arc: 0, round: 0, twin_arc: 0, hard_crest: 0, quick_crest: 0, bursting_crest: 0, flash: 0,
     }
 }
 
@@ -141,15 +162,21 @@ pub fn make_foes(mut k: web.GpuBuf, ant_corners: u32) -> FoeCorners {
         paper: send_mesh(mut k, PAPER_MESH, square(KIND_PAPER)),
         outline: send_mesh(mut k, OUTLINE_MESH, bob_outline(false, Outfit.bare())),
         outline_back: send_mesh(mut k, OUTLINE_BACK_MESH, bob_outline(true, Outfit.bare())),
-        sword_edge: send_mesh(mut k, SWORD_EDGE_MESH, sword_outline(false, Outfit.bare())),
-        sword_edge_back: send_mesh(mut k, SWORD_EDGE_BACK_MESH, sword_outline(true, Outfit.bare())),
         dipped: send_mesh(mut k, DIPPED_MESH, beetle(true)),
         splash: send_mesh(mut k, SPLASH_MESH, splash()),
         shard: send_mesh(mut k, SHARD_MESH, shard()),
         reed_arc: send_mesh(mut k, REED_ARC_MESH, band(0.86, 1.0, 60.0 * std.f32.PI / 180.0)),
         round: send_mesh(mut k, ROUND_MESH, band(0.86, 1.0, std.f32.PI)),
         twin_arc: send_mesh(mut k, TWIN_ARC_MESH, band(0.86, 1.0, 120.0 * std.f32.PI / 180.0)),
+        hard_crest: send_mesh(mut k, HARD_MESH, crest(rules.HARD_SHELL)),
+        quick_crest: send_mesh(mut k, QUICK_MESH, crest(rules.QUICK)),
+        bursting_crest: send_mesh(mut k, BURSTING_MESH, crest(rules.BURSTING)),
+        flash: send_mesh(mut k, FLASH_MESH, band_of(0.0, 1.0, std.f32.PI, KIND_FLASH)),
     }
+    room_for(mut k, HARD_PLACES, MAX_DRAWN)
+    room_for(mut k, QUICK_PLACES, MAX_DRAWN)
+    room_for(mut k, BURSTING_PLACES, MAX_DRAWN)
+    room_for(mut k, BURST_PLACES, MAX_DRAWN)
     room_for(mut k, MARK_PLACES, MAX_MARKS)
     room_for(mut k, SPARK_PLACES, MAX_SPARKS)
     room_for(mut k, GHOST_PLACES, MAX_TRAIL)
@@ -161,27 +188,18 @@ pub fn make_foes(mut k: web.GpuBuf, ant_corners: u32) -> FoeCorners {
     room_for(mut k, DISC_PLACES, MAX_DRAWN)
     room_for(mut k, WEDGE_PLACES, MAX_DRAWN)
     room_for(mut k, ARC_PLACES, 1)
+    room_for(mut k, FLASH_PLACES, 1)
     room_for(mut k, UNDER_PLACES, 80)
     room_for(mut k, OVER_PLACES, 80)
     room_for(mut k, HOLE_PLACES, 80)
     corners
 }
 
-/// His body's two edges as he is dressed, in place of what was there.
+/// The two shapes left behind him in a dash, as he is dressed, in place of
+/// what was there.
 pub fn dress_edges(mut k: web.GpuBuf, mut corners: FoeCorners, outfit: Outfit) {
     corners.outline = send_mesh(mut k, OUTLINE_MESH, bob_outline(false, outfit))
     corners.outline_back = send_mesh(mut k, OUTLINE_BACK_MESH, bob_outline(true, outfit))
-}
-
-/// The edge of the sword over his shoulder alone, which follows what he wears.
-pub fn dress_back_sword_edge(mut k: web.GpuBuf, mut corners: FoeCorners, outfit: Outfit) {
-    corners.sword_edge_back = send_mesh(mut k, SWORD_EDGE_BACK_MESH, sword_outline(true, outfit))
-}
-
-/// The same for the two edges of his sword at rest.
-pub fn dress_sword_edges(mut k: web.GpuBuf, mut corners: FoeCorners, outfit: Outfit) {
-    corners.sword_edge = send_mesh(mut k, SWORD_EDGE_MESH, sword_outline(false, outfit))
-    corners.sword_edge_back = send_mesh(mut k, SWORD_EDGE_BACK_MESH, sword_outline(true, outfit))
 }
 
 /// One instance: x, z, facing, size (below 0 for a body that flashes) and
@@ -217,6 +235,45 @@ priv fn lowers_horn(e: rules.Enemy) -> bool {
     e.kind == rules.BEETLE && (e.state == rules.WARNING || e.charging)
 }
 
+// How one enemy stands in this picture: its place, facing, size, height and
+// whether it flashes.
+@derive(Copy)
+priv struct Posed {
+    x: f32
+    z: f32
+    fx: f32
+    fz: f32
+    // What a warning grows it by, 1 when there is none.
+    grown: f32
+    height: f32
+    flashes: bool
+}
+
+priv fn pose_of(e: rules.Enemy, feel: Feel, blend: f32, time: f32) -> Posed {
+    let at = drawn_at(e, blend)
+    let fx = e.face_x.to_f32() / rules.UNIT.to_f32()
+    let fz = e.face_y.to_f32() / rules.UNIT.to_f32()
+    let grown: f32 = 1.0
+    let height: f32 = if e.kind == rules.WASP {
+        1.0 + 0.08 * std.f32.sin(time * 9.0 + (e.id % 16).to_f32())
+    } else {
+        0.0
+    }
+    let along: f32 = 0.0
+    let warns = e.state == rules.WARNING
+    if warns {
+        // An ant rears up and a wasp rises; a beetle's horn goes down with
+        // its mesh. Each grows, and its edge flashes.
+        grown = 1.18
+        height += if e.kind == rules.BEETLE { 0.0 } else if e.kind == rules.WASP { 0.3 } else { 0.16 }
+    } else if e.state == rules.STRIKING {
+        along = if e.charging { 0.0 } else { 0.22 }
+        if e.kind == rules.WASP { height -= 0.45 }
+    }
+    let flashes = feel.flashing(e.id) || (warns && e.timer / 4 % 2 == 0)
+    Posed { x: at.x + fx * along, z: at.z + fz * along, fx: fx, fz: fz, grown: grown, height: height, flashes: flashes }
+}
+
 /// The places of the enemies of one kind, with their poses, and of those of
 /// that kind still falling. `time` moves the wasps. `lowered` asks for the
 /// beetles with their horn down, which are a mesh of their own.
@@ -224,37 +281,63 @@ pub fn foe_places(enemies: [rules.Enemy], falling: [Dying], feel: Feel, kind: u3
     let out: Vec<f32> = []
     for e in enemies {
         if e.kind != kind || lowers_horn(e) != lowered { continue }
-        let at = drawn_at(e, blend)
-        let fx = e.face_x.to_f32() / rules.UNIT.to_f32()
-        let fz = e.face_y.to_f32() / rules.UNIT.to_f32()
+        let p = pose_of(e, feel, blend, time)
         let size: f32 = if kind == rules.ANT { rules.enemy_radius(kind).to_f32() / ANT_DRAWN } else { 1.0 }
-        let height: f32 = if kind == rules.WASP {
-            1.0 + 0.08 * std.f32.sin(time * 9.0 + (e.id % 16).to_f32())
-        } else {
-            0.0
-        }
-        let along: f32 = 0.0
-        let warns = e.state == rules.WARNING
-        if warns {
-            // An ant rears up and a wasp rises; a beetle's horn goes down with
-            // its mesh. Each grows, and its edge flashes.
-            size *= 1.18
-            height += if kind == rules.BEETLE { 0.0 } else if kind == rules.WASP { 0.3 } else { 0.16 }
-        } else if e.state == rules.STRIKING {
-            along = if e.charging { 0.0 } else { 0.22 }
-            if kind == rules.WASP { height -= 0.45 }
-        }
-        let flashes = feel.flashing(e.id) || (warns && e.timer / 4 % 2 == 0)
-        put_place(mut out, at.x + fx * along, at.z + fz * along, fx, fz, if flashes { -size } else { size }, height)
+        if e.champion != 0 { size *= CHAMPION_SIZE }
+        size *= p.grown
+        put_place(mut out, p.x, p.z, p.fx, p.fz, if p.flashes { -size } else { size }, p.height)
     }
     for d in falling {
         if d.kind != kind || lowered { continue }
-        let part = std.f32.min(d.age / fall_seconds(d.kind), 1.0)
-        let turn = part * 9.0
-        // The blow that felled it still shows.
-        let size = 1.0 - 0.75 * part
-        let white = d.age < feel.flash_lasts()
-        put_place(mut out, d.x, d.z, std.f32.cos(turn), std.f32.sin(turn), if white { -size } else { size }, 0.7 * std.f32.sin(std.f32.PI * part))
+        let t = tumble_of(d, feel)
+        let size = if d.change != 0 { t.shrunk * CHAMPION_SIZE } else { t.shrunk }
+        put_place(mut out, d.x, d.z, t.fx, t.fz, if t.white { -size } else { size }, t.height)
+    }
+    out
+}
+
+// How a falling body stands: the way it has spun, how much of it is left, its
+// height and whether the blow that felled it still shows.
+@derive(Copy)
+priv struct Tumble {
+    fx: f32
+    fz: f32
+    shrunk: f32
+    height: f32
+    white: bool
+}
+
+priv fn tumble_of(d: Dying, feel: Feel) -> Tumble {
+    let part = std.f32.min(d.age / fall_seconds(d.kind), 1.0)
+    let turn = part * 9.0
+    Tumble {
+        fx: std.f32.cos(turn), fz: std.f32.sin(turn), shrunk: 1.0 - 0.75 * part,
+        height: 0.7 * std.f32.sin(std.f32.PI * part), white: d.age < feel.flash_lasts(),
+    }
+}
+
+// How high on its back each kind carries its shape.
+priv fn back_height(kind: u32) -> f32 {
+    if kind == rules.BEETLE { 0.86 } else if kind == rules.WASP { 0.1 } else { 0.3 }
+}
+
+/// The places of the shapes carried by the champions of one change: each rises,
+/// lunges, warns and flashes with its bug, and falls with it.
+pub fn crest_places(
+    enemies: [rules.Enemy], falling: [Dying], feel: Feel, change: u32, blend: f32, time: f32,
+) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for e in enemies {
+        if e.champion != change { continue }
+        let p = pose_of(e, feel, blend, time)
+        let size = p.grown
+        put_place(mut out, p.x, p.z, p.fx, p.fz, if p.flashes { -size } else { size }, p.height + back_height(e.kind))
+    }
+    for d in falling {
+        if d.change != change { continue }
+        let t = tumble_of(d, feel)
+        let size = t.shrunk
+        put_place(mut out, d.x, d.z, t.fx, t.fz, if t.white { -size } else { size }, t.height + back_height(d.kind) * size)
     }
     out
 }
@@ -264,12 +347,36 @@ pub struct Marks {
     pub rings: Vec<f32>
     pub discs: Vec<f32>
     pub wedges: Vec<f32>
+    /// The spikes across the marks that will burst.
+    pub spikes: Vec<f32>
 }
 
-/// The warnings, the charges, the wasps' shadows and the enemy under the
-/// pointer.
-pub fn marks(enemies: [rules.Enemy], blend: f32, under_pointer: u32) -> Marks {
-    let m = Marks { rings: [], discs: [], wedges: [] }
+// A mark that will burst: a ring as wide as the burst, one that grows to meet it
+// at the burst, and spikes across the outer one. No disc, so that bugs stay
+// readable on it.
+priv fn burst_mark(mut m: Marks, b: rules.Burst, tick: u32, blend: f32) {
+    let x = metres(b.x)
+    let z = metres(b.y)
+    let reach = rules.BURST_REACH.to_f32() / rules.UNIT.to_f32()
+    let after = rules.BURST_AFTER.to_f32()
+    let share = std.f32.clamp((after - (b.at.to_f32() + 1.0 - tick.to_f32()) + blend) / after, 0.0, 1.0)
+    put_place(mut m.rings, x, z, 1.0, 0.0, reach, 0.03)
+    put_place(mut m.rings, x, z, 1.0, 0.0, reach * share, 0.03)
+    for k in 0..BURST_SPIKES {
+        let angle = std.f32.TAU * k.to_f32() / BURST_SPIKES.to_f32()
+        let fx = std.f32.cos(angle)
+        let fz = std.f32.sin(angle)
+        put_place(mut m.spikes, x + fx * reach, z + fz * reach, fx, fz, SPIKE_SIZE, 0.04)
+    }
+}
+
+/// The marks that will burst, first so that no limit drops them, then the
+/// warnings, the charges, the wasps' shadows and the enemy under the pointer.
+pub fn marks(enemies: [rules.Enemy], bursts: [rules.Burst], tick: u32, blend: f32, under_pointer: u32) -> Marks {
+    let m = Marks { rings: [], discs: [], wedges: [], spikes: [] }
+    for b in bursts {
+        burst_mark(mut m, b, tick, blend)
+    }
     for e in enemies {
         let at = drawn_at(e, blend)
         let r = rules.enemy_radius(e.kind).to_f32() / rules.UNIT.to_f32()
@@ -340,7 +447,15 @@ pub fn inside_picture(enemies: [rules.Enemy], screen: Screen) -> u32 {
 
 // Whether ink reaching `reach` from (x, z) would lie on an enemy's warning ring
 // or charge wedge, both ink too.
-priv fn on_warning(enemies: [rules.Enemy], blend: f32, x: f32, z: f32, reach: f32) -> bool {
+priv fn on_warning(
+    enemies: [rules.Enemy], bursts: [rules.Burst], blend: f32, x: f32, z: f32, reach: f32,
+) -> bool {
+    for b in bursts {
+        let dx = x - metres(b.x)
+        let dz = z - metres(b.y)
+        let clear = rules.BURST_REACH.to_f32() / rules.UNIT.to_f32() + MARK_PAST + reach
+        if dx * dx + dz * dz < clear * clear { return true }
+    }
     for e in enemies {
         if e.state != rules.WARNING { continue }
         let at = drawn_at(e, blend)
@@ -363,8 +478,11 @@ priv fn on_warning(enemies: [rules.Enemy], blend: f32, x: f32, z: f32, reach: f3
     false
 }
 
-/// Splashes on the ground; none over Bob's pale ring or an enemy's warning.
-pub fn splash_places(feel: Feel, pose: Pose, enemies: [rules.Enemy], blend: f32) -> Vec<f32> {
+/// Splashes on the ground; none over Bob's pale ring, an enemy's warning or a
+/// mark that will burst.
+pub fn splash_places(
+    feel: Feel, pose: Pose, enemies: [rules.Enemy], bursts: [rules.Burst], blend: f32,
+) -> Vec<f32> {
     let out: Vec<f32> = []
     for m in feel.marks {
         let size = m.size * std.f32.min(1.0, (MARK_LIFE - m.age) / MARK_FADE)
@@ -373,7 +491,7 @@ pub fn splash_places(feel: Feel, pose: Pose, enemies: [rules.Enemy], blend: f32)
         let reach = size * SPLASH_REACH
         let clear = CLEAR_AROUND + reach
         if size <= 0.0 || dx * dx + dz * dz < clear * clear { continue }
-        if on_warning(enemies, blend, m.x, m.z, reach) { continue }
+        if on_warning(enemies, bursts, blend, m.x, m.z, reach) { continue }
         put_place(mut out, m.x, m.z, m.fx, m.fz, size, 0.008)
     }
     out
@@ -420,17 +538,83 @@ pub fn lift(mut k: web.GpuBuf, pose: Pose, on: bool) {
     k.uniform_3f("u_lift", pose.x, pose.z, if on { LIFT } else { 0.0 })
 }
 
+/// This picture's places of the four kinds of body, worked out once and drawn
+/// twice: into the shadow and into the scene.
+pub struct Bodies {
+    pub ants: Vec<f32>
+    pub wasps: Vec<f32>
+    pub beetles: Vec<f32>
+    /// The beetles with their horn down.
+    pub dipped: Vec<f32>
+    /// The shapes on the champions' backs.
+    pub hard: Vec<f32>
+    pub quick: Vec<f32>
+    pub bursting: Vec<f32>
+}
+
+pub fn bodies_of(s: Scene, blend: f32) -> Bodies {
+    let time = s.world.tick.to_f32() / 60.0
+    let enemies = s.world.enemies.view_of()
+    let falling = s.feel.bodies.view_of()
+    Bodies {
+        ants: foe_places(enemies, falling, s.feel, rules.ANT, blend, time, false),
+        wasps: foe_places(enemies, falling, s.feel, rules.WASP, blend, time, false),
+        beetles: foe_places(enemies, falling, s.feel, rules.BEETLE, blend, time, false),
+        dipped: foe_places(enemies, falling, s.feel, rules.BEETLE, blend, time, true),
+        hard: crest_places(enemies, falling, s.feel, rules.HARD_SHELL, blend, time),
+        quick: crest_places(enemies, falling, s.feel, rules.QUICK, blend, time),
+        bursting: crest_places(enemies, falling, s.feel, rules.BURSTING, blend, time),
+    }
+}
+
+priv fn send_places(mut k: web.GpuBuf, buffer: u32, at: [f32]) {
+    let count = at.len() / 6
+    let held = if count > MAX_DRAWN { MAX_DRAWN } else { count }
+    if held == 0 { return }
+    let bytes = bytes_of(at[0..(held * 6)])
+    k.update_buffer(buffer, 0, bytes.view_of())
+}
+
+/// Sends the bodies' places; draw_bodies draws them as often as is wanted.
+pub fn send_bodies(mut k: web.GpuBuf, b: Bodies) {
+    send_places(mut k, ANT_FOES, b.ants.view_of())
+    send_places(mut k, WASP_FOES, b.wasps.view_of())
+    send_places(mut k, BEETLE_FOES, b.beetles.view_of())
+    send_places(mut k, DIPPED_FOES, b.dipped.view_of())
+    send_places(mut k, HARD_PLACES, b.hard.view_of())
+    send_places(mut k, QUICK_PLACES, b.quick.view_of())
+    send_places(mut k, BURSTING_PLACES, b.bursting.view_of())
+}
+
+priv fn draw_kind(mut k: web.GpuBuf, mesh: u32, buffer: u32, corners: u32, numbers: u64) {
+    let count = numbers / 6
+    let held = if count > MAX_DRAWN { MAX_DRAWN } else { count }
+    if held > 0 { draw(mut k, mesh, buffer, corners, held.to_u32()) }
+}
+
+pub fn draw_bodies(mut k: web.GpuBuf, b: Bodies, corners: FoeCorners) {
+    draw_kind(mut k, ANT_MESH_FOE, ANT_FOES, corners.ant, b.ants.len())
+    draw_kind(mut k, WASP_MESH, WASP_FOES, corners.wasp, b.wasps.len())
+    draw_kind(mut k, BEETLE_MESH, BEETLE_FOES, corners.beetle, b.beetles.len())
+    draw_kind(mut k, DIPPED_MESH, DIPPED_FOES, corners.dipped, b.dipped.len())
+    draw_kind(mut k, HARD_MESH, HARD_PLACES, corners.hard_crest, b.hard.len())
+    draw_kind(mut k, QUICK_MESH, QUICK_PLACES, corners.quick_crest, b.quick.len())
+    draw_kind(mut k, BURSTING_MESH, BURSTING_PLACES, corners.bursting_crest, b.bursting.len())
+}
+
 /// The bugs, their marks, the sweep's arc and the flare's ring.
-pub fn draw_foes(mut k: web.GpuBuf, s: Scene, shown: Shown, blend: f32, under_pointer: u32) {
+pub fn draw_foes(mut k: web.GpuBuf, s: Scene, shown: Shown, blend: f32, under_pointer: u32, bodies: Bodies) {
     let corners = s.foe_corners
-    let m = marks(s.world.enemies.view_of(), blend, under_pointer)
+    let m = marks(
+        s.world.enemies.view_of(), s.world.bursts.view_of(), s.world.tick, blend, under_pointer,
+    )
     let hero = s.world.players[0]
     if s.ring_age < RING_SECONDS {
         let grown = std.f32.min(1.0, s.ring_age / 0.2)
         put_place(mut m.rings, s.ring_x, s.ring_z, 1.0, 0.0, s.ring_reach * grown, 0.06)
         put_place(mut m.rings, s.ring_x, s.ring_z, 1.0, 0.0, s.ring_reach * grown * 0.72, 0.06)
     }
-    let splashes = splash_places(s.feel, s.pose, s.world.enemies.view_of(), blend)
+    let splashes = splash_places(s.feel, s.pose, s.world.enemies.view_of(), s.world.bursts.view_of(), blend)
     // Splashes and a wasp's dark spot lie on the ground: ink running up a wall
     // would look wrong.
     lift(mut k, s.pose, false)
@@ -438,11 +622,17 @@ pub fn draw_foes(mut k: web.GpuBuf, s: Scene, shown: Shown, blend: f32, under_po
     // bug's middle for the bug.
     if (s.show & 4) == 0 {
         send(mut k, SPLASH_MESH, MARK_PLACES, corners.splash, mut splashes, MAX_MARKS)
+        if s.flash_shows() {
+            let flash: Vec<f32> = []
+            put_place(mut flash, s.pose.x, s.pose.z, 1.0, 0.0, FLASH_REACH, FLASH_HIGH)
+            send(mut k, FLASH_MESH, FLASH_PLACES, corners.flash, mut flash, 1)
+        }
         send(mut k, DISC_MESH, DISC_PLACES, corners.disc, mut m.discs, MAX_DRAWN)
     }
     lift(mut k, s.pose, (s.show & 32) == 0)
     send(mut k, RING_MESH, RING_PLACES, corners.ring, mut m.rings, MAX_DRAWN)
     send(mut k, WEDGE_MESH, WEDGE_PLACES, corners.wedge, mut m.wedges, MAX_DRAWN)
+    send(mut k, SHARD_MESH, BURST_PLACES, corners.shard, mut m.spikes, MAX_DRAWN)
     // The arc lingers a quarter of a second.
     if hero.swing_t < rules.SWEEP_SLOW + 4 && (s.show & 8) == 0 {
         let arc: Vec<f32> = []
@@ -465,46 +655,10 @@ pub fn draw_foes(mut k: web.GpuBuf, s: Scene, shown: Shown, blend: f32, under_po
         }
         send(mut k, mesh, ARC_PLACES, count, mut arc, 1)
     }
-    let time = s.world.tick.to_f32() / 60.0
-    let ants = foe_places(s.world.enemies.view_of(), s.feel.bodies.view_of(), s.feel, rules.ANT, blend, time, false)
-    send(mut k, ANT_MESH_FOE, ANT_FOES, corners.ant, mut ants, MAX_DRAWN)
-    let wasps = foe_places(s.world.enemies.view_of(), s.feel.bodies.view_of(), s.feel, rules.WASP, blend, time, false)
-    send(mut k, WASP_MESH, WASP_FOES, corners.wasp, mut wasps, MAX_DRAWN)
-    let beetles = foe_places(s.world.enemies.view_of(), s.feel.bodies.view_of(), s.feel, rules.BEETLE, blend, time, false)
-    send(mut k, BEETLE_MESH, BEETLE_FOES, corners.beetle, mut beetles, MAX_DRAWN)
-    let dipped = foe_places(s.world.enemies.view_of(), s.feel.bodies.view_of(), s.feel, rules.BEETLE, blend, time, true)
-    send(mut k, DIPPED_MESH, DIPPED_FOES, corners.dipped, mut dipped, MAX_DRAWN)
+    draw_bodies(mut k, bodies, corners)
     if (s.show & 8) == 0 { draw_trail(mut k, s.feel, shown, corners) }
     let sparks = spark_places(s.feel)
     send(mut k, SHARD_MESH, SPARK_PLACES, corners.shard, mut sparks, MAX_SPARKS)
-}
-
-/// Bob's outline, drawn over whatever stands between him and the camera. Depth
-/// testing is off when this is carried out.
-pub fn draw_outline(mut k: web.GpuBuf, shown: Shown, corners: FoeCorners, in_hand: MoveCorners) {
-    let pose = shown.pose
-    let yaw = YAW + pose.turn
-    let at: Vec<f32> = []
-    put_place(mut at, pose.x, pose.z, std.f32.cos(yaw), -std.f32.sin(yaw), shown.size, pose.height)
-    k.uniform_2f("u_squash", pose.tall, 2.0 - pose.tall)
-    k.uniform_3f("u_lean", LEAN, std.f32.sin(YAW), std.f32.cos(YAW))
-    k.uniform_3f("u_bend", shown.bend_x, shown.bend_z, shown.fold)
-    k.uniform_3f("u_sway", shown.sway[0], shown.sway[1], shown.sway[2])
-    let mesh = if pose.back { OUTLINE_BACK_MESH } else { OUTLINE_MESH }
-    let count = if pose.back { corners.outline_back } else { corners.outline }
-    send(mut k, mesh, ARC_PLACES, count, mut at, 1)
-    k.uniform_3f("u_sway", 0.0, 0.0, 0.0)
-    if !shown.blade.held {
-        let edge = if pose.back { SWORD_EDGE_BACK_MESH } else { SWORD_EDGE_MESH }
-        let corners_of = if pose.back { corners.sword_edge_back } else { corners.sword_edge }
-        let again: Vec<f32> = []
-        put_place(mut again, pose.x, pose.z, std.f32.cos(yaw), -std.f32.sin(yaw), shown.size, pose.height)
-        send(mut k, edge, ARC_PLACES, corners_of, mut again, 1)
-    }
-    k.uniform_3f("u_bend", 0.0, 0.0, 0.0)
-    if shown.blade.held { draw_blade_edge(mut k, shown, in_hand) }
-    k.uniform_2f("u_squash", 1.0, 1.0)
-    k.uniform_3f("u_lean", 0.0, std.f32.sin(YAW), std.f32.cos(YAW))
 }
 
 // --- the display ---------------------------------------------------------
@@ -551,6 +705,22 @@ pub fn hud(hero: rules.Player, most: i32, height: f32, refused: bool) -> Hud {
     }
     let size: f32 = if refused { 26.0 } else { 18.0 }
     cell(mut h, 28.0, height - 76.0, size, hero.flare_wait == 0, true)
+    h
+}
+
+/// The display by touch: at the top left, out of the thumbs' way, life in rows
+/// of 15 small squares and the tide under them. The Flare button says whether
+/// the flare is ready.
+pub fn hud_by_touch(hero: rules.Player, most: i32) -> Hud {
+    let h = Hud { under: [], over: [], hole: [] }
+    let squares = (most + 4) / 5
+    for i in 0..squares {
+        cell(mut h, 16.0 + 12.0 * (i % 15).to_f32(), 16.0 + 12.0 * (i / 15).to_f32(), 8.0, hero.life > i * 5, false)
+    }
+    let tide_y = 18.0 + 12.0 * ((squares + 14) / 15).to_f32()
+    for i in 0..10i32 {
+        cell(mut h, 16.0 + 12.0 * i.to_f32(), tide_y, 8.0, hero.tide >= (i + 1) * 100, false)
+    }
     h
 }
 

@@ -401,9 +401,9 @@ pub fn gone_line(gone: [u32]) -> str {
 }
 
 /// The number of a find's fact (web/facts.js): its number, then 32 for each
-/// rank, 128 when it changes a move, 256 for each find worn and 2,048 for who
+/// rank, 128 when it changes a move, 256 for each find worn and 4,096 for who
 /// asked (`by`: 0 the tongue, 1 E, 2 a press).
 pub fn find_fact(no: u32, held: u32, by: u32) -> u32 {
     let moves: u32 = if rules.changes_move(no) { 1 } else { 0 }
-    no + 32 * rules.find_rank(no) + 128 * moves + 256 * held + 2048 * by
+    no + 32 * rules.find_rank(no) + 128 * moves + 256 * held + 4096 * by
 }

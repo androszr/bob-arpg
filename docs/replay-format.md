@@ -24,12 +24,23 @@ native program in `tools/replay/` and the browser file) and
 | `heap` | true or false | no, `false` | every body starts on one spot |
 | `loot` | true or false | no, `false` | finds drop and are taken. Left out, the run has none, and its state, chances and fingerprints are those of before there were finds |
 | `bag` | true or false | no, `false` | with `loot`: finds are carried in a backpack, and wearing gives no life. Left out, the older rule of wearing holds, and the fingerprints are those of before there was a backpack |
-| `gear` | whole number | no, 0 | with `loot`: the set of places. 0 or left out is three places and twelve finds, as before there were five; 1 is Sword, Armor, Gloves, Shoes and Charm with seventeen finds; 2 is the same, and Whetstone, Nicked Edge, Twin Cut, Spring Leg and Ink Wake also change the fight (`docs/fight.md`, "Finds"), with the running dash's step and the running sweep's sword in the fingerprint. A number above the known ones is refused. Written only when not 0 |
+| `gear` | whole number | no, 0 | with `loot`: the set of places. 0 or left out is three places and twelve finds, as before there were five; 1 is Sword, Armor, Gloves, Shoes and Charm with seventeen finds; 2 is the same, and Whetstone, Nicked Edge, Twin Cut, Spring Leg and Ink Wake also change the fight (`docs/fight.md`, "Finds"), with the running dash's step and the running sweep's sword in the fingerprint; 3 is ten places (helmet, necklace, belt and two for rings after the five) and thirty finds, with Heron Brow's count of blows and Still Pond's wait in the fingerprint. A number above the known ones is refused. Written only when not 0 |
 | `dungeon` | whole number 1 to 999,999 | no, 0 | the number of the dungeon played, with `scene` `arena` (another scene with it is refused). 0 or left out is no dungeon: the state and fingerprints are those of before there were dungeons. A number above the range is clamped into it |
+| `champions` | true or false | no, `false` | with `scene` `arena`: champions lead packs (`docs/fight.md`, "Enemies"), with their stream, each enemy's change and the marks waiting to burst in the fingerprint. Left out, the run has none, and its state, chances and fingerprints are those of before there were champions. Written by a live run beside `loot` |
+| `worn` | list of `{at, no, roll}` | no, empty | the finds worn at the start: the place `at` (0 or left out is the first), the find `no` and its `roll` (0 or left out for a find with none). Written only when there is one |
+| `carried` | list of `{no, roll}` | no, empty | the finds carried at the start, in their order. Written only when there is one |
 | `inputs` | list of `{tick, x, y, …}` (below) | no, empty | what was asked, in tick order, only at ticks where something changed |
 | `expect` | list of `{tick, fingerprint}` | no, empty | the fingerprint after `tick` steps, in tick order |
 
 - A recording kept in `replays/` expects at least its last tick.
+- `worn` and `carried` are refused when either holds a find and one of these is
+  so: no `loot`, no `bag` or no `dungeon`; more worn than the set has places, or
+  more than 12 carried; a `no` the set does not hold; a `roll` outside the find's
+  range (refused, never clamped); a worn `at` that is not the find's place in the
+  set (from set 3 a ring may be at 8 or 9), two at one `at`, or one find worn
+  twice; a carried one with an `at`. A reader older than these
+  keys starts him bare and already differs at tick 0, because the finds are in
+  the fingerprint.
 - `inputs` are whole numbers in the rules' own units (1/1024 m in the 40 m
   arena), never positions on the screen. An input at tick `t` is taken by the step
   from `t` to `t + 1`, and `t` is below `ticks`.
@@ -58,7 +69,7 @@ as a JavaScript number. The Node side reads them with `BigInt`.
 | `foe` | 0 | the number of the enemy the left press began on; 0 for the ground |
 | `find` | 0 | the serial of the find on the ground the left press began on; 0 for none |
 | `take` | 0 | the serial of a find asked to be taken, by E or by a press near it; the same as `find` for a press on a find farther off, which also lays the worn one down there. Written only when not 0 |
-| `bag` | 0 | a change of the backpack: 1 wear the carried find at `slot`, 2 drop it, 3 drop the find worn in the place `slot`. Such an input steers nothing. Written only when not 0 |
+| `bag` | 0 | a change of the backpack: 1 wear the carried find at `slot`, 2 drop it, 3 drop the find worn in the place `slot`; from set 3, 4 and 5 wear the carried ring at `slot` in the first or the second ring place, or where the same ring already is. Such an input steers nothing. Written only when not 0 |
 | `slot` | 0 | the carried find's place in the list, or the worn place, from 0. Written only when not 0 |
 | `gx`, `gy` | 0 | the way the movement keys push, about 1024 long; both 0 for none; it stays so until an input says otherwise. Written only when one is not 0 |
 

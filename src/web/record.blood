@@ -14,21 +14,64 @@ pub const RECORD_UNTIL: u8 = 4
 /// Recording stops after thirty minutes; the game goes on.
 pub const RECORD_TICKS: u32 = 108000
 
-pub fn head_line(seed: u64, scene: str, loot: bool) -> str {
+/// The head of a run of `world`, in the scene named. `champions` is written
+/// only when the world has them.
+pub fn head_line(world: rules.World, scene: str, loot: bool) -> str {
+    let seed = world.seed
     let out = "\"format\":1,\"name\":\"live\",\"scene\":\"$scene\",\"content\":\"${rules.MOVE_CONTENT}\",\"seed\":\"$seed\",\"bodies\":0"
     if loot {
-        out.push(",\"loot\":true,\"bag\":true,\"gear\":")
+        out.push(",\"loot\":true")
+        if world.champions { out.push(",\"champions\":true") }
+        out.push(",\"bag\":true,\"gear\":")
         std.text.push_u64(mut out, rules.GEAR_WORN.to_u64())
     }
     out
 }
 
-/// The head of a run in the dungeon of `number`.
-pub fn dungeon_head(seed: u64, number: u32) -> str {
-    let out = head_line(seed, "arena", true)
+/// The head of the run that starts with `world`, a dungeon: its seed, its number
+/// and the finds he has as it begins.
+pub fn dungeon_head(world: rules.World) -> str {
+    let out = head_line(world, "arena", true)
     out.push(",\"dungeon\":")
-    std.text.push_u64(mut out, number.to_u64())
+    std.text.push_u64(mut out, world.dungeon.number.to_u64())
+    let worn: Vec<str> = []
+    for i in 0..world.loot.worn.len() {
+        let find = world.loot.worn[i]
+        if find.no == 0 { continue }
+        // The head names today's set; a run played back from the first set has
+        // its places elsewhere.
+        let at = if world.loot.gear == 0 { rules.place_for(rules.GEAR_WORN, find.no) } else { i }
+        let keys = find_keys(find)
+        worn.push("{\"at\":$at,$keys")
+    }
+    push_list(mut out, "worn", worn)
+    let carried: Vec<str> = []
+    for find in world.loot.bag {
+        let keys = find_keys(find)
+        carried.push("{$keys")
+    }
+    push_list(mut out, "carried", carried)
     out
+}
+
+// A find's number and roll, and the closing brace; a roll of 0 is left out.
+priv fn find_keys(find: rules.Worn) -> str {
+    let out = "\"no\":${find.no}"
+    if find.roll != 0 {
+        out.push(",\"roll\":")
+        std.text.push_i64(mut out, find.roll.to_i64())
+    }
+    out.push("}")
+    out
+}
+
+// Written only when there is a find.
+priv fn push_list(mut out: str, key: str, items: Vec<str>) {
+    if items.is_empty() { return }
+    out.push(",\"$key\":[")
+    let joined = std.text.join(items, ",")
+    out.push(joined)
+    out.push("]")
 }
 
 pub fn input_line(tick: u32, o: rules.Order) -> str {

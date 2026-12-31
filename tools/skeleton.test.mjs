@@ -442,13 +442,15 @@ const RULES_NAMES = new Set(['start', 'start_heap', 'step', 'Order', 'World', 'f
   'SWEEP_SLOW', 'RISE_AT', 'CONTROL_AT', 'SWEPT', 'FLARED', 'FALL', 'FELL', 'ROSE',
   'DASHED',
   // What the feel and the sound read of a tick, and the measuring arena.
-  'Event', 'HIT', 'HURT', 'start_measure',
+  'Event', 'HIT', 'HURT', 'WARNED', 'start_measure',
   // Finds: what the picture, the sound and the words read of them.
   'start_loot', 'start_worn', 'DROPPED', 'PICKED', 'ECHOED', 'WAKED', 'Lying', 'Worn', 'Wake', 'MOST_LYING',
   'PEBBLE', 'SHELL', 'PEARL', 'find_rank', 'find_name', 'find_line', 'place_name', 'changes_move', 'most_life',
   'sweep_shape', 'in_reach', 'nearest_find', 'start_take',
+  // What the thumbs' aim reads: how far a bug is and whether Bob sees it.
+  'length', 'sees',
   // The dungeon: its start, what the view reads of it and its events.
-  'start_dungeon_loot', 'start_dungeon_worn', 'start_dungeon_measure', 'dungeon_number', 'place_print', 'solid',
+  'start_dungeon_loot', 'start_dungeon_worn', 'start_dungeon_from', 'place_for', 'start_dungeon_measure', 'dungeon_number', 'place_print', 'solid',
   'TILES', 'CELL_TILES', 'MOST_NUMBER', 'Lamp', 'BACK', 'DONE',
   // The backpack: what the panel and the lines read, the one change the tick and
   // the panel share, and the scene of tools/check-bag.mjs.
@@ -463,7 +465,24 @@ const RULES_NAMES = new Set(['start', 'start_heap', 'step', 'Order', 'World', 'f
   'INK_WAKE',
   // What he wears is felt: the set it begins with, a find's line in a set and the
   // width of Twin Cut's arc.
-  'GEAR_FELT', 'find_line_in', 'TWIN_COS']);
+  'GEAR_FELT', 'find_line_in', 'TWIN_COS',
+  // Ten places: the finds the panel words, the places the picture draws or leaves out and
+  // the blow that was turned.
+  'ACORN_CAP', 'SNAIL_BROW', 'HERON_BROW', 'FLY_STRING', 'RAIN_BEADS', 'STILL_POND', 'ROOT_BELT', 'SNAP_BELT',
+  'BREAKWATER', 'GRIT_RING', 'DEW_RING', 'SPARK_RING', 'SPLINTER_RING', 'HELMET', 'NECKLACE', 'BELT', 'RING', 'TURNED',
+  // Champions: what the picture, the sound and the count read of them, and the
+  // scene of tools/check-champions.mjs.
+  'HARD_SHELL', 'QUICK', 'BURSTING', 'Burst', 'BURST', 'CHAMPION_FELL', 'BURST_REACH', 'BURST_AFTER', 'make_champion',
+  'start_champions',
+  // The panel's pictures and slots: the finds that have new drawings and their
+  // number, a find's place in a run, and the third ring that asks which comes off.
+  'ECHO_THROAT', 'UNDERTOW', 'FINDS', 'RING_TWO', 'GEAR_TEN', 'place_for', 'place_for_worn', 'BAG_WEAR_RING',
+  'BAG_WEAR_RING_TWO',
+  // The finds tools/check-bag.mjs asks to carry, with the least they roll.
+  'roll_low',
+  // What the panel asks place_for_worn about.
+  'Loot',
+  ]);
 
 const reaches = (project) => lines(project, DRAWING, (line) => {
   for (const [, name] of line.matchAll(/\brules\.(\w+)/g)) {
@@ -548,7 +567,8 @@ test('R6 planted: with a parameter and trailing; ?? and a plain ? are fine', () 
   assert.equal(faults.length, 2, faults.join('\n'));
 });
 
-// A `mut` argument written inside a call that is itself an argument.
+// A `mut` argument written inside a call that is itself an argument, or a draw
+// (`.next()`, which changes its generator) written inside any call's arguments.
 function nestedChanges(project) {
   const faults = [];
   for (const path of under(project, BLOOD)) {
@@ -560,6 +580,8 @@ function nestedChanges(project) {
       else if (/^mut\s/.test(text.slice(i, i + 4)) && /[(,\s]/.test(text[i - 1] ?? '')
         && calls.filter(Boolean).length >= 2) {
         faults.push(`${path}:${text.slice(0, i).split('\n').length}: a value is changed inside another call's arguments`);
+      } else if (text.startsWith('.next()', i) && calls.some(Boolean)) {
+        faults.push(`${path}:${text.slice(0, i).split('\n').length}: a draw is taken inside a call's arguments`);
       }
     }
   }
@@ -568,6 +590,14 @@ function nestedChanges(project) {
 
 test('R7 no value is changed inside another call\'s arguments', () => {
   assert.deepEqual(nestedChanges(real), []);
+});
+
+test('R7 planted: a draw inside a call or its record; one kept first is fine', () => {
+  const faults = nestedChanges(planted({
+    'src/web/a.blood': 'put(mut c, d.next())\nadd(mut c, Piece {\n  shade: d.next(),\n})\n'
+      + 'let shade = 0.3 * (d.next() - 0.5)\nput(mut c, shade)',
+  }));
+  assert.equal(faults.length, 2, faults.join('\n'));
 });
 
 test('R7 planted: a nested mut argument; a plain one is fine', () => {
@@ -579,7 +609,9 @@ test('R7 planted: a nested mut argument; a plain one is fine', () => {
 const LOADER_EXPORTS = new Set(['__wasm_call_ctors', 'blood_alloc', 'memory', 'scene_open', 'scene_frame',
   'scene_ask', 'scene_input', 'scene_state', 'sound_bank',
   // Plays a recording in the picture, for tools/check-dungeon.mjs.
-  'scene_play']);
+  'scene_play',
+  // Makes the inked pictures of the finds, a slice at a time.
+  'items_open', 'items_make', 'items_close']);
 const LOADER = /^web\/.*\.(js|html)$/;
 
 function loaderFaults(project) {
@@ -781,8 +813,9 @@ test('look planted: a clash between two files is found, and the ant\'s second na
   assert.deepEqual(faults, ['REED_ARC_MESH and WALL_MESH are both buffer 56']);
 });
 
-// Colours live in src/web/palette.blood; shaders write amounts of light, the
-// same for red, green and blue. Bob's own files carry their colours.
+// Colours live in src/web/palette.blood; no shader writes one of its own: a
+// colour a shader draws is amounts of light or a value handed over from the
+// palette. Bob's own files carry their colours.
 const colours = (project) => under(project, DRAWING)
   .filter((path) => path !== 'src/web/palette.blood' && !/^src\/web\/bob(\/|\.blood)/.test(path))
   .flatMap((path) => project.read(path).split('\n').flatMap((line, i) => {
@@ -810,10 +843,17 @@ test('R14 planted: a shader that writes red and a second ink', () => {
 
 // docs/look.md, "How the look is checked": the order of brightness and the
 // contrast relations, worked out from the palette, and every palette value a
-// grey (one number for red, green and blue), but for the three ranks of finds:
-// never green, which is Bob's, clear against paper and ink, and apart from each
-// other. Bob's own colours are in bob.blood.
+// grey (one number for red, green and blue), but for the three ranks of finds
+// and the levels' sets. A rank is never green, which is Bob's, is clear against
+// paper and ink, and apart from the others. A level's colours lie within 30
+// degrees of its main one and are never green. Bob's own colours are in
+// bob.blood.
+const LEVEL_HUES = { CELLARS: 38, ROOTS: 206, COMB: 6 };
+const LEVEL_NAMES = ['FLOOR', 'FLOOR_2', 'TOP', 'SIDE', 'INK', 'FOG', 'SUN', 'SKY', 'LAMP', 'PROP', 'PALE', 'GLOW'];
+const LEVEL_VALUE = new RegExp(`^(${Object.keys(LEVEL_HUES).join('|')})_(${LEVEL_NAMES.join('|')})$`);
+const apart = (a, b) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
 const RANKS = ['PEBBLE_COLOUR', 'SHELL_COLOUR', 'PEARL_COLOUR'];
+const MATTER_VALUE = /^(MATTER_\w+|ITEM_INK)$/;
 
 // The hue of a colour in degrees; a grey has none.
 function hueOf([r, g, b]) {
@@ -829,10 +869,16 @@ function paletteFaults(project) {
   const faults = [];
   const values = {};
   const ranks = {};
+  const levels = {};
+  const matter = {};
   for (const [, name, type, value] of text.matchAll(/^pub const (\w+): ([^=]+?)\s*=\s*(.+)$/gm)) {
     const three = value.startsWith('[') ? value.slice(1, -1).split(',').map(Number) : [];
     if (RANKS.includes(name) && type === '[f32; 3]' && three.length === 3 && three.every(Number.isFinite)) {
       ranks[name] = three;
+    } else if (LEVEL_VALUE.test(name) && type === '[f32; 3]' && three.length === 3 && three.every(Number.isFinite)) {
+      levels[name] = three;
+    } else if (MATTER_VALUE.test(name) && type === '[f32; 3]' && three.length === 3 && three.every(Number.isFinite)) {
+      matter[name] = three;
     } else if (type === 'f32' && Number.isFinite(Number(value))) values[name] = Number(value);
     else faults.push(`${name} is not one number, so it may not be a grey`);
   }
@@ -844,6 +890,12 @@ function paletteFaults(project) {
   if (!(INK < PAPER && PAPER < GLOW_WHITE)) faults.push('the order of brightness is not ink, paper, white');
   const luminance = ([r, g, b]) => 0.2126 * light(r) + 0.7152 * light(g) + 0.0722 * light(b);
   const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  // What the finds are made of, and their ink and light: any quiet colour, never
+  // green. Near greys have no hue worth holding to.
+  for (const [name, value] of Object.entries(matter)) {
+    const hue = hueOf(value);
+    if (Math.max(...value) - Math.min(...value) >= 0.08 && hue > 60 && hue < 190) faults.push(`${name} is green`);
+  }
   const hues = [];
   for (const name of RANKS) {
     if (!ranks[name]) {
@@ -863,11 +915,38 @@ function paletteFaults(project) {
     if (contrast(at, light(PAPER)) < 3) faults.push(`${name} against paper is under 3 to 1`);
     if (contrast(at, light(INK)) < 3) faults.push(`${name} against ink is under 3 to 1`);
   }
+  for (const [level, main] of Object.entries(LEVEL_HUES)) {
+    // A palette with none of a level's values is an older one, or a planted one.
+    if (!LEVEL_NAMES.some((part) => levels[`${level}_${part}`])) continue;
+    const of = (part) => levels[`${level}_${part}`];
+    for (const part of LEVEL_NAMES) {
+      const value = of(part);
+      if (!value) {
+        faults.push(`${level}_${part} is missing`);
+        continue;
+      }
+      // Near greys have no hue worth holding to.
+      if (Math.max(...value) - Math.min(...value) < 0.08) continue;
+      const hue = hueOf(value);
+      if (hue > 60 && hue < 190) faults.push(`${level}_${part} is green`);
+      else if (apart(hue, main) > 30) faults.push(`${level}_${part} is not of its level's colour`);
+    }
+    if (LEVEL_NAMES.some((part) => !of(part))) continue;
+    const at = (part) => luminance(of(part));
+    if (contrast(at('FLOOR'), at('INK')) < 8) faults.push(`${level}_FLOOR against ${level}_INK is under 8 to 1`);
+    if (!(at('SIDE') < at('TOP'))) faults.push(`${level}_SIDE is not darker than ${level}_TOP`);
+    if (at('TOP') > at('FLOOR')) faults.push(`${level}_TOP is lighter than ${level}_FLOOR`);
+  }
   return faults;
 }
 
-test('look: the palette is grey but for three ranks, in order, and paper stands out from ink', () => {
+test('look: the palette is grey but for three ranks and the levels, in order, and paper stands out from ink', () => {
   assert.deepEqual(paletteFaults(real), []);
+  for (const level of Object.keys(LEVEL_HUES)) {
+    for (const part of LEVEL_NAMES) {
+      assert.match(real.read('src/web/palette.blood'), new RegExp(`^pub const ${level}_${part}:`, 'm'));
+    }
+  }
 });
 
 test('look planted: a colour, a pale ink and white below paper', () => {
@@ -883,6 +962,26 @@ test('look planted: a colour, a pale ink and white below paper', () => {
       + ranks.replace('[0.357, 0.471, 0.588]', '[0.1, 0.5, 0.1]'),
   }));
   assert.deepEqual(green, ['PEBBLE_COLOUR is green']);
+});
+
+test('look planted: a green matter of a find', () => {
+  const base = real.read('src/web/palette.blood');
+  assert.match(base, /^pub const MATTER_STRAW: \[f32; 3\]/m);
+  assert.match(base, /^pub const ITEM_INK: \[f32; 3\]/m);
+  const green = base.replace(/^(pub const MATTER_STRAW: \[f32; 3\] = ).*$/m, '$1[0.3, 0.6, 0.2]');
+  assert.deepEqual(paletteFaults(planted({ 'src/web/palette.blood': green })), ['MATTER_STRAW is green']);
+});
+
+test('look planted: a green level, a colour of another level, a pale ink and walls out of order', () => {
+  const base = real.read('src/web/palette.blood');
+  const faults = (name, value) => paletteFaults(planted({
+    'src/web/palette.blood': base.replace(new RegExp(`^(pub const ${name}: \\[f32; 3\\] = ).*$`, 'm'), `$1${value}`),
+  }));
+  assert.deepEqual(faults('ROOTS_PROP', '[0.2, 0.6, 0.2]'), ['ROOTS_PROP is green']);
+  assert.deepEqual(faults('ROOTS_PROP', '[0.6, 0.2, 0.2]'), ['ROOTS_PROP is not of its level\'s colour']);
+  assert.deepEqual(faults('CELLARS_INK', '[0.6, 0.55, 0.5]'), ['CELLARS_FLOOR against CELLARS_INK is under 8 to 1']);
+  assert.deepEqual(faults('COMB_SIDE', '[0.95, 0.6, 0.55]'), ['COMB_SIDE is not darker than COMB_TOP']);
+  assert.ok(faults('COMB_TOP', '[1.0, 0.99, 0.98]').includes('COMB_TOP is lighter than COMB_FLOOR'));
 });
 
 // --- the read-out's places ---------------------------------------------------

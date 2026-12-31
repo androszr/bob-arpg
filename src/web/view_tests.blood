@@ -38,3 +38,52 @@ test "the camera is turned: its right and its far are not the arena's axes" {
     assert project(vp, -5.0 * s, 0.0, -5.0 * c).y > 0.1
     assert project(vp, 5.0 * s, 0.0, 5.0 * c).depth < project(vp, -5.0 * s, 0.0, -5.0 * c).depth
 }
+
+test "a picture at least as wide as high is seen as before, a narrow one 11 m wide" {
+    let wide = view_proj(1.6, 0.0, 0.0)
+    let as_before = mul(perspective(FIELD, 1.6, 1.0, 100.0), look(0.0, 0.0))
+    for i in 0..16u64 {
+        assert wide.at[i] == as_before.at[i]
+    }
+    let narrow = view_proj(390.0 / 844.0, 0.0, 0.0)
+    let c = std.f32.cos(YAW)
+    let s = std.f32.sin(YAW)
+    let right = project(narrow, 5.49 * c, AIM_HEIGHT, -5.49 * s)
+    let left = project(narrow, -5.49 * c, AIM_HEIGHT, 5.49 * s)
+    assert right.x > 0.97 && right.x <= 1.0
+    assert left.x < -0.97 && left.x >= -1.0
+}
+
+test "a picture with nothing covered is the same, and a covered part moves it by half" {
+    let vp = view_proj(390.0 / 844.0, 3.0, -4.0)
+    let same = shift_view(vp, 0.0, false)
+    let side = shift_view(vp, 0.0, true)
+    for i in 0..16u64 {
+        assert same.at[i] == vp.at[i] && side.at[i] == vp.at[i]
+    }
+    // Half the height covered from below: the middle of the rest is half way up.
+    let up = project(shift_view(vp, 0.5, false), 3.0, AIM_HEIGHT, -4.0)
+    assert near(up.x, 0.0, 0.001) && near(up.y, 0.5, 0.001)
+    let left = project(shift_view(vp, 0.52, true), 3.0, AIM_HEIGHT, -4.0)
+    assert near(left.x, -0.52, 0.001) && near(left.y, 0.0, 0.001)
+}
+
+test "the open backpack's sheet puts Bob in the middle of what is left, closed it does not" {
+    let s = open_scene(1, 0, -1, false, true, true, false)
+    let _ = s.picture(0.0, 390.0, 844.0, 1.0)
+    let _ = s.picture(20.0, 390.0, 844.0, 1.0)
+    s.input(INPUT_BAG, 0.0, 0.0)
+    s.input(INPUT_SHEET, 0.5, 0.0)
+    let _ = s.picture(40.0, 390.0, 844.0, 1.0)
+    let at = project(s.screen.vp, s.pose.x, AIM_HEIGHT, s.pose.z)
+    assert near(at.x, 0.0, 0.001) && near(at.y, 0.5, 0.001)
+    // The ground under a pointer is read through the same picture.
+    let under = ground_at(s.screen.vp, 0.0, 0.5)
+    assert under is .Some(_)
+    s.input(INPUT_SHEET, 0.5, 1.0)
+    let _ = s.picture(60.0, 390.0, 844.0, 1.0)
+    assert near(project(s.screen.vp, s.pose.x, AIM_HEIGHT, s.pose.z).x, -0.5, 0.001)
+    s.input(INPUT_BAG, 0.0, 0.0)
+    let _ = s.picture(80.0, 390.0, 844.0, 1.0)
+    assert near(project(s.screen.vp, s.pose.x, AIM_HEIGHT, s.pose.z).x, 0.0, 0.2)
+}

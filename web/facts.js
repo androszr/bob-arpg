@@ -40,11 +40,19 @@ export const FACT_BAG_SWAPS = 33;
 export const FACT_BAG_DROPS = 34;
 export const FACT_BAG_CLOSED = 35;
 export const FACT_BAG_CHANGED = 36;
+export const FACT_CHAMPION = 37;
+export const FACT_START_WORN = 38;
+export const FACT_START_CARRIED = 39;
+export const FACT_KEY_ORDERS = 40;
+export const FACT_MOUSE_ORDERS = 41;
+export const FACT_TOUCH_ORDERS = 42;
 
 const STARTED = ['opened', 'next', 'again'];
+// What a champion does, by the half of its fact's number.
+const CHANGES = ['hard_shell', 'quick', 'bursting'];
 // The dungeon now shown, and what was said about it for the next event.
 const dungeon = {
-  number: 0, room: 0, near: 0, falls: 0, kills: 0, finds: 0,
+  number: 0, room: 0, near: 0, falls: 0, kills: 0, finds: 0, worn: 0, carried: 0,
 };
 // The size of the pack whose time comes next.
 let packSize = 0;
@@ -59,7 +67,7 @@ const find = (value) => ({
   find_id: value % 32,
   rarity: RARITIES[Math.floor(value / 32) % 4],
   changes_move: Math.floor(value / 128) % 2 === 1,
-  held_count: Math.floor(value / 256) % 8,
+  held_count: Math.floor(value / 256) % 16,
 });
 // Who asked for a find that was taken, from the same number.
 const TAKERS = ['tongue', 'key', 'press'];
@@ -74,6 +82,7 @@ const PLACES = { 1: 'arena', 2: 'dungeon' };
 let run = null;
 const none = () => ({
   ticks: 0, moveOrders: 0, dashes: 0, kills: 0, sweeps: 0, flares: 0, keyTicks: 0, mouseTicks: 0,
+  keyOrders: 0, mouseOrders: 0, touchOrders: 0,
 });
 // The lines of the first-run words done, said just before they end.
 let linesDone = 0;
@@ -119,6 +128,15 @@ export function factFound(code, value, ms) {
     case FACT_MOUSE_TICKS:
       if (run) run.mouseTicks = value;
       break;
+    case FACT_KEY_ORDERS:
+      if (run) run.keyOrders = value;
+      break;
+    case FACT_MOUSE_ORDERS:
+      if (run) run.mouseOrders = value;
+      break;
+    case FACT_TOUCH_ORDERS:
+      if (run) run.touchOrders = value;
+      break;
     case FACT_TUTORIAL_LINES:
       linesDone = value;
       break;
@@ -142,7 +160,7 @@ export function factFound(code, value, ms) {
       break;
     }
     case FACT_FIND_COLLECTED:
-      track("find_collected", { ...find(value), taken_by: TAKERS[Math.floor(value / 2048) % 4], run_ms: runMs() });
+      track("find_collected", { ...find(value), taken_by: TAKERS[Math.floor(value / 4096) % 4], run_ms: runMs() });
       break;
     case FACT_FELL:
       if (run) {
@@ -161,8 +179,19 @@ export function factFound(code, value, ms) {
     case FACT_DUNGEON_NUMBER:
       dungeon.number = value;
       break;
+    case FACT_START_WORN:
+      dungeon.worn = value;
+      break;
+    case FACT_START_CARRIED:
+      dungeon.carried = value;
+      break;
     case FACT_DUNGEON_STARTED:
-      track("dungeon_started", { dungeon_number: dungeon.number, started_by: STARTED[value] ?? 'opened' });
+      track("dungeon_started", {
+        dungeon_number: dungeon.number, started_by: STARTED[value] ?? 'opened',
+        worn_count: dungeon.worn, carried_count: dungeon.carried,
+      });
+      dungeon.worn = 0;
+      dungeon.carried = 0;
       break;
     case FACT_FELL_ROOM:
       dungeon.room = value;
@@ -183,6 +212,11 @@ export function factFound(code, value, ms) {
       break;
     case FACT_PACK_CLEARED:
       track("pack_cleared", { enemies: packSize, duration_ms: tickMs(value) });
+      break;
+    case FACT_CHAMPION:
+      track("champion_fought", {
+        change: CHANGES[Math.floor(value / 2) % 3], ending: value % 2 === 1 ? 'bob_fell' : 'beaten', run_ms: runMs(),
+      });
       break;
     case FACT_END_FALLS:
       dungeon.falls = value;
@@ -227,11 +261,22 @@ export function factFound(code, value, ms) {
 
 function counts() {
   const {
-    ticks, moveOrders, dashes, kills, sweeps, flares, keyTicks, mouseTicks,
+    ticks, moveOrders, dashes, kills, sweeps, flares, keyTicks, mouseTicks, keyOrders, mouseOrders, touchOrders,
   } = run;
   return {
-    ticks, moveOrders, dashes, kills, sweeps, flares, keyTicks, mouseTicks,
+    ticks, moveOrders, dashes, kills, sweeps, flares, keyTicks, mouseTicks, keyOrders, mouseOrders, touchOrders,
   };
+}
+
+// What gave most orders in the stretch now counted; nothing without an order.
+function steeredBy() {
+  const given = [
+    ['touch', run.touchOrders - run.from.touchOrders],
+    ['keys', run.keyOrders - run.from.keyOrders],
+    ['mouse', run.mouseOrders - run.from.mouseOrders],
+  ];
+  const [name, most] = given.reduce((best, one) => (one[1] > best[1] ? one : best));
+  return most > 0 ? { steered_by: name } : {};
 }
 
 // The stretch now counted is over. `duration_ms` is the time played, at 60 ticks
@@ -248,6 +293,7 @@ function ended(reason) {
     flares: run.flares - run.from.flares,
     key_move_ms: tickMs(run.keyTicks - run.from.keyTicks),
     mouse_move_ms: tickMs(run.mouseTicks - run.from.mouseTicks),
+    ...steeredBy(),
   });
   run.ended = true;
   sampled();

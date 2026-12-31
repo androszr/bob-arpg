@@ -373,7 +373,7 @@ async function fighting({ chrome, base, report }) {
   const out = `${ROOT}build/fight-check`;
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
-  await chrome.goto(`${base}?arena=1`);
+  await chrome.goto(`${base}?arena=1&seed=1`);
   await unlessGone(chrome.run('window.ready'), chrome.gone);
   await wait(500);
 

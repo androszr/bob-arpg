@@ -1,0 +1,579 @@
+namespace game
+
+// A level's shaders: two ways to stand a corner in the world (the floor and the
+// blocks; the pieces), one way to paint it, made of a head, the look's surface
+// and a main part, and an empty one for the shadow. No u_lift here: what stands
+// near Bob is lifted over the walls by the scene's program alone.
+
+/// The floor and the blocks, with today's six numbers a place. A wall that
+/// sinks loses height, down to u_low of it; its place says how far in metres.
+pub const CORE_VERT: str = r"#version 300 es
+layout(location = 0) in vec3 a_pos;
+layout(location = 1) in vec3 a_normal;
+layout(location = 3) in vec4 a_place;   // x, z, facing x, facing z
+layout(location = 4) in vec2 a_form;    // size, height above the ground
+uniform mat4 u_view_proj;
+uniform float u_surface;                // 0 floor, 1 block
+uniform float u_low;                    // how much of its height a sunk wall keeps
+uniform float u_drop;                   // the height in a place that means fully sunk
+uniform float u_pillars;                // 1: a tile standing alone has a pillar, no block
+uniform float u_half;                   // half the arena's width
+uniform sampler2D u_near;               // the distance picture
+uniform float u_rock;                   // 1: a block is a patch of rock
+uniform float u_inset;                  // how far a block's sides that face floor are drawn in
+uniform vec2 u_bob;
+uniform vec4 u_sink;                    // the way to the camera (x, z), how near a wall sinks, what it keeps
+out vec3 v_world;
+out vec3 v_normal;
+flat out float v_surface;
+flat out float v_shade;
+uniform sampler2D u_high;               // the rock's heights, two bytes of height / 2 m
+float high_at(ivec2 i) {
+  vec2 b = texelFetch(u_high, clamp(i, ivec2(0), ivec2(319)), 0).rg;
+  return (b.r * 65280.0 + b.g * 255.0) / 65535.0 * 2.0;
+}
+// What a wall at this spot keeps of its height (wall_sink, place.blood).
+float kept(vec2 at) {
+  vec2 d = at - u_bob;
+  float sunk = clamp(d.x * u_sink.x + d.y * u_sink.y + 1.0, 0.0, 1.0) * clamp(u_sink.z - length(d), 0.0, 1.0);
+  return mix(1.0, u_sink.w, sunk);
+}
+// A corner of rock over a spot of the ground, and its direction. It sinks by its
+// own spot, so that neighbours never part; with no height it lies under the floor.
+vec3 rock(vec2 at, out vec3 n) {
+  ivec2 i = ivec2(floor((at + u_half) * 8.0 + 0.5));
+  float h = high_at(i), s = kept(at);
+  n = normalize(vec3((high_at(i - ivec2(1, 0)) - high_at(i + ivec2(1, 0))) * 4.0 * s, 1.0,
+    (high_at(i - ivec2(0, 1)) - high_at(i + ivec2(0, 1))) * 4.0 * s));
+  return vec3(at.x, h > 0.0 ? h * s : -0.02, at.y);
+}
+// Whether the tile whose middle is here is floor.
+bool floor_at(vec2 p) { return textureLod(u_near, (p + u_half) / (2.0 * u_half), 0.0).r > 0.5; }
+void main() {
+  bool alone = u_surface > 0.5 && u_pillars > 0.5 && floor_at(a_place.xy + vec2(1.0, 0.0))
+    && floor_at(a_place.xy - vec2(1.0, 0.0)) && floor_at(a_place.xy + vec2(0.0, 1.0))
+    && floor_at(a_place.xy - vec2(0.0, 1.0));
+  float sunk = clamp(-a_form.y / u_drop, 0.0, 1.0);
+  vec3 p = a_pos * (alone ? 0.0 : a_form.x);
+  p.y *= mix(1.0, u_low, sunk);
+  // Under the Comb's columns the block never shows its square edge.
+  if (u_surface > 0.5 && u_inset > 0.0) {
+    if (floor_at(a_place.xy + vec2(sign(a_pos.x), 0.0))) p.x -= sign(a_pos.x) * u_inset;
+    if (floor_at(a_place.xy + vec2(0.0, sign(a_pos.z)))) p.z -= sign(a_pos.z) * u_inset;
+  }
+  v_world = p + vec3(a_place.x, 0.0, a_place.y);
+  v_normal = a_normal;
+  v_surface = u_surface;
+  v_shade = fract(floor(a_place.x) * 0.37 + floor(a_place.y) * 0.61);
+  if (u_rock > 0.5 && u_surface > 0.5) v_world = rock(a_pos.xz * a_form.x + a_place.xy, v_normal);
+  gl_Position = u_view_proj * vec4(v_world, 1.0);
+}
+"
+
+/// The pieces, twelve numbers each (pieces.blood). A wall's piece sinks with its
+/// spot by wall_sink's own formula (place.blood); a speck drifts around Bob.
+pub const PIECE_VERT: str = r"#version 300 es
+layout(location = 0) in vec3 a_pos;
+layout(location = 1) in vec3 a_normal;
+layout(location = 2) in vec3 a_pull;
+layout(location = 3) in vec4 a_where;   // x, foot, z, turn
+layout(location = 4) in vec4 a_size;    // x, y, z, cut edge
+layout(location = 5) in vec4 a_more;    // shade, surface, the spot it sinks with
+uniform mat4 u_view_proj;
+uniform vec2 u_bob;
+uniform vec4 u_sink;                    // the way to the camera (x, z), how near a wall sinks, what it keeps
+uniform float u_time;
+uniform float u_rise;                   // 1 for embers
+uniform float u_half;                   // half the arena's width
+uniform float u_form;                   // 1: a patch of rock, 2: a limb
+out vec3 v_world;
+out vec3 v_normal;
+flat out float v_surface;
+flat out float v_shade;
+uniform sampler2D u_high;               // the rock's heights, two bytes of height / 2 m
+float high_at(ivec2 i) {
+  vec2 b = texelFetch(u_high, clamp(i, ivec2(0), ivec2(319)), 0).rg;
+  return (b.r * 65280.0 + b.g * 255.0) / 65535.0 * 2.0;
+}
+// What a wall at this spot keeps of its height (wall_sink, place.blood).
+float kept(vec2 at) {
+  vec2 d = at - u_bob;
+  float sunk = clamp(d.x * u_sink.x + d.y * u_sink.y + 1.0, 0.0, 1.0) * clamp(u_sink.z - length(d), 0.0, 1.0);
+  return mix(1.0, u_sink.w, sunk);
+}
+// A corner of rock over a spot of the ground, and its direction. It sinks by its
+// own spot, so that neighbours never part; with no height it lies under the floor.
+vec3 rock(vec2 at, out vec3 n) {
+  ivec2 i = ivec2(floor((at + u_half) * 8.0 + 0.5));
+  float h = high_at(i), s = kept(at);
+  n = normalize(vec3((high_at(i - ivec2(1, 0)) - high_at(i + ivec2(1, 0))) * 4.0 * s, 1.0,
+    (high_at(i - ivec2(0, 1)) - high_at(i + ivec2(0, 1))) * 4.0 * s));
+  return vec3(at.x, h > 0.0 ? h * s : -0.02, at.y);
+}
+void main() {
+  v_surface = a_more.y;
+  v_shade = a_more.x;
+  vec3 p = a_pos * a_size.xyz - a_pull * a_size.w;
+  if (u_form > 1.5) {
+    // A limb: from where_ and its radius to size and its radius, each end
+    // sunk by its own spot, 8% longer so that a bend leaves no gap.
+    vec3 from = a_where.xyz, to = a_size.xyz;
+    from.y *= kept(from.xz);
+    to.y *= kept(to.xz);
+    vec3 run = to - from;
+    vec3 t = run / max(length(run), 0.0001);
+    vec3 side = normalize(cross(t, abs(t.y) > 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0)));
+    vec3 ring = side * a_pos.x + cross(t, side) * a_pos.z;
+    v_world = from + run * (a_pos.y * 1.08 - 0.04) + ring * mix(a_where.w, a_size.w, a_pos.y);
+    v_normal = ring;
+  } else if (u_form > 0.5) {
+    v_world = rock(a_pos.xz + a_where.xz, v_normal);
+  } else if (a_more.y > 2.5) {
+    float s = a_more.x, i = a_where.w;
+    float y = u_rise > 0.5 ? fract(a_where.y + u_time * (0.05 + 0.09 * s)) * 3.6
+                           : a_where.y * 2.6 + 0.2 * sin(u_time * 0.6 + i);
+    vec2 at = a_where.xz + vec2(0.4 * sin(u_time * 0.35 + i * 2.0), 0.4 * cos(u_time * 0.3 + i)) + u_bob;
+    // Nothing near him: it shrinks away between 4.5 and 2.5 m.
+    v_world = p * smoothstep(2.5, 4.5, length(at - u_bob)) + vec3(at.x, y, at.y);
+    v_normal = a_normal;
+  } else {
+    float c = cos(a_where.w), t = sin(a_where.w);
+    mat3 turn = mat3(vec3(c, 0.0, -t), vec3(0.0, 1.0, 0.0), vec3(t, 0.0, c));
+    v_world = turn * p + a_where.xyz;
+    v_world.y *= kept(a_more.zw);
+    v_normal = turn * a_normal;
+  }
+  gl_Position = u_view_proj * vec4(v_world, 1.0);
+}
+"
+
+/// What draws into the shadow writes no colour.
+pub const EMPTY_FRAG: str = r"#version 300 es
+precision highp float;
+void main() {}
+"
+
+/// Bugs' and Bob's shadow: only a share u_keep of its texels are written, so
+/// that the shadow, read over several texels, weighs that much.
+pub const CAST_FRAG: str = r"#version 300 es
+precision highp float;
+uniform float u_keep;
+const float ORDER[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+void main() {
+  int i = int(mod(floor(gl_FragCoord.y), 4.0)) * 4 + int(mod(floor(gl_FragCoord.x), 4.0));
+  if ((ORDER[i] + 0.5) / 16.0 > u_keep) discard;
+}
+"
+
+pub const LEVEL_HEAD: str = r"#version 300 es
+precision highp float;
+precision highp sampler2DShadow;
+in vec3 v_world;
+in vec3 v_normal;
+flat in float v_surface;
+flat in float v_shade;
+uniform vec3 u_floor, u_floor2, u_top, u_side, u_ink, u_fog, u_sun, u_sky, u_lamp_colour, u_bone, u_glow_colour;
+uniform vec3 u_prop;                    // barrels and the like
+uniform vec3 u_inks;                    // the ink, paper and white that amounts are told against
+uniform vec3 u_way;                     // to the light
+uniform mat4 u_sun_view;
+uniform sampler2D u_near;               // the distance picture
+uniform sampler2DShadow u_dark;         // the shadow
+uniform vec4 u_lamps[3];                // lit lamps: place, strength
+uniform vec3 u_pale;                    // Bob's x and z
+uniform vec3 u_spot;                    // the dark spot under him: x, z, radius
+uniform vec3 u_mark;                    // where a click landed: x, z, age 0 to 1
+uniform float u_half;                   // half the arena's width
+uniform float u_time;
+uniform float u_embers;
+out vec4 out_light;
+
+float h1(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float no(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h1(i), h1(i + vec2(1.0, 0.0)), f.x), mix(h1(i + vec2(0.0, 1.0)), h1(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float fb(vec2 p) { return no(p) * 0.5 + no(p * 2.1 + 7.0) * 0.27 + no(p * 4.3 + 3.0) * 0.15 + no(p * 8.7) * 0.08; }
+float pen(float c, float width) {
+  float s = abs(fract(c) - 0.5) * 2.0;
+  float soft = clamp(fwidth(c) * 2.0, 0.001, 1.0);
+  float line = (1.0 - smoothstep(width - soft, width + soft, s)) * clamp(width / soft, 0.0, 1.0);
+  return mix(line, width, smoothstep(0.5, 1.0, soft));
+}
+// A screen colour as the amounts the scene is drawn in (bob.blood, amount). A
+// colour with all three above paper is brought down to where it does not glow.
+vec3 amounts(vec3 v) {
+  vec3 low = max((v - u_inks.x) / (u_inks.y - u_inks.x), 0.0);
+  vec3 high = 1.0 + (v - u_inks.y) / (u_inks.z - u_inks.y);
+  vec3 a = mix(low, high, step(u_inks.y, v));
+  return a - max(min(a.r, min(a.g, a.b)) - 1.0, 0.0);
+}
+"
+
+/// The Old Cellars: flagstones with cracks and dirt along the walls, laid stone,
+/// dark cloth, wood, pale jars and candles, and barred window light that falls
+/// away from Bob. The floor's noise is of the ground's place, never the time.
+pub const CELLARS_SURFACE: str = r"
+bool kind(float s) { return abs(v_surface - s) < 0.02; }
+void surface(vec3 n, float wall, out vec3 c, out float line) {
+  float grain = fb(v_world.xz * 3.0 + v_world.y * 2.0);
+  line = 0.0;
+  if (v_surface < 0.5) {
+    // Laid flagstones in rows of 0.82 m, no two alike.
+    vec2 w = v_world.xz;
+    float worn = fb(w * 0.45 + 4.0);
+    vec2 q = w + 0.05 * vec2(no(w * 2.0), no(w.yx * 2.0 + 9.0));
+    float row = floor(q.y / 0.82), fy = fract(q.y / 0.82);
+    float x = q.x / 1.25 + h1(vec2(row, 3.0)) * 7.0;
+    float i = floor(x), f = x - i;
+    float j0 = 0.36 * (h1(vec2(i, row)) - 0.5), j1 = 0.36 * (h1(vec2(i + 1.0, row)) - 0.5);
+    if (f < j0) { i -= 1.0; j1 = j0; f += 1.0; j0 = 0.36 * (h1(vec2(i, row)) - 0.5); }
+    else if (f > 1.0 + j1) { i += 1.0; f -= 1.0; j0 = j1; j1 = 0.36 * (h1(vec2(i + 1.0, row)) - 0.5); }
+    float id = h1(vec2(i, row) + 0.5);
+    float ex = min(f - j0, 1.0 + j1 - f) * 1.25, ey = min(fy, 1.0 - fy) * 0.82;
+    if (id > 0.62) { ex = min(ex, abs(f - 0.5) * 1.25); id = fract(id * 7.0 + step(0.5, f) * 0.37); }
+    float e = min(ex, ey);
+    float px = fwidth(w.x) + fwidth(w.y);
+    line = (1.0 - smoothstep(0.018, 0.03 + px, e)) * mix(0.35, 0.8, smoothstep(0.25, 0.7, worn));
+    c = mix(u_floor, u_floor2, 0.55 * id * id + 0.35 * grain - 0.1);
+    c *= 1.0 + 0.06 * (1.0 - smoothstep(0.03, 0.1, ey)) * step(fy, 0.5);
+    // One stone in four is cracked.
+    float crack = abs(fb(w * 1.4 + id * 9.0) - 0.47);
+    line = max(line, (1.0 - smoothstep(0.0, 0.012, crack)) * step(0.72, id) * 0.55);
+    float dirt = 1.0 - smoothstep(0.1, 0.62, wall + 0.35 * fb(w * 2.3));
+    c = mix(c, u_floor2 * 0.72, dirt * 0.75);
+    line *= 1.0 - dirt * 0.6;
+    return;
+  }
+  float up = smoothstep(0.45, 0.8, n.y);
+  if (kind(1.2)) {
+    c = u_prop * (0.8 + 0.4 * grain);
+    line = pen(v_world.y * 7.0, 0.2) * 0.5;
+  } else if (kind(1.3) || kind(1.35)) {
+    c = u_bone * (0.88 + 0.2 * grain);
+  } else if (kind(1.45)) {
+    // Dark cloth with two pale stripes.
+    float q = abs(v_world.y - 1.0);
+    c = mix(u_ink * 1.9, u_bone, step(0.985, 1.0 - abs(q - 0.33)) * 0.9);
+  } else {
+    // Laid stone, the cap stones and the core under them.
+    bool cap = v_surface > 1.5 || v_surface < 1.05;
+    c = mix(u_side, u_top, cap ? 0.62 + 0.38 * up : up * 0.5);
+    c *= 0.82 + 0.32 * v_shade + 0.14 * (grain - 0.5);
+    float crack = abs(fb(vec2(v_world.x + v_world.z, v_world.y * 1.4) * 2.2 + v_shade * 20.0) - 0.5);
+    line = (1.0 - smoothstep(0.0, 0.014, crack)) * step(0.55, v_shade) * 0.6;
+    line = max(line, smoothstep(0.62, 0.7, no(vec2(v_world.x + v_world.z, v_world.y) * 13.0)) * 0.16);
+  }
+}
+// Barred window light: panes of 9 by 8 in fields of 7 by 5 m, none near Bob.
+vec3 sunlit(float nl, float sh, float far) {
+  vec2 q = v_world.xz - v_world.y * u_way.xz / u_way.y;
+  vec2 r = vec2(q.x * 0.8 - q.y * 0.6, q.x * 0.6 + q.y * 0.8);
+  vec2 cell = fract(r / vec2(7.0, 5.0));
+  vec2 pane = fract(cell * vec2(9.0, 8.0));
+  float win = step(0.16, cell.x) * step(cell.x, 0.6) * step(0.2, cell.y) * step(cell.y, 0.72)
+    * smoothstep(0.06, 0.16, pane.x) * smoothstep(0.06, 0.16, pane.y);
+  return u_sun * win * nl * sh * 0.55 * smoothstep(3.0, 6.0, far);
+}
+// The flames are the one glowing piece.
+bool glows() { return kind(2.3); }
+float glow_by(vec3 n) { return 1.25 + 0.12 * sin(u_time * 7.0 + v_world.x * 9.0); }
+float damp(float ao) { return ao; }
+vec3 after(vec3 col, float far, float reach) { return col; }
+float lost() { return 0.0; }
+"
+
+/// The Drowned Roots: packed mud with fine height lines and pebbles, still water
+/// along some walls that turns pale around Bob, rock in pale tops and ruled
+/// sides, dark roots, pale mushrooms and a low mist away from him. WATER and MIST
+/// are the two strengths: 0 takes either away.
+pub const ROOTS_SURFACE: str = r"
+const float WATER = 1.0;
+const float MIST = 0.72;
+float wet = 0.0, glint = 0.0;
+bool kind(float s) { return abs(v_surface - s) < 0.02; }
+void surface(vec3 n, float wall, out vec3 c, out float line) {
+  float grain = fb(v_world.xz * 3.0 + v_world.y * 2.0);
+  line = 0.0;
+  if (v_surface < 0.5) {
+    vec2 w = v_world.xz;
+    float height = fb(w * 0.55 + 2.0) + 0.1 * wall;
+    float px = fwidth(height * 11.0);
+    float s = abs(fract(height * 11.0) - 0.5) * 2.0;
+    line = (1.0 - smoothstep(0.05, 0.09 + px * 2.0, s)) * 0.2 * smoothstep(0.45, 0.75, no(w * 0.8));
+    c = mix(u_floor, u_floor2, smoothstep(0.35, 0.75, fb(w * 1.1 + 11.0)) * 0.55 + 0.15 * grain);
+    line = max(line, smoothstep(0.9, 0.94, no(w * 7.0)) * 0.25);
+    // Pools within about 0.8 m of some walls.
+    float wide = 0.72 * smoothstep(0.45, 0.62, no(w * 0.42 + 17.0)) * (0.6 + 0.5 * no(w * 1.6));
+    if (wide < 0.02) return;
+    float edge = wall - wide;
+    float pool = 1.0 - smoothstep(-0.015, 0.015, edge);
+    // Shallow water that clears around him: 0.15 near Bob, at most 0.2 asked.
+    float far = length(w - u_pale.xy);
+    float deep = mix(0.15, 0.92, smoothstep(2.5, 5.0, far)) * WATER;
+    float ripple = sin(wall * 24.0 - u_time * 1.6 + 3.0 * no(w * 2.0));
+    vec3 water = mix(u_side * 0.85, u_sky * 0.95,
+      smoothstep(0.72, 0.98, ripple) * 0.5 + 0.16 * no(w * vec2(1.3, 5.0) + u_time * 0.15));
+    c = mix(c, water, pool * deep);
+    line = mix(line, 0.0, pool * min(WATER, 1.0));
+    // Water fills the dark at a wall's foot, near him too.
+    wet = pool * min(WATER, 1.0);
+    glint = 0.12 * pool * deep * smoothstep(0.9, 1.0, ripple);
+    // A thin pale rim, under 0.04 m, never like a warning's ring.
+    line = max(line, (1.0 - smoothstep(0.012, 0.018, abs(edge))) * 0.35 * min(WATER, 1.0));
+    return;
+  }
+  float up = smoothstep(0.45, 0.8, n.y);
+  if (kind(1.2)) {
+    c = u_prop * (0.75 + 0.5 * v_shade);
+    line = pen(fb(v_world.xz * 3.0) * 9.0 + v_world.y * 4.0, 0.3) * 0.5;
+  } else if (kind(1.3)) {
+    c = u_prop * (1.0 + 0.3 * v_shade);
+  } else if (kind(1.35)) {
+    c = u_side * (1.25 + 0.3 * grain);
+  } else if (kind(1.45) || kind(2.3)) {
+    c = u_bone * (0.88 + 0.2 * grain);
+  } else {
+    // Rock: pale mottled tops, ruled sides.
+    float y = v_world.y + 0.09 * fb(v_world.xz * 2.0);
+    c = mix(u_side, u_top, min(up * (0.55 + 0.6 * fb(v_world.xz * 1.6)), 1.0));
+    line = pen(y * 7.5, 0.36) * (1.0 - up) * 0.62;
+    line = max(line, up * smoothstep(0.6, 0.66, no(v_world.xz * 5.0)) * 0.22);
+  }
+}
+vec3 sunlit(float nl, float sh, float far) { return vec3(0.0); }
+// The lit mushrooms. No brighter: a clipped blue and green would read as green.
+bool glows() { return kind(2.3); }
+float glow_by(vec3 n) { return 0.78 + 0.14 * max(dot(n, u_way), 0.0); }
+float damp(float ao) { return mix(ao, 0.95, wet); }
+// The rock runs out into the dark before the world's edge, raggedly, so that it
+// never ends in a ruled line. The floor, 1 m in, is left as it is.
+float lost() {
+  float edge = u_half - max(abs(v_world.x), abs(v_world.z)) - 0.6 * no(v_world.xz * 1.3);
+  return 1.0 - smoothstep(0.0, 0.4, edge);
+}
+// Mist below 1.25 m, from nothing at 3.6 m from Bob to full at 8 m.
+vec3 after(vec3 col, float far, float reach) {
+  float mist = (1.0 - smoothstep(0.1, 1.25, v_world.y))
+    * smoothstep(0.38, 0.72, fb(v_world.xz * 0.33 + vec2(u_time * 0.05, u_time * 0.03)))
+    * smoothstep(3.6, 8.0, far) * MIST;
+  col += u_sun * glint;
+  return mix(col, u_sky * 1.12, mist * mix(0.35, 1.0, reach));
+}
+"
+
+/// The Burning Comb: a floor of worn six-sided cells, on the columns' own grid,
+/// with open and glowing cells and thin burning cracks only by the walls and away
+/// from the lamps (the distance picture's alpha, comb.blood), and wax in bands
+/// with a pale top. Glow on the floor falls to a third near Bob. No glow is a
+/// ring or a long straight line, which are the warnings' shapes; OPEN, EMBERS
+/// and CRACKS are its strengths.
+pub const COMB_SURFACE: str = r"
+const float OPEN = 1.0;
+const float EMBERS = 1.25;
+const float CRACKS = 1.1;
+vec3 heat = vec3(0.0);
+bool kind(float s) { return abs(v_surface - s) < 0.02; }
+vec2 hex_cell(vec2 p, out float e) {
+  vec2 s = vec2(1.7320508, 3.0);
+  vec2 a = mod(p, s) - s * 0.5, b = mod(p - s * 0.5, s) - s * 0.5;
+  vec2 c = dot(a, a) < dot(b, b) ? a : b;
+  vec2 q = abs(c);
+  e = max(dot(q, vec2(0.5, 0.8660254)), q.x);
+  return p - c;
+}
+float to_stroke(vec2 p, vec2 a, vec2 b) {
+  vec2 ab = b - a;
+  return length(p - a - ab * clamp(dot(p - a, ab) / dot(ab, ab), 0.0, 1.0));
+}
+// How far in metres to the crack of a cell: one short bent stroke, open at both
+// ends and wholly inside its own cell, so that cracks never close into a ring
+// nor join into a line. `p` is the spot from the cell's middle, in cells.
+float crack_at(vec2 p, vec2 id) {
+  if (h1(id * 2.17 + 3.1) < 0.4) return 1.0;
+  float a = h1(id * 3.71 + 1.3) * 6.2831853;
+  vec2 along = vec2(cos(a), sin(a)), across = vec2(-along.y, along.x);
+  vec2 knee = across * (h1(id * 5.3 + 2.9) - 0.5) * 0.5;
+  return 0.37 * min(to_stroke(p, along * -0.6, knee), to_stroke(p, knee, along * 0.55));
+}
+void surface(vec3 n, float wall, out vec3 c, out float line) {
+  float grain = fb(v_world.xz * 3.0 + v_world.y * 2.0);
+  line = 0.0;
+  if (v_surface < 0.5) {
+    vec2 w = v_world.xz;
+    float e;
+    vec2 id = hex_cell((w + u_half) / 0.37, e);
+    float r = h1(id * 1.37 + 0.7);
+    float px = (fwidth(w.x) + fwidth(w.y)) / 0.37;
+    float edge = smoothstep(0.8 - px, 0.86, e);
+    float wear = smoothstep(0.3, 0.62, fb(w * 0.4 + 1.0));
+    c = mix(u_floor, u_floor2, 0.6 * r * r + 0.25 * grain);
+    line = edge * mix(0.5, 0.13, wear) * (1.0 - smoothstep(1.2, 3.6, wall + wear));
+    line = max(line, edge * 0.1);
+    // A cell is open or glowing as a whole, by its own middle.
+    vec4 mid = texture(u_near, id * 0.37 / (2.0 * u_half));
+    float by = mid.r * 6.0 - 3.0;
+    float may = step(by, 0.9) * step(0.5, mid.a);
+    float fall = mix(0.3333, 1.0, smoothstep(2.5, 3.0, length(w - u_pale.xy)));
+    c = mix(c, u_side * 0.55, step(0.8, r) * may * OPEN * (1.0 - edge));
+    if (r > 0.93 && may > 0.5) {
+      float beat = 0.8 + 0.2 * sin(u_time * 2.0 + r * 40.0);
+      heat += u_glow_colour * EMBERS * (1.0 - smoothstep(0.1, 0.75, e)) * beat * fall;
+    }
+    float zone = (1.0 - smoothstep(0.35, 0.9, wall)) * smoothstep(0.45, 0.6, no(w * 0.7 + 2.0))
+      * step(0.5, texture(u_near, (w + u_half) / (2.0 * u_half)).a);
+    if (zone > 0.0) {
+      // Never wider than 0.03 m.
+      float d = crack_at((w + u_half) / 0.37 - id, id);
+      heat += u_glow_colour * CRACKS * (1.0 - smoothstep(0.006, 0.014, d)) * zone * fall;
+      line = max(line, (1.0 - smoothstep(0.009, 0.015, d)) * zone * 0.7);
+    }
+    return;
+  }
+  float up = smoothstep(0.45, 0.8, n.y);
+  if (kind(1.45) || kind(2.3)) {
+    c = u_bone * (0.88 + 0.2 * grain);
+  } else if (kind(1.2) || v_surface < 1.05) {
+    // The bottom of an open cell and the block under the columns.
+    c = u_side * 0.4;
+  } else {
+    // Wax: dark banded sides, a pale top, warm at the foot.
+    c = mix(u_side, u_top, mix(0.08, 0.9, up));
+    c *= 0.72 + 0.5 * v_shade;
+    line = pen(v_world.y * 5.5, 0.22) * 0.45 * (1.0 - up);
+    heat += u_glow_colour * 0.1 * (1.0 - smoothstep(0.0, 0.6, v_world.y)) * step(-wall, 0.7);
+  }
+}
+vec3 sunlit(float nl, float sh, float far) { return vec3(0.0); }
+bool glows() { return kind(2.3); }
+float glow_by(vec3 n) { return 1.25 + 0.12 * sin(u_time * 7.0 + v_world.x * 9.0); }
+float damp(float ao) { return ao; }
+vec3 after(vec3 col, float far, float reach) { return col + heat; }
+float lost() { return 0.0; }
+"
+
+/// Today's pen lines on the level's colours: hatched tops and sides of stone, a
+/// plain floor.
+pub const PLAIN_SURFACE: str = r"
+void surface(vec3 n, float wall, out vec3 c, out float line) {
+  float grain = fb(v_world.xz * 3.0 + v_world.y * 2.0);
+  line = 0.0;
+  if (v_surface < 0.5) {
+    c = mix(u_floor, u_floor2, 0.3 * smoothstep(0.45, 0.8, fb(v_world.xz * 0.45 + 4.0)) + 0.12 * grain);
+  } else if (n.y > 0.5) {
+    c = u_top * (0.94 + 0.12 * v_shade);
+    vec2 in_tile = abs(fract(v_world.xz) - 0.5);
+    float lines = max(pen((v_world.x + v_world.z) * 3.2, 0.55), pen((v_world.x - v_world.z) * 3.2, 0.3));
+    line = max(lines * 0.22, step(0.46, max(in_tile.x, in_tile.y)) * 0.3);
+  } else {
+    c = u_side * (0.94 + 0.12 * v_shade);
+    line = pen(v_world.y * 4.0, 0.82) * 0.3;
+  }
+}
+// What the look adds to the sun's light, and whether a piece glows.
+vec3 sunlit(float nl, float sh, float far) { return vec3(0.0); }
+bool glows() { return false; }
+float glow_by(vec3 n) { return 1.0; }
+float damp(float ao) { return ao; }
+vec3 after(vec3 col, float far, float reach) { return col; }
+float lost() { return 0.0; }
+"
+
+pub const LEVEL_MAIN: str = r"
+void main() {
+  vec3 n = normalize(v_normal);
+  bool ground = v_surface < 0.5;
+  // For the drawn edge: which way the surface looks and how high it is, 0.02 to
+  // 0.9, raised by 10. All else writes 1, so a pixel with even one sample of a
+  // bug or of Bob falls far below any pure level pixel and gets no line.
+  float fourth = 10.0 + clamp(0.2 + 0.25 * n.y + 0.10 * n.x + 0.16 * n.z + 0.15 * min(v_world.y, 2.0), 0.02, 0.9);
+  if (glows()) {
+    out_light = vec4(amounts(clamp(u_glow_colour * glow_by(n), 0.0, 1.0)), -0.8);
+    return;
+  }
+  if (v_surface > 2.5) {
+    // An ember glows by the fourth number below 0; dust and spores write what
+    // everything that is not the level writes, and so get no drawn edge.
+    out_light = u_embers > 0.5 ? vec4(amounts(clamp(u_glow_colour, 0.0, 1.0)), -0.8)
+                               : vec4(amounts(u_bone), 1.0);
+    return;
+  }
+  if (ground && max(abs(v_world.x), abs(v_world.z)) > u_half) {
+    out_light = vec4(amounts(u_fog), fourth);
+    return;
+  }
+  float far = length(v_world.xz - u_pale.xy);
+  vec4 near = texture(u_near, (v_world.xz + u_half) / (2.0 * u_half));
+  float wall = near.r * 6.0 - 3.0;
+  vec3 c;
+  float line;
+  surface(n, wall, c, line);
+
+  // Corners and the foot of a wall are darker, and the deep inside of the rock.
+  float ao;
+  if (ground) {
+    ao = mix(0.34, 1.0, smoothstep(-0.05, 0.8, wall));
+  } else {
+    float deep = clamp(-wall, 0.0, 3.0);
+    ao = mix(0.55, 1.0, smoothstep(0.0, 0.55, v_world.y)) * mix(0.13, 1.0, 1.0 - smoothstep(0.55, 1.9, deep));
+  }
+  ao = damp(ao);
+
+  vec4 seen = u_sun_view * vec4(v_world, 1.0);
+  vec3 sc = seen.xyz / seen.w * 0.5 + 0.5;
+  float sh = 0.0;
+  for (int i = -1; i < 2; i++)
+    for (int j = -1; j < 2; j++) sh += texture(u_dark, vec3(sc.xy + vec2(i, j) / 2048.0, sc.z - 0.0022));
+  sh /= 9.0;
+  if (any(greaterThan(abs(sc.xy - 0.5), vec2(0.5)))) sh = 1.0;
+
+  float nl = max(dot(n, u_way), 0.0);
+  vec3 light = u_sky * ao + u_sun * nl * sh * mix(0.6, 1.0, ao) + sunlit(nl, sh, far);
+  vec3 warm = u_lamp_colour * near.b;
+  for (int i = 0; i < 3; i++) {
+    if (u_lamps[i].w <= 0.0) continue;
+    vec3 d = u_lamps[i].xyz - v_world;
+    float l = max(length(d), 0.001);
+    float a = u_lamps[i].w / (1.0 + l * l * 1.5) * (1.0 - smoothstep(1.5, 4.5, l)) * 0.62;
+    warm += u_lamp_colour * a * (0.3 + 0.7 * max(dot(n, d / l), 0.0)) * (0.93 + 0.07 * sin(u_time * 9.0 + float(i) * 2.0));
+  }
+  light += warm * 1.25;
+  if (ground && length(v_world.xz - u_spot.xy) < u_spot.z) light *= 0.45;
+  // The pale ground around Bob, as today.
+  float reach = 1.0 - smoothstep(7.0, 14.0, far);
+  float lum = dot(light, vec3(0.3, 0.55, 0.15)) * mix(0.25, 1.0, reach) + dot(warm, vec3(0.33)) * 0.6;
+
+  // Shade is drawn with a pen.
+  float d = 1.0 - smoothstep(0.12, 0.74, lum);
+  vec2 q = ground ? v_world.xz * 3.4 : vec2(v_world.x + v_world.y * 1.2, v_world.z - v_world.y * 1.2) * 4.6;
+  float cover = pen(q.x + q.y, min(d * 0.95, 1.0));
+  cover = max(cover, pen(q.x - q.y, clamp((d - 0.55) * 1.7, 0.0, 1.0)));
+  cover = mix(cover, 1.0, smoothstep(0.93, 1.0, d));
+  vec3 col = c * light;
+  col = mix(col, u_ink, clamp(line, 0.0, 1.0));
+  col = mix(col, u_ink, cover * (ground ? 0.62 : v_surface > 1.5 ? 0.4 : 0.7));
+  if (ground) {
+    // A charge's ring or wedge is ink: near Bob no floor, in shadow, at a wall's
+    // foot or under the pen, is darker than stands 3 to 1 against it (3.4, to
+    // be sure of it). The colour is brought up as a whole.
+    vec3 seen_by = vec3(0.2126, 0.7152, 0.0722);
+    float least = 3.4 * (dot(pow(u_ink, vec3(2.2)), seen_by) + 0.05) - 0.05;
+    float now = max(dot(pow(max(col, 0.0), vec3(2.2)), seen_by), 0.0001);
+    col *= mix(1.0, pow(max(least / now, 1.0), 1.0 / 2.2), 1.0 - smoothstep(6.0, 8.0, far));
+  }
+  if (ground && u_mark.z < 1.0) {
+    float ring = abs(length(v_world.xz - u_mark.xy) - 0.2 - 0.25 * u_mark.z);
+    col = mix(col, u_ink, (1.0 - smoothstep(0.03, 0.06, ring)) * (1.0 - u_mark.z));
+  }
+  col = after(col, far, reach);
+  col = mix(col, u_fog, smoothstep(8.0, 18.0, far) * 0.93);
+  // Brought down as a whole, not channel by channel: a clipped channel would
+  // turn cold blue toward green.
+  col /= max(1.0, max(col.r, max(col.g, col.b)));
+  // What is lost to the dark is painted, edge number and all, as the floor
+  // beyond the world: no drawn edge traces where it ends.
+  float gone = lost();
+  out_light = vec4(amounts(mix(col, u_fog, gone)), mix(fourth, 10.45, gone));
+}
+"

@@ -309,3 +309,62 @@ test "the keyboard recording" {
         assert matches("replays/move-keys.json")
     }
 }
+
+// Plays a recording of the game and answers, as sums of one bit each, which
+// champions fell (1, 2, 4) and whether a burst cost Bob life (8).
+priv fn champions_met(path: str) -> u32 needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => Vec.new<u8>() }
+    if bytes.is_empty() { return 0 }
+    let file = read(bytes) catch { ReplayError { .. } => Recording.empty() }
+    if file.ticks == 0 { return 0 }
+    let world = begin(file) catch { ReplayError { .. } => start(1, 0) }
+    let orders: Vec<Order> = []
+    let next: u64 = 0
+    let hard = false
+    let quick = false
+    let bursting = false
+    let hurt = false
+    for tick in 0..file.ticks {
+        next = orders_at(file, tick, next, mut orders)
+        step(mut world, orders)
+        for e in world.events {
+            if e.kind == CHAMPION_FELL && e.a == 1 { hard = true }
+            if e.kind == CHAMPION_FELL && e.a == 2 { quick = true }
+            if e.kind == CHAMPION_FELL && e.a == 3 { bursting = true }
+            if e.kind == BURST && e.a == 1 { hurt = true }
+        }
+    }
+    let met: u32 = 0
+    if hard { met += 1 }
+    if quick { met += 2 }
+    if bursting { met += 4 }
+    if hurt { met += 8 }
+    met
+}
+
+test "the champions arena recording, with all three and a burst that hurts Bob" {
+    provide { std.sys.Host } {
+        assert matches("replays/fight-champions.json")
+        assert champions_met("replays/fight-champions.json") == 15
+    }
+}
+
+test "the champions dungeon recording reaches the last lamp with two of them fallen" {
+    provide { std.sys.Host } {
+        assert matches("replays/dungeon-4.json")
+        assert played_out("replays/dungeon-4.json")
+        let met = champions_met("replays/dungeon-4.json")
+        assert met % 2 == 1 && met % 8 >= 4
+    }
+}
+
+test "a recording that leaves champions out has them off" {
+    let without = r#"{"format":1,"seed":"4","bodies":0,"ticks":5,"scene":"arena","content":"fight-1","loot":true}"#
+    let with_key = r#"{"format":1,"seed":"4","bodies":0,"ticks":5,"scene":"arena","content":"fight-1","loot":true,"champions":true}"#
+    let off = read(std.bytes.of_str(without)) catch { ReplayError { .. } => Recording.empty() }
+    let on = read(std.bytes.of_str(with_key)) catch { ReplayError { .. } => Recording.empty() }
+    assert !off.champions && on.champions
+    let a = begin(off) catch { ReplayError { .. } => start(1, 0) }
+    let b = begin(on) catch { ReplayError { .. } => start(1, 0) }
+    assert !a.champions && b.champions
+}

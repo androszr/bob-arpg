@@ -10,9 +10,20 @@ import {
 } from './gap.js';
 import { readSettings, saveSetting } from './settings.js';
 import { createSound } from './sound.js';
-import { showText } from './words.js';
+import { attachTouch } from './touch.js';
+import { fitBag, inkWanted, keepInk, showText } from './words.js';
 
 const ROOM = 2 * 1024 * 1024;
+// The milliseconds the sheet hears no tap after what lies under the finger
+// changed, longer than the gap of a double tap.
+const SETTLE_MS = 350;
+// The finds' inked pictures are made in slices after a picture: a quarter of the
+// gap between pictures, held to these milliseconds, and longer while the
+// backpack is open. Each call does this many spots.
+const SLICE_LEAST_MS = 2;
+const SLICE_MOST_MS = 4;
+const SLICE_BAG_MS = 8;
+const SLICE_SPOTS = 64;
 const canvas = document.getElementById('scene');
 const note = document.getElementById('note');
 
@@ -23,12 +34,14 @@ function held(name, fallback, lo, hi) {
 }
 const bodies = held('bodies', 0, 0, 5000);
 const freeze = held('freeze', -1, -1, 3600);
+// The scenes of the arena that the checks ask for by name.
+const ARENA_SCENES = ['quiet', 'measure', 'worn', 'take', 'carried', 'dress', 'pack', 'champions'];
 // The address holds the dungeon's number; anything but a whole number from 1 to
 // 999999 opens number 1. Without one the game opens dungeon 1, and ?arena=1 (or
 // what the checks of the arena ask) opens the arena.
 function dungeonAsked() {
   const asked = query.get('dungeon');
-  if (asked === null) return ['arena', 'quiet', 'measure', 'worn', 'take', 'carried', 'dress'].some((name) => query.has(name)) ? 0 : 1;
+  if (asked === null) return ['arena', ...ARENA_SCENES].some((name) => query.has(name)) ? 0 : 1;
   return /^[1-9][0-9]{0,5}$/.test(asked) ? Number(asked) : 1;
 }
 // The picture checks and the measurement ask for a crowd; without that it is
@@ -44,11 +57,15 @@ const flags = (held('reverse', 0, 0, 1) === 1 ? 1 : 0) | (held('glow', 1, 0, 1) 
   | (held('take', 0, 0, 2) * 64)
   // Finds carried from the start, for tools/check-bag.mjs.
   | (held('carried', 0, 0, 12) * 4096)
+  // The twelve bugs of tools/check-champions.mjs.
+  | (held('champions', 0, 0, 1) * 65536)
   // The first-run words are not seen yet; ?tutorial=0 leaves them out.
   | (play && !readSettings().tutorial_seen && query.get('tutorial') !== '0' ? 32 : 0);
 const dungeon = play ? dungeonAsked() : 0;
-// The seed of a dungeon run, for its fights and finds: the time, unless asked.
-const seed = dungeon === 0 ? 1 : held('seed', Date.now(), 0, Number.MAX_SAFE_INTEGER);
+// The seed of a run, for its fights and finds: the time, unless asked. A
+// check's scene outside a dungeon keeps 1, so that it is the same each time.
+const checked = dungeon === 0 && ['bodies', 'freeze', ...ARENA_SCENES].some((name) => query.has(name));
+const seed = held('seed', checked ? 1 : Date.now(), 0, Number.MAX_SAFE_INTEGER);
 
 function showAddress(number) {
   const next = new URL(location.href);
@@ -85,7 +102,8 @@ const INPUT = {
   down: 1, move: 2, up: 3, dashDown: 4, dashUp: 5, release: 6, hidden: 7, pointerLost: 8,
   flareDown: 9, flareUp: 10, standDown: 11, standUp: 12, show: 13, sound: 14, calm: 15, next: 16, again: 17,
   go: 18, hitDown: 19, hitUp: 20, croakDown: 21, croakUp: 22, keysUp: 23, lesson: 24, take: 25,
-  bag: 26, bagDrop: 27, bagRow: 28, bagKey: 29, dress: 30,
+  bag: 26, bagDrop: 27, bagRow: 28, bagKey: 29, dress: 30, bagPoint: 31, stick: 33, touch: 34,
+  sheet: 35,
 };
 
 // What each key asks as it goes down and up: the kind and, for the movement
@@ -112,6 +130,8 @@ const KEYS = {
   Escape: { down: [INPUT.bagKey, 0] },
   ArrowUp: { down: [INPUT.bagKey, 1] },
   ArrowDown: { down: [INPUT.bagKey, 2] },
+  ArrowLeft: { down: [INPUT.bagKey, 3] },
+  ArrowRight: { down: [INPUT.bagKey, 4] },
 };
 
 // The samples of every sound, made by Blood once, before anything is drawn.
@@ -129,13 +149,87 @@ function soundBank(game, room) {
   }
 }
 
+// Makes the finds' inked pictures (src/web/forge.blood), a slice at a time. A
+// failure stops the making for good and leaves the pictures there were.
+function inkMaker(game, room) {
+  let handle = 0n;
+  let over = false;
+  let made = 0;
+  let longest = 0;
+  function stop() {
+    over = true;
+    if (handle !== 0n) game.items_close(handle);
+    handle = 0n;
+  }
+  function work(ms) {
+    if (over) return;
+    const from = performance.now();
+    try {
+      if (handle === 0n) handle = game.items_open();
+      if (handle === 0n) throw new Error('The pictures of the finds could not be begun.');
+      do {
+        const length = Number(game.items_make(handle, inkWanted(), SLICE_SPOTS, room, ROOM));
+        if (length === -1) {
+          stop();
+          return;
+        }
+        if (length < 0) throw new Error(`No picture of a find could be made (${length}).`);
+        if (length > 0) {
+          // Copied at once: the next call writes the same room.
+          if (!keepInk(new Uint8Array(game.memory.buffer, room, length).slice())) {
+            throw new Error('A picture of a find came cut off.');
+          }
+          made += 1;
+        }
+      } while (performance.now() - from < ms);
+    } catch (error) {
+      over = true;
+      console.error(error);
+    }
+  }
+  return {
+    // After a picture of the game's loop, `gap` ms after the one before.
+    slice(gap) {
+      const from = performance.now();
+      const open = !document.getElementById('bag').hidden;
+      work(open ? SLICE_BAG_MS : Math.min(SLICE_MOST_MS, Math.max(SLICE_LEAST_MS, gap / 4)));
+      longest = Math.max(longest, performance.now() - from);
+    },
+    work,
+    told: () => ({ made, longest, over }),
+  };
+}
+
+// Tells Blood how much of the picture the backpack's sheet covers, so that Bob
+// stands in what is left: none for the full panel.
+function covering(send) {
+  const bag = document.getElementById('bag');
+  let told = '';
+  return () => {
+    if (bag.hidden) return;
+    let share = 0;
+    let side = 0;
+    if (bag.classList.contains('sheet')) {
+      const sheet = bag.getBoundingClientRect();
+      const view = canvas.getBoundingClientRect();
+      side = sheet.width < view.width - 1 ? 1 : 0;
+      share = side === 1 ? sheet.width / view.width : sheet.height / view.height;
+    }
+    const now = `${share.toFixed(3)} ${side}`;
+    if (now === told) return;
+    told = now;
+    send(INPUT.sheet, share, side);
+  };
+}
+
 // Command, Control or Option held, those keys themselves included.
 const shortcut = (event) => event.metaKey || event.ctrlKey || event.altKey;
 
 // What the Mac asks and the keys say about the look and sound of a fight.
 function attend(send, sound) {
-  // In the capture phase, so that sound is allowed before the input is taken.
-  for (const name of ['pointerdown', 'keydown']) window.addEventListener(name, () => sound.unlock(), true);
+  // In the capture phase, so that sound is allowed before the input is taken. A
+  // finger allows it only as it lifts.
+  for (const name of ['pointerdown', 'pointerup', 'keydown']) window.addEventListener(name, () => sound.unlock(), true);
   window.addEventListener('keydown', (event) => {
     if (event.code === 'KeyM' && !event.repeat && !shortcut(event)) send(INPUT.sound, 0, 0);
   });
@@ -150,29 +244,57 @@ function attend(send, sound) {
   });
 }
 
+// Pointing at a slot chooses it: only a pointer that moved, and came to another
+// slot than the one it was last in, so that the keys are never undone by a mouse
+// that lies still, nor by the panel opening under it.
+function pointing(send) {
+  let place = '';
+  let last = null;
+  window.addEventListener('pointermove', (event) => {
+    const now = `${event.clientX} ${event.clientY}`;
+    const moved = now !== place;
+    place = now;
+    const slot = event.target.closest?.('#bag [data-slot]');
+    // In the sheet the click alone chooses: the way to Wear or Drop crosses
+    // other slots.
+    if (!slot || slot.closest('#bag').classList.contains('sheet')) {
+      last = null;
+      return;
+    }
+    const at = `${slot.closest('#bag').dataset.opening} ${slot.dataset.slot}`;
+    if (!moved || at === last) return;
+    last = at;
+    send(INPUT.bagPoint, Number(slot.dataset.slot), 0);
+  });
+}
+
 function listen(send) {
   const at = (kind, event) => {
     const box = canvas.getBoundingClientRect();
     send(kind, event.clientX - box.left, event.clientY - box.top);
   };
-  canvas.addEventListener('pointerdown', (event) => {
+  // A finger's events are web/touch.js's alone.
+  const mouseOnly = (name, hear) => canvas.addEventListener(name, (event) => {
+    if (event.pointerType !== 'touch') hear(event);
+  });
+  mouseOnly('pointerdown', (event) => {
     canvas.setPointerCapture(event.pointerId);
     if (event.button === 0) at(INPUT.down, event);
     if (event.button === 2) at(INPUT.flareDown, event);
   });
   // While another button is down, the left one's press and release come as a
   // move that names the button.
-  canvas.addEventListener('pointermove', (event) => {
+  mouseOnly('pointermove', (event) => {
     if (event.button === 0) at((event.buttons & 1) !== 0 ? INPUT.down : INPUT.up, event);
     else if (event.button === 2) at((event.buttons & 2) !== 0 ? INPUT.flareDown : INPUT.flareUp, event);
     else at(INPUT.move, event);
   });
-  canvas.addEventListener('pointerup', (event) => {
+  mouseOnly('pointerup', (event) => {
     if (event.button === 0) at(INPUT.up, event);
     if (event.button === 2) at(INPUT.flareUp, event);
   });
   for (const name of ['pointercancel', 'lostpointercapture']) {
-    canvas.addEventListener(name, () => send(INPUT.pointerLost, 0, 0));
+    mouseOnly(name, () => send(INPUT.pointerLost, 0, 0));
   }
   window.addEventListener('contextmenu', (event) => event.preventDefault());
   const tell = ([kind, x = 0, y = 0]) => send(kind, x, y);
@@ -186,14 +308,62 @@ function listen(send) {
     }
     if (!event.repeat && KEYS[event.code]) tell(KEYS[event.code].down);
   });
-  // A press on a row of the backpack's panel, or on its Drop button. It takes no
-  // focus, so that Space presses nothing, and never reaches the canvas.
+  // A press on a slot of the backpack's panel, or on its Drop button. It takes
+  // no focus, so that Space presses nothing, and never reaches the canvas. While
+  // the panel asks which ring comes off, a press anywhere else in it keeps both.
   const bag = document.getElementById('bag');
-  bag.addEventListener('mousedown', (event) => event.preventDefault());
-  bag.addEventListener('click', (event) => {
-    const row = event.target.closest('[data-row]');
-    if (row) send(INPUT.bagRow, Number(row.dataset.row), event.target.closest('button') ? 1 : 0);
+  // Whether the press began on Drop: if it ends off it, it does nothing.
+  let fromDrop = false;
+  bag.addEventListener('mousedown', (event) => {
+    event.preventDefault();
+    fromDrop = Boolean(event.target.closest('.bag-drop'));
   });
+  // A finger turned the open panel into the sheet: its own tap, and any just
+  // after it, would land on what moved under it.
+  let flipPress = false;
+  let flippedAt = -Infinity;
+  bag.addEventListener('click', (event) => {
+    if (flipPress || event.timeStamp - flippedAt < SETTLE_MS) return;
+    // The sheet's buttons: close, keep both rings, or act on a slot.
+    const button = event.target.closest('[data-act]');
+    if (button) {
+      const since = button.parentElement.dataset.since;
+      if (since !== undefined && event.timeStamp - Number(since) < SETTLE_MS) return;
+      const { act, row } = button.dataset;
+      if (act === 'shut') send(INPUT.bag, 0, 0);
+      else if (act === 'keep') send(INPUT.bagKey, 0, 0);
+      else {
+        send(INPUT.bagRow, Number(row), act === 'drop' ? 1 : 0);
+        // Another find comes under the chosen slot: a double tap acts once.
+        button.parentElement.dataset.since = String(event.timeStamp);
+      }
+      return;
+    }
+    if (fromDrop && !event.target.closest('.bag-drop')) return;
+    const slot = event.target.closest('[data-slot]');
+    // In the sheet a tap only chooses: a slip of the finger changes nothing.
+    if (bag.classList.contains('sheet')) {
+      if (slot) send(INPUT.bagPoint, Number(slot.dataset.slot), 0);
+    } else if (slot) send(INPUT.bagRow, Number(slot.dataset.slot), event.target.closest('button') ? 1 : 0);
+    else if (bag.dataset.asking) send(INPUT.bagKey, 0, 0);
+  });
+  pointing(send);
+  // Which version the panel is in. These are registered after web/touch.js's,
+  // so that it has already said who steers. A finger changes it as it lands,
+  // before its tap; a mouse only after its click, which would else land on
+  // nothing.
+  window.addEventListener('pointerdown', (event) => {
+    flipPress = false;
+    if (event.pointerType !== 'touch') return;
+    const full = !bag.classList.contains('sheet');
+    fitBag();
+    if (bag.hidden || !full || !bag.classList.contains('sheet')) return;
+    flipPress = true;
+    flippedAt = event.timeStamp;
+  }, true);
+  window.addEventListener('keydown', () => fitBag(), true);
+  window.addEventListener('click', () => fitBag());
+  window.addEventListener('resize', () => fitBag());
   window.addEventListener('keyup', (event) => {
     if (event.code === 'Space') event.preventDefault();
     if (KEYS[event.code]?.up) tell(KEYS[event.code].up);
@@ -233,23 +403,34 @@ async function start() {
   const scene = game.scene_open(BigInt(seed), bodies, freeze, flags, dungeon);
   const room = game.blood_alloc(ROOM, 16) >>> 0;
   if (scene === 0n || room === 0) throw new Error('The scene could not be opened.');
-  // The outfit a run starts in, for tools/check-gear.mjs: up to five finds by
+  // The outfit a run starts in, for tools/check-gear.mjs: up to ten finds by
   // their numbers, told before the first picture.
   if (play) {
-    for (const part of (query.get('dress') ?? '').split(',').slice(0, 5)) {
+    for (const part of (query.get('dress') ?? '').split(',').slice(0, 10)) {
       if (/^[0-9]{1,2}$/.test(part)) game.scene_input(scene, INPUT.dress, Number(part), 0);
+    }
+    // And up to twelve finds carried from the start, for tools/check-bag.mjs,
+    // told as a number above 100.
+    for (const part of (query.get('pack') ?? '').split(',').slice(0, 12)) {
+      if (/^[0-9]{1,2}$/.test(part)) game.scene_input(scene, INPUT.dress, 100 + Number(part), 0);
     }
   }
 
   const sound = createSound(play ? soundBank(game, room) : new Map());
+  let tellSheet = () => {};
   if (play) {
     const send = (kind, x, y) => {
       if (!running) return;
-      unseen.push([kind, Math.round(x), Math.round(y)]);
+      // The thumb's way and the sheet's share are 1 at most: kept to a thousandth.
+      const kept3 = (v) => (kind === INPUT.stick || kind === INPUT.sheet ? Math.round(v * 1000) / 1000 : Math.round(v));
+      unseen.push([kind, kept3(x), kept3(y)]);
       game.scene_input(scene, kind, x, y);
     };
     attend(send, sound);
+    // Before the page's own listeners, so that Blood hears who steers first.
+    attachTouch(canvas, send, INPUT);
     listen(send);
+    tellSheet = covering(send);
   }
 
   // One picture. Answers the milliseconds spent in Blood and in the browser.
@@ -290,6 +471,8 @@ async function start() {
     // Only now is the picture drawn, so only now is a fact about it true.
     opened = true;
     unseen = [];
+    // After the words of this picture, for the next one.
+    tellSheet();
     for (const { code, value } of facts) {
       if (code === FACT_SOUND) sound.set(value === 1);
       if (code === FACT_DUNGEON_NUMBER) showAddress(value);
@@ -299,10 +482,18 @@ async function start() {
     return { blood: between - before, browser: done - between };
   }
 
+  // ?items=0 leaves the making out, for tools/check-bag.mjs.
+  const ink = play && held('items', 1, 0, 1) === 1 ? inkMaker(game, room) : null;
+  // When the loop's last picture was asked for; none before the first.
+  let last = null;
+
   function loop(now) {
     if (!running || driven) return;
     try {
       draw(now);
+      // Nothing is made in the first picture.
+      if (last !== null) ink?.slice(now - last);
+      last = now;
       if (play && document.visibilityState !== 'hidden') pictureShown(now);
     } catch (error) {
       failedToStart(error);
@@ -337,6 +528,11 @@ async function start() {
     canvas,
     sound,
     stop: () => { driven = true; },
+    // Makes inked pictures for `ms` at once, and says how the making stands.
+    items(ms = 0) {
+      if (ms > 0) ink?.work(ms);
+      return ink?.told() ?? null;
+    },
     // A fixed canvas size in CSS pixels, whatever the window.
     setSize(width, height) {
       size = { width, height };

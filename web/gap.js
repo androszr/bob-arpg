@@ -12,7 +12,7 @@ export const SOUND = 4;
 // Words to show over the picture (web/words.js).
 export const TEXT = 5;
 // How many 32-bit numbers follow each order's byte.
-const OPERANDS = { 1: 4, 2: 3, 3: 1, 4: 4, 5: 2, 6: 2, 7: 2 };
+const OPERANDS = { 1: 4, 2: 3, 3: 1, 4: 4, 5: 2, 6: 2, 7: 2, 8: 2 };
 
 export function splitFrame(bytes) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -147,6 +147,26 @@ function plainTarget(gl, targets, id, width, height) {
   targets.set(id, { fbo, tex, width, height });
 }
 
+// A depth picture with no colour, read by comparing against it: the shadow.
+function shadowTarget(gl, targets, id, size) {
+  drop(gl, targets, id);
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, size, size, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+  for (const [name, value] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+    [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
+    [gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL]]) {
+    gl.texParameteri(gl.TEXTURE_2D, name, value);
+  }
+  const fbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, tex, 0);
+  gl.drawBuffers([gl.NONE]);
+  gl.readBuffer(gl.NONE);
+  complete(gl, id);
+  targets.set(id, { fbo, tex, width: size, height: size });
+}
+
 function target(targets, id) {
   const found = targets.get(id);
   if (!found) throw new Error(`gap: there is no target ${id}`);
@@ -187,6 +207,8 @@ export function runGap(gl, targets, bytes) {
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to.fbo);
       gl.blitFramebuffer(0, 0, from.width, from.height, 0, 0, to.width, to.height,
         gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    } else if (op === 8) {
+      shadowTarget(gl, targets, n[0], n[1]);
     } else {
       gl.activeTexture(gl.TEXTURE0 + n[0]);
       gl.bindTexture(gl.TEXTURE_2D, target(targets, n[1]).tex);

@@ -11,6 +11,8 @@ pub const KIND_GROUND: f32 = 2.0
 /// Flat ink and bare paper, for the marks on the ground and the display.
 pub const KIND_INK: f32 = -1.0
 pub const KIND_PAPER: f32 = -2.0
+/// The flare's white flash on the ground (SCENE_FRAG): brighter than paper.
+pub const KIND_FLASH: f32 = -2.25
 /// Half the width of the ground plane.
 pub const GROUND_HALF: f32 = 34.0
 
@@ -232,8 +234,138 @@ pub fn beetle(dipped: bool) -> Mesh {
     m
 }
 
+// One triangle of a solid with its middle at `middle`, turned to face away
+// from it.
+priv fn away(mut m: Mesh, a: V3, b: V3, c: V3, middle: V3, kind: f32) {
+    let n = cross(sub(b, a), sub(c, a))
+    let out = sub(a, middle)
+    if n.x * out.x + n.y * out.y + n.z * out.z < 0.0 {
+        flat(mut m, a, c, b, kind)
+    } else {
+        flat(mut m, a, b, c, kind)
+    }
+}
+
+// A three-sided point on the base a, b, c: 4 triangles.
+priv fn point(mut m: Mesh, a: V3, b: V3, c: V3, tip: V3, kind: f32) {
+    let first = vertices(m)
+    let middle = at((a.x + b.x + c.x + tip.x) / 4.0, (a.y + b.y + c.y + tip.y) / 4.0, (a.z + b.z + c.z + tip.z) / 4.0)
+    away(mut m, a, b, c, middle, kind)
+    away(mut m, a, b, tip, middle, kind)
+    away(mut m, b, c, tip, middle, kind)
+    away(mut m, c, a, tip, middle, kind)
+    close_part(mut m, first, middle)
+}
+
+// The second shell: a dome 1.0 long and 0.9 wide with two pale bands over it.
+priv fn second_shell(mut m: Mesh) {
+    let rx: f32 = 0.50
+    let ry: f32 = 0.30
+    let rz: f32 = 0.45
+    let low: f32 = 0.06
+    ball(mut m, at(0.0, low, 0.0), at(rx, ry, rz), 6, 10, KIND_BODY)
+    for band_no in 0..2u32 {
+        let x: f32 = if band_no == 0 { -0.17 } else { 0.17 }
+        let wide = rz * std.f32.sqrt(1.0 - x * x / (rx * rx))
+        for k in 0..6u32 {
+            let from = std.f32.PI * (0.08 + 0.14 * k.to_f32())
+            let to = from + std.f32.PI * 0.14
+            let a = at(x, low + (ry + 0.015) * std.f32.sin(from) * wide / rz, wide * std.f32.cos(from))
+            let b = at(x, low + (ry + 0.015) * std.f32.sin(to) * wide / rz, wide * std.f32.cos(to))
+            rod(mut m, a, b, 0.05, KIND_PAPER)
+        }
+    }
+}
+
+// A flat blade: the triangle a, b, tip, as deep as `deep` reaches: 8 triangles.
+priv fn blade(mut m: Mesh, a: V3, b: V3, tip: V3, deep: V3) {
+    let first = vertices(m)
+    let a2 = add(a, deep)
+    let b2 = add(b, deep)
+    let tip2 = add(tip, deep)
+    let middle = at(
+        (a.x + b.x + tip.x) / 3.0 + deep.x / 2.0, (a.y + b.y + tip.y) / 3.0 + deep.y / 2.0,
+        (a.z + b.z + tip.z) / 3.0 + deep.z / 2.0,
+    )
+    away(mut m, a, b, tip, middle, KIND_BODY)
+    away(mut m, a2, b2, tip2, middle, KIND_BODY)
+    away(mut m, a, b, b2, middle, KIND_BODY)
+    away(mut m, a, b2, a2, middle, KIND_BODY)
+    away(mut m, b, tip, tip2, middle, KIND_BODY)
+    away(mut m, b, tip2, b2, middle, KIND_BODY)
+    away(mut m, tip, a, a2, middle, KIND_BODY)
+    away(mut m, tip, a2, tip2, middle, KIND_BODY)
+    close_part(mut m, first, middle)
+}
+
+// Two broad blades from the shoulders, swept back, up and apart, each with a
+// pale upper edge. Each is two plates, one lying and one standing, so that from
+// no side is it only a line.
+priv fn two_blades(mut m: Mesh) {
+    for flank in 0..2u32 {
+        let side: f32 = if flank == 0 { 1.0 } else { -1.0 }
+        let front = at(0.34, 0.18, side * 0.08)
+        let out = at(-0.14, 0.14, side * 0.62)
+        let spine = at(-0.28, 0.62, side * 0.28)
+        let tip = at(-1.08, 0.54, side * 0.70)
+        blade(mut m, front, out, tip, at(0.0, -0.11, 0.0))
+        blade(mut m, front, spine, tip, at(0.0, 0.0, side * 0.09))
+        rod(mut m, front, spine, 0.045, KIND_PAPER)
+        rod(mut m, spine, tip, 0.045, KIND_PAPER)
+    }
+}
+
+// A ball with eight spikes, their tips pale.
+priv fn spiked_ball(mut m: Mesh) {
+    let c = at(0.0, 0.22, 0.0)
+    ball(mut m, c, at(0.29, 0.29, 0.29), 5, 8, KIND_BODY)
+    for k in 0..8u32 {
+        // Seven round it, a little upward, and one straight up.
+        let round = std.f32.TAU * k.to_f32() / 7.0
+        let up: f32 = if k == 7 { std.f32.PI / 2.0 } else { 0.25 }
+        let d = at(std.f32.cos(up) * std.f32.cos(round), std.f32.sin(up), std.f32.cos(up) * std.f32.sin(round))
+        let u = unit(cross(d, if k == 7 { at(1.0, 0.0, 0.0) } else { at(0.0, 1.0, 0.0) }))
+        let v = cross(d, u)
+        // Where a corner of the spike's cross section is, `far` from the middle
+        // and `thick` from its line.
+        let base: [V3; 3] = [at(0.0, 0.0, 0.0); 3]
+        let neck: [V3; 3] = [at(0.0, 0.0, 0.0); 3]
+        for side in 0..3u32 {
+            let angle = std.f32.TAU * side.to_f32() / 3.0
+            let cu = std.f32.cos(angle)
+            let cv = std.f32.sin(angle)
+            let across = at(u.x * cu + v.x * cv, u.y * cu + v.y * cv, u.z * cu + v.z * cv)
+            base[side.to_u64()] = at(c.x + d.x * 0.24 + across.x * 0.10, c.y + d.y * 0.24 + across.y * 0.10, c.z + d.z * 0.24 + across.z * 0.10)
+            neck[side.to_u64()] = at(c.x + d.x * 0.47 + across.x * 0.05, c.y + d.y * 0.47 + across.y * 0.05, c.z + d.z * 0.47 + across.z * 0.05)
+        }
+        let joint = at(c.x + d.x * 0.49, c.y + d.y * 0.49, c.z + d.z * 0.49)
+        let tip = at(c.x + d.x * 0.65, c.y + d.y * 0.65, c.z + d.z * 0.65)
+        point(mut m, base[0], base[1], base[2], joint, KIND_BODY)
+        point(mut m, neck[0], neck[1], neck[2], tip, KIND_PAPER)
+    }
+}
+
+/// What a champion carries on its back, by what it does (rules.HARD_SHELL and
+/// the others). Its own middle is where the back is.
+pub fn crest(change: u32) -> Mesh {
+    let m = Mesh.empty()
+    if change == rules.HARD_SHELL {
+        second_shell(mut m)
+    } else if change == rules.QUICK {
+        two_blades(mut m)
+    } else {
+        spiked_ball(mut m)
+    }
+    m
+}
+
 /// A flat ring of ink between two radii, `half` radians to each side of +x.
 pub fn band(inner: f32, outer: f32, half: f32) -> Mesh {
+    band_of(inner, outer, half, KIND_INK)
+}
+
+/// The same ring of any kind.
+pub fn band_of(inner: f32, outer: f32, half: f32, kind: f32) -> Mesh {
     let m = Mesh.empty()
     let steps: u32 = 40
     let up = at(0.0, 1.0, 0.0)
@@ -244,12 +376,12 @@ pub fn band(inner: f32, outer: f32, half: f32) -> Mesh {
         let q = at(outer * std.f32.cos(a), 0.0, outer * std.f32.sin(a))
         let r = at(outer * std.f32.cos(b), 0.0, outer * std.f32.sin(b))
         let t = at(inner * std.f32.cos(b), 0.0, inner * std.f32.sin(b))
-        vertex(mut m, p, up, KIND_INK)
-        vertex(mut m, r, up, KIND_INK)
-        vertex(mut m, q, up, KIND_INK)
-        vertex(mut m, p, up, KIND_INK)
-        vertex(mut m, t, up, KIND_INK)
-        vertex(mut m, r, up, KIND_INK)
+        vertex(mut m, p, up, kind)
+        vertex(mut m, r, up, kind)
+        vertex(mut m, q, up, kind)
+        vertex(mut m, p, up, kind)
+        vertex(mut m, t, up, kind)
+        vertex(mut m, r, up, kind)
     }
     close_part(mut m, 0, at(0.0, -1.0, 0.0))
     m

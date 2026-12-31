@@ -409,3 +409,166 @@ test "bag: that recording fills the backpack and is refused a find" {
         assert seen.full >= 1 && seen.most == MOST_CARRIED
     }
 }
+
+// Finds brought from the dungeon before (docs/fight.md, "From one dungeon to
+// the next").
+
+priv fn brought_worn() -> Vec<Worn> {
+    let out: Vec<Worn> = []
+    out.push(Worn { no: WHETSTONE, roll: 3 })
+    out.push(Worn { no: OLD_HIDE, roll: 22 })
+    out.push(Worn { no: REED_WRAPS, roll: 0 })
+    out.push(Worn { no: SPRING_LEG, roll: 0 })
+    out.push(Worn { no: DEEP_BREATH, roll: 12 })
+    out
+}
+
+priv fn brought_carried() -> Vec<Worn> {
+    let numbers: [u32; 12] = [NICKED_EDGE, BEETLE_BACK, DEEP_BREATH, INK_WAKE, WHETSTONE, HIGH_WATER, REED_CORD,
+        OLD_HIDE, EBB_MAIL, TWIN_CUT, STONE_FISTS, WASP_HANDS]
+    let out: Vec<Worn> = []
+    for i in 0..12u64 {
+        out.push(Worn { no: numbers[i], roll: roll_high(numbers[i]) })
+    }
+    out
+}
+
+priv fn brought_equal(a: [Worn], b: [Worn]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].no != b[i].no || a[i].roll != b[i].roll { return false }
+    }
+    true
+}
+
+test "brought: every place and twelve carried come along as they were" {
+    let worn = brought_worn()
+    let carried = brought_carried()
+    let w = start_dungeon_from(1, 2, worn.view_of(), carried.view_of())
+    let bare = start_dungeon_loot(1, 2)
+    // Five come in their places; the five places added since stay empty.
+    for _ in 0..5u32 {
+        worn.push(Worn { no: 0, roll: 0 })
+    }
+    assert brought_equal(w.loot.worn.view_of(), worn.view_of())
+    assert brought_equal(w.loot.bag.view_of(), carried.view_of())
+    assert w.loot.ground.is_empty() && w.players[0].tide == 0 && w.players[0].life == HERO_LIFE + 22
+    assert w.loot.next_serial == bare.loot.next_serial && w.loot.falls == 0 && w.loot.drops == 0
+    assert w.loot.sweeps == 0 && w.loot.wakes.is_empty() && w.loot.rng.state == bare.loot.rng.state
+    let none: Vec<Worn> = []
+    let empty = start_dungeon_from(1, 2, none.view_of(), none.view_of())
+    assert fingerprint(empty) == fingerprint(bare) && empty.players[0].life == HERO_LIFE
+    let light = brought_worn()
+    light[ARMOR] = Worn { no: 0, roll: 0 }
+    let lighter = start_dungeon_from(1, 2, light.view_of(), carried.view_of())
+    assert lighter.players[0].life == HERO_LIFE && lighter.loot.worn[ARMOR].no == 0
+}
+
+test "brought: a run without a backpack takes nothing, and no more than twelve are carried" {
+    let worn = brought_worn()
+    let carried = brought_carried()
+    let w = start_dungeon(1, 1)
+    loot_on(mut w)
+    gear_on(mut w, GEAR_WORN)
+    let before = fingerprint(w)
+    bring(mut w, worn.view_of(), carried.view_of())
+    assert fingerprint(w) == before && w.loot.bag.is_empty()
+    carried.push(Worn { no: WHETSTONE, roll: 2 })
+    let full = start_dungeon_from(1, 1, worn.view_of(), carried.view_of())
+    assert full.loot.bag.len() == MOST_CARRIED
+}
+
+priv fn brought_fall(last_hall: bool) -> Fallen {
+    Fallen { kind: ANT, champion: false, last_side: false, last_hall: last_hall }
+}
+
+test "brought: the promises are each dungeon's own" {
+    let worn: Vec<Worn> = []
+    worn.push(Worn { no: TWIN_CUT, roll: 0 })
+    worn.push(Worn { no: EBB_MAIL, roll: 0 })
+    worn.push(Worn { no: WASP_HANDS, roll: 0 })
+    worn.push(Worn { no: INK_WAKE, roll: 0 })
+    worn.push(Worn { no: ECHO_THROAT, roll: 0 })
+    let none: Vec<Worn> = []
+    for seed in 0..200u64 {
+        let w = start_dungeon_from(seed, 1, worn.view_of(), none.view_of())
+        let bare = start_dungeon_loot(seed, 1)
+        let falls: u32 = 0
+        let moves = false
+        while w.loot.drops < 3 && falls < 2000 {
+            let got = drop_roll(mut w.loot, brought_fall(false))
+            let same = drop_roll(mut bare.loot, brought_fall(false))
+            assert got.no == same.no && got.roll == same.roll
+            if got.no != 0 && changes_move(got.no) { moves = true }
+            falls += 1
+            if falls == 30 { assert w.loot.drops >= 1 }
+        }
+        assert w.loot.drops == 3 && moves
+        let _ = drop_roll(mut w.loot, brought_fall(true))
+        assert w.loot.high
+    }
+}
+
+priv fn brought_file(gear: u32, extra: str) -> str {
+    "{\"format\":1,\"scene\":\"arena\",\"content\":\"${MOVE_CONTENT}\",\"seed\":\"1\",\"bodies\":0,\"ticks\":1,\"gear\":$gear,$extra}"
+}
+
+// What reading it answers: 0, or the code of the refusal.
+priv fn brought_code(gear: u32, extra: str) -> u32 {
+    let text = brought_file(gear, extra)
+    let _ = read(std.bytes.of_str(text).view_of()) catch { ReplayError { code, .. } => return code }
+    0
+}
+
+priv fn brought_in(lists: str) -> str {
+    "\"loot\":true,\"bag\":true,\"dungeon\":1,$lists"
+}
+
+test "brought: a recording with finds no run can begin with is refused" {
+    let sword = r#""worn":[{"at":0,"no":7,"roll":3}]"#
+    assert brought_code(2, brought_in(sword)) == 0
+    assert brought_code(2, brought_in(r#""carried":[{"no":7,"roll":2}]"#)) == 0
+    assert brought_code(2, brought_in(r#""worn":[{"at":0,"no":0}]"#)) == 12
+    assert brought_code(2, brought_in(r#""carried":[{"no":18}]"#)) == 12
+    assert brought_code(0, brought_in(r#""carried":[{"no":13,"roll":2}]"#)) == 12
+    assert brought_code(2, brought_in(r#""worn":[{"at":0,"no":7,"roll":3},{"at":0,"no":8,"roll":9}]"#)) == 12
+    assert brought_code(2, brought_in(r#""worn":[{"at":1,"no":7,"roll":3}]"#)) == 12
+    assert brought_code(2, brought_in(r#""worn":[{"at":0,"no":7,"roll":1}]"#)) == 12
+    assert brought_code(2, brought_in(r#""worn":[{"at":0,"no":7,"roll":5}]"#)) == 12
+    assert brought_code(2, brought_in(r#""carried":[{"at":1,"no":7,"roll":3}]"#)) == 12
+    let one = r#"{"no":2}"#
+    let many: str = one.clone()
+    for _ in 0..11u32 {
+        many.push(",")
+        many.push(one)
+    }
+    assert brought_code(2, brought_in("\"carried\":[$many]")) == 0
+    assert brought_code(2, brought_in("\"carried\":[$many,$one]")) == 12
+    let six = r#"{"at":0,"no":2},{"at":0,"no":2},{"at":0,"no":2},{"at":0,"no":2},{"at":0,"no":2},{"at":0,"no":2}"#
+    assert brought_code(2, brought_in("\"worn\":[$six]")) == 12
+    assert brought_code(2, "\"bag\":true,\"dungeon\":1,$sword") == 12
+    assert brought_code(2, "\"loot\":true,\"dungeon\":1,$sword") == 12
+    assert brought_code(2, "\"loot\":true,\"bag\":true,$sword") == 12
+    let text = brought_file(2, "\"loot\":true,\"bag\":true,\"dungeon\":1")
+    let file = read(std.bytes.of_str(text).view_of()) catch { ReplayError { .. } => Recording.empty() }
+    assert file.ticks == 1 && file.worn.is_empty() && file.carried.is_empty()
+}
+
+test "brought: the golden recording begins with its finds and reaches its answers" {
+    provide { std.sys.Host } {
+        let bytes = std.sys.Fs.read("replays/loot-7.json") catch { std.sys.IoError { .. } => Vec.new<u8>() }
+        let file = read(bytes) catch { ReplayError { .. } => Recording.empty() }
+        assert file.worn.len() == 3 && file.carried.len() == 3
+        let world = begin(file) catch { ReplayError { .. } => start(0, 0) }
+        assert world.loot.worn[SWORD].no == WHETSTONE && world.loot.worn[ARMOR].no == OLD_HIDE
+        assert world.loot.worn[SHOES].no == SPRING_LEG && world.loot.bag.len() == 3
+        assert world.players[0].life == HERO_LIFE + 30
+        let orders: Vec<Order> = []
+        let _ = orders_at(file, 0, 0, mut orders)
+        step(mut world, orders)
+        assert world.loot.worn[SWORD].no == NICKED_EDGE && world.loot.bag[0].no == WHETSTONE
+        let taken: [u32; 3] = [0; 3]
+        assert takes("replays/loot-7.json", mut taken)
+        assert taken[0] + taken[1] + taken[2] >= 1
+    }
+}

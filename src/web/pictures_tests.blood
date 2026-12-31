@@ -1,0 +1,191 @@
+namespace game
+
+// The pictures of the finds and of Bob dressed, as the panel shows them
+// (pictures.blood).
+
+priv fn picture_lines() -> Vec<str> {
+    let out: Vec<str> = []
+    for line in picture_text().lines() {
+        out.push(line.clone())
+    }
+    out
+}
+
+priv fn picture_number(word: str) -> u64 {
+    std.num.parse_u64(word) catch { std.Malformed { .. } => 1000000000, std.Overflow { .. } => 1000000000 }
+}
+
+// One rectangle of a line: its five parts, or nothing when the form is wrong.
+priv fn picture_rect(part: str, side: f32, turn: u64) {
+    let words = part.split(" ")
+    assert words.len() == 5
+    assert words[4].len() == 6
+    for i in 0..6u64 {
+        let c = words[4].byte(i)
+        assert (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+    }
+    let x = picture_number(words[0])
+    let y = picture_number(words[1])
+    let w = picture_number(words[2])
+    let h = picture_number(words[3])
+    assert w > 0 && h > 0 && x < 1000000 && y < 1000000 && w < 1000000 && h < 1000000
+    let half = side * 0.5
+    let angle = turn.to_u32().to_f32() * std.f32.PI / 180.0
+    let cos = std.f32.cos(angle)
+    let sin = std.f32.sin(angle)
+    let left = x.to_u32().to_f32()
+    let top = y.to_u32().to_f32()
+    let right = left + w.to_u32().to_f32()
+    let bottom = top + h.to_u32().to_f32()
+    for (px, py) in [(left, top), (right, top), (left, bottom), (right, bottom)] {
+        let dx = px - half
+        let dy = py - half
+        let tx = half + dx * cos - dy * sin
+        let ty = half + dx * sin + dy * cos
+        assert tx >= -1.0 && tx <= side + 1.0 && ty >= -1.0 && ty <= side + 1.0
+    }
+}
+
+priv fn picture_line(line: str, no: u64) {
+    let parts = line.split("|")
+    assert parts.len() == 4
+    assert picture_number(parts[0]) == no
+    let turn = picture_number(parts[1])
+    let side = picture_number(parts[2])
+    assert side > 0 && side < 1000000
+    let rects = parts[3].split(";")
+    let count: u32 = 0
+    for part in rects {
+        if part.is_empty() { continue }
+        picture_rect(part, side.to_u32().to_f32(), turn)
+        count += 1
+    }
+    assert count >= 2
+}
+
+test "pictures: every line has its form and every part lies inside its square" {
+    let lines = picture_lines()
+    assert lines.len() == 30
+    for i in 0..lines.len() {
+        picture_line(lines[i], i + 1)
+    }
+    for no in 1..(rules.FINDS + 1) {
+        let parts = lines[no.to_u64() - 1].split("|")
+        let turn = picture_number(parts[1])
+        let sword = rules.gear_place(no) == rules.SWORD
+        assert turn == if sword { 36u64 } else { 0u64 }
+    }
+    picture_line(bob_text(Outfit.bare()).trim(), 0)
+}
+
+priv fn picture_body(line: str) -> str {
+    let parts = line.split("|")
+    "${parts[1]}|${parts[2]}|${parts[3]}"
+}
+
+test "pictures: no two finds have the same picture" {
+    let lines = picture_lines()
+    for i in 0..lines.len() {
+        for j in (i + 1)..lines.len() {
+            assert picture_body(lines[i]) != picture_body(lines[j])
+        }
+    }
+}
+
+test "pictures: no find has a colour of Bob's own body" {
+    for no in 1..(rules.FINDS + 1) {
+        let flat = find_flat(no)
+        assert flat.len() >= 2
+        for f in flat {
+            assert f.colour >= STEEL && f.colour != TONGUE && f.colour < BOB_COLOURS
+        }
+    }
+}
+
+test "pictures: the new drawings are eleven rows of eleven letters" {
+    let drawn: [u32; 11] = [4, 6, 11, 12, 21, 22, 23, 27, 28, 29, 30]
+    for no in drawn {
+        let rows = small_rows(no)
+        assert rows.len() == 11
+        for row in rows {
+            assert row.len() == 11
+        }
+    }
+    assert small_rows(rules.WHETSTONE).is_empty()
+}
+
+priv fn picture_alone(no: u32) -> Outfit {
+    Outfit.of([rules.Worn { no: no, roll: 0 }])
+}
+
+priv fn picture_same(a: [Flat], b: [Flat]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].x0 != b[i].x0 || a[i].y0 != b[i].y0 || a[i].x1 != b[i].x1 || a[i].y1 != b[i].y1
+            || a[i].colour != b[i].colour { return false }
+    }
+    true
+}
+
+test "pictures: dressed Bob differs from bare Bob for each find and holds its pieces" {
+    let bare = bob_flat(Outfit.bare())
+    for no in 1..(rules.FINDS + 1) {
+        let outfit = picture_alone(no)
+        let dressed = bob_flat(outfit)
+        if rules.gear_place(no) == rules.RING {
+            assert picture_same(dressed.view_of(), bare.view_of())
+            continue
+        }
+        assert !picture_same(dressed.view_of(), bare.view_of())
+        for p in pieces(outfit, false) {
+            let held = false
+            for f in dressed {
+                if f.x0 == p.x0 && f.y0 == p.y0 && f.x1 == p.x1 && f.y1 == p.y1 && f.colour == p.colour { held = true }
+            }
+            assert held
+        }
+    }
+}
+
+priv fn picture_outfit(finds: [u32]) -> Outfit {
+    let worn: Vec<rules.Worn> = []
+    for no in finds {
+        worn.push(rules.Worn { no: no, roll: 0 })
+    }
+    Outfit.of(worn.view_of())
+}
+
+priv fn picture_inside(outfit: Outfit) {
+    for f in bob_flat(outfit) {
+        assert f.x0 >= -2.9 && f.y0 >= -5.6 && f.x1 <= 18.1 && f.y1 <= 15.4
+    }
+}
+
+test "pictures: dressed Bob lies inside his square in the checks' outfits and with each sword" {
+    picture_inside(picture_outfit([7, 10, 15, 9, 11]))
+    picture_inside(picture_outfit([8, 13, 16, 5, 4]))
+    picture_inside(picture_outfit([2, 14, 17, 1, 6]))
+    picture_inside(picture_outfit([3, 13, 17, 1, 12]))
+    picture_inside(picture_outfit([3, 13, 16, 1, 4, 20, 23, 26]))
+    for sword in [0u32, rules.WHETSTONE, rules.NICKED_EDGE, rules.TWIN_CUT, rules.LONG_REED] {
+        picture_inside(picture_outfit([sword, rules.HERON_BROW]))
+    }
+}
+
+// Whether some part of `flat` in the colour of `a` reaches over the point.
+priv fn picture_reaches(flat: [Flat], colour: u32, x: f32, y: f32) -> bool {
+    for f in flat {
+        if f.colour == colour && f.x0 <= x && f.x1 >= x && f.y0 <= y && f.y1 >= y { return true }
+    }
+    false
+}
+
+test "pictures: a cell laps into the one below it and keeps the ink's width elsewhere" {
+    // Whetstone's blade: its tip on line 0 from column 2, more blade under it.
+    let flat = find_flat(rules.WHETSTONE)
+    assert picture_reaches(flat.view_of(), STEEL, 2.5, 1.25)
+    // Its grip ends on line 10: nothing of its own colour below, only ink.
+    for f in flat {
+        if f.colour != OUTLINE { assert f.y1 <= 11.0 }
+    }
+}

@@ -18,7 +18,13 @@ pub const SOUND_DOWN: u32 = 8
 pub const SOUND_DROP: u32 = 9
 /// His tongue takes one.
 pub const SOUND_PICK: u32 = 12
-pub const SOUNDS: u32 = 13
+/// A bug begins its warning.
+pub const SOUND_WARN: u32 = 13
+/// The quiet background, which web/sound.js loops from the first press on.
+pub const SOUND_HUM: u32 = 14
+/// A drip, now and then, over the hum.
+pub const SOUND_DRIP: u32 = 15
+pub const SOUNDS: u32 = 16
 
 /// Samples a second.
 pub const SOUND_RATE: u32 = 22050
@@ -31,9 +37,16 @@ pub const MAX_ENEMY_VOICES: u64 = 16
 /// The most starts of one sound within 50 ms.
 pub const MOST_STARTS: u32 = 4
 priv const STARTS_WITHIN: f64 = 0.05
+/// The most clicks within half a second, so that a crowd does not rattle.
+pub const MOST_WARNINGS: u32 = 3
+priv const WARNINGS_WITHIN: f64 = 0.5
+// The seconds between two drips: at least this, and up to this much more.
+priv const DRIP_LEAST: f32 = 6.0
+priv const DRIP_MORE: f32 = 8.0
 
 pub fn sound_variants(kind: u32) -> u32 {
     if kind == SOUND_HIT || kind == SOUND_KILL { return 3 }
+    if kind == SOUND_DRIP { return 2 }
     if kind < SOUNDS { return 1 }
     0
 }
@@ -50,11 +63,17 @@ pub fn sound_seconds(kind: u32) -> f32 {
     if kind == SOUND_DOWN { return 0.7 }
     if kind >= SOUND_DROP && kind < SOUND_PICK { return 0.14 * (kind - SOUND_DROP + 1).to_f32() }
     if kind == SOUND_PICK { return 0.12 }
+    if kind == SOUND_WARN { return 0.03 }
+    if kind == SOUND_HUM { return 4.0 }
+    if kind == SOUND_DRIP { return 0.18 }
     0.0
 }
 
 // How loud the loudest sample of a sound is.
 priv fn level(kind: u32) -> f32 {
+    if kind == SOUND_WARN { return 0.4 }
+    if kind == SOUND_HUM { return 0.05 }
+    if kind == SOUND_DRIP { return 0.07 }
     if kind == SOUND_HIT { return 0.3 }
     if kind == SOUND_SWEEP || kind == SOUND_READY { return 0.3 }
     if kind == SOUND_KILL || kind == SOUND_DASH { return 0.4 }
@@ -69,7 +88,8 @@ priv fn tone(t: f32, long: f32, from: f32, to: f32) -> f32 {
 }
 
 /// The samples of one variant, -1 to 1; empty for a sound there is not. Each
-/// starts and ends at zero.
+/// starts at zero and ends there, but the hum, which is looped: its end stops
+/// one step short of its beginning.
 pub fn sound_samples(kind: u32, variant: u32) -> Vec<f32> {
     let out: Vec<f32> = []
     if variant >= sound_variants(kind) { return out }
@@ -128,6 +148,20 @@ pub fn sound_samples(kind: u32, variant: u32) -> Vec<f32> {
         } else if kind == SOUND_PICK {
             // A snap, then a pluck.
             x = if part < 0.2 { noise } else { tone(t, long, 540.0, 420.0) }
+        } else if kind == SOUND_WARN {
+            // A dry click, falling, well above the hit's.
+            x = tone(t, long, 2400.0, 1700.0)
+        } else if kind == SOUND_HUM {
+            // Each tone has a whole number of waves, and the soft noise swells
+            // from nothing and back, so that the end meets the beginning.
+            soft += (noise - soft) * 0.04
+            let swell = std.f32.sin(std.f32.PI * i.to_f32() / count.to_f32())
+            x = tone(t, long, 82.0, 82.0) + 0.6 * tone(t, long, 123.0, 123.0)
+                + 0.35 * tone(t, long, 164.0, 164.0) + 0.5 * soft * swell
+            loud = 1.0
+        } else if kind == SOUND_DRIP {
+            // A small rising plink.
+            x = tone(t, long, 700.0 * pitch, 1400.0 * pitch)
         } else if kind == SOUND_HURT {
             x = tone(t, long, 950.0, 320.0) + 0.3 * tone(t, long, 1900.0, 640.0)
         } else {
@@ -136,7 +170,7 @@ pub fn sound_samples(kind: u32, variant: u32) -> Vec<f32> {
             loud = fade
         }
         // A short fade in, so that nothing clicks.
-        let rise = std.f32.min(1.0, t / 0.004)
+        let rise: f32 = if kind == SOUND_HUM { 1.0 } else { std.f32.min(1.0, t / 0.004) }
         let sample = x * loud * rise
         loudest = std.f32.max(loudest, std.f32.abs(sample))
         out.push(sample)
@@ -145,7 +179,7 @@ pub fn sound_samples(kind: u32, variant: u32) -> Vec<f32> {
     for i in 0..out.len() {
         out[i] = out[i] * scale
     }
-    out[count - 1] = 0.0
+    if kind != SOUND_HUM { out[count - 1] = 0.0 }
     out
 }
 
@@ -187,10 +221,24 @@ pub struct Voices {
     pub began: Vec<Began>
     /// Starts so far, which picks the variant and the slight change of pitch.
     pub count: u32
+    /// Seconds to the next drip, and the chance they are drawn from.
+    pub drip_in: f32
+    pub drip_chance: u64
 }
 
 pub fn Voices.new() -> Voices {
-    Voices { on: true, heard: false, now: 0.0, wanted: [], playing: [], began: [], count: 0 }
+    let v = Voices {
+        on: true, heard: false, now: 0.0, wanted: [], playing: [], began: [], count: 0, drip_in: 0.0,
+        drip_chance: 1,
+    }
+    v.drip_in = v.next_drip()
+    v
+}
+
+// The seconds to the drip after this one, from a chance of its own.
+priv fn Voices.next_drip(mut v: Voices) -> f32 {
+    v.drip_chance = (v.drip_chance * 1103515245 + 12345) % 4294967296
+    DRIP_LEAST + DRIP_MORE * (v.drip_chance / 65536).to_f32() / 65536.0
 }
 
 pub fn Voices.unlock(mut v: Voices) {
@@ -205,9 +253,34 @@ pub fn Voices.toggle(mut v: Voices) -> bool {
     v.on
 }
 
+// How often one kind may start, and within how long.
+priv fn most_starts(kind: u32) -> u32 {
+    if kind == SOUND_WARN { MOST_WARNINGS } else { MOST_STARTS }
+}
+
+priv fn starts_within(kind: u32) -> f64 {
+    if kind == SOUND_WARN { WARNINGS_WITHIN } else { STARTS_WITHIN }
+}
+
 priv fn Voices.want(mut v: Voices, kind: u32, rate: f32) {
-    // No picture can start more than this of everything together.
-    if v.wanted.len() < 64 { v.wanted.push(Wanted { kind: kind, rate: rate }) }
+    // A kind that waits as often as it may start gets no more, so that a long
+    // list of one never crowds out another.
+    let waiting: u32 = 0
+    for w in v.wanted {
+        if w.kind == kind { waiting += 1 }
+    }
+    if waiting < most_starts(kind) { v.wanted.push(Wanted { kind: kind, rate: rate }) }
+}
+
+// The ranks of importance: hero, warnings, finds, enemies, background.
+priv const SOUND_RANKS: u32 = 5
+
+priv fn importance(kind: u32) -> u32 {
+    if kind == SOUND_WARN { return 1 }
+    if kind >= SOUND_DROP && kind <= SOUND_PICK { return 2 }
+    if enemy(kind) { return 3 }
+    if kind == SOUND_HUM || kind == SOUND_DRIP { return 4 }
+    0
 }
 
 priv fn enemy(kind: u32) -> bool {
@@ -232,10 +305,17 @@ pub fn Voices.hear(mut v: Voices, events: [rules.Event], ready: bool) {
         if e.kind == rules.FELL { v.want(SOUND_DOWN, 1.0) }
         if e.kind == rules.ECHOED { v.want(SOUND_FLARE, 1.2) }
     }
+    for e in events {
+        if e.kind == rules.WARNED { v.want(SOUND_WARN, 1.0) }
+    }
     // Finds before the enemies.
     for e in events {
         if e.kind == rules.PICKED { v.want(SOUND_PICK, 1.0) }
         if e.kind == rules.DROPPED { v.want(SOUND_DROP + rules.find_rank(e.a.to_u32()), 1.0) }
+    }
+    // A burst is a low splat, asked for before the other bugs' sounds.
+    for e in events {
+        if e.kind == rules.BURST { v.want(SOUND_KILL, 0.7) }
     }
     // Many kills at once are one, lower and louder.
     if falls >= MANY { v.want(SOUND_KILL, 0.75) }
@@ -272,24 +352,37 @@ pub fn Voices.pick(mut v: Voices, dt: f32) -> Vec<Start> {
     v.playing = move playing
     let began: Vec<Began> = []
     for b in v.began {
-        if v.now - b.at < STARTS_WITHIN { began.push(b) }
+        if v.now - b.at < starts_within(b.kind) { began.push(b) }
     }
     v.began = move began
 
+    // A drip now and then, while there is sound to hear.
+    if v.on && v.heard {
+        v.drip_in -= dt
+        if v.drip_in <= 0.0 {
+            v.want(SOUND_DRIP, 1.0)
+            v.drip_in = std.f32.max(0.0, v.drip_in) + v.next_drip()
+        }
+    }
+
     let out: Vec<Start> = []
     let enemies = v.enemy_voices()
-    for w in v.wanted {
-        if v.playing.len() >= MAX_VOICES { break }
-        if enemy(w.kind) && enemies >= MAX_ENEMY_VOICES { continue }
-        if v.begun(w.kind) >= MOST_STARTS { continue }
-        let variant = v.count % sound_variants(w.kind)
-        v.count = (v.count + 1) % 1000000
-        let rate = w.rate * (0.96 + 0.02 * (v.count % 5).to_f32())
-        let gain: f32 = if w.rate < 1.0 { 1.0 } else { 0.8 }
-        v.began.push(Began { kind: w.kind, at: v.now })
-        v.playing.push(Voice { kind: w.kind, ends: v.now + (sound_seconds(w.kind) / rate).to_f64() })
-        if enemy(w.kind) { enemies += 1 }
-        out.push(Start { kind: w.kind, variant: variant, gain: gain, rate: rate })
+    for rank in 0..SOUND_RANKS {
+        for w in v.wanted {
+            if importance(w.kind) != rank { continue }
+            // One voice is kept for the hum, which the page plays.
+            if v.playing.len() >= MAX_VOICES - 1 { break }
+            if enemy(w.kind) && enemies >= MAX_ENEMY_VOICES { continue }
+            if v.begun(w.kind) >= most_starts(w.kind) { continue }
+            let variant = v.count % sound_variants(w.kind)
+            v.count = (v.count + 1) % 1000000
+            let rate = w.rate * (0.96 + 0.02 * (v.count % 5).to_f32())
+            let gain: f32 = if w.rate < 1.0 { 1.0 } else { 0.8 }
+            v.began.push(Began { kind: w.kind, at: v.now })
+            v.playing.push(Voice { kind: w.kind, ends: v.now + (sound_seconds(w.kind) / rate).to_f64() })
+            if enemy(w.kind) { enemies += 1 }
+            out.push(Start { kind: w.kind, variant: variant, gain: gain, rate: rate })
+        }
     }
     v.wanted.clear()
     out

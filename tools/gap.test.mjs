@@ -137,3 +137,36 @@ test('a sound part is read as its starts', () => {
   assert.deepEqual(readSounds(only.bytes), [{ kind: 3, variant: 2, gain: 0.5, rate: 0.75 }]);
   assert.throws(() => readSounds(new Uint8Array(5)), /cut off/);
 });
+
+const shadow = () => new Uint8Array([8, ...u32(7), ...u32(2048)]);
+
+test('a shadow target is a depth texture that compares, with no colour', () => {
+  const gl = fakeGl();
+  const targets = new Map();
+  runGap(gl, targets, shadow());
+  const image = gl.calls.find((c) => c[0] === 'texImage2D');
+  assert.deepEqual(image.slice(1, 6), ['TEXTURE_2D', 0, 'DEPTH_COMPONENT24', 2048, 2048]);
+  const params = gl.calls.filter((c) => c[0] === 'texParameteri').map((c) => c.slice(2));
+  assert.ok(params.some(([n, v]) => n === 'TEXTURE_COMPARE_MODE' && v === 'COMPARE_REF_TO_TEXTURE'));
+  assert.ok(params.some(([n, v]) => n === 'TEXTURE_MIN_FILTER' && v === 'LINEAR'));
+  assert.ok(gl.calls.some((c) => c[0] === 'framebufferTexture2D' && c[2] === 'DEPTH_ATTACHMENT'));
+  assert.ok(!gl.calls.some((c) => c[0] === 'framebufferTexture2D' && c[2] === 'COLOR_ATTACHMENT0'));
+  assert.ok(!gl.calls.some((c) => c[0] === 'createRenderbuffer'));
+  assert.equal(targets.get(7).width, 2048);
+});
+
+test('a new shadow target takes the old one\'s place', () => {
+  const gl = fakeGl();
+  const targets = new Map();
+  runGap(gl, targets, shadow());
+  runGap(gl, targets, shadow());
+  assert.equal(gl.calls.filter((c) => c[0] === 'deleteTexture').length, 1);
+  assert.equal(gl.calls.filter((c) => c[0] === 'deleteFramebuffer').length, 1);
+  assert.equal(targets.size, 1);
+});
+
+test('a shadow target that is not complete is refused', () => {
+  const gl = fakeGl();
+  const bad = new Proxy(gl, { get: (t, n) => (n === 'checkFramebufferStatus' ? () => 'INCOMPLETE' : t[n]) });
+  assert.throws(() => runGap(bad, new Map(), shadow()), /target 7 is incomplete/);
+});

@@ -13,13 +13,20 @@ priv const PACE_PACK: u32 = 12
 /// Ten minutes of game time: no run here is longer.
 priv const PACE_LONGEST: u32 = 36000
 
+// A measured dungeon, its champions switched on as in a run that is played.
+priv fn pace_start(number: u32) -> World {
+    let w = start_dungeon(number.to_u64(), number)
+    champions_on(mut w)
+    w
+}
+
 // The five fixed seeds: the first five dungeon numbers that hold a pack of
 // twelve in a middle or side room. A test below holds them to that rule.
 priv fn pace_seeds() -> Vec<u32> {
     let out: Vec<u32> = []
     for number in 1..1000u32 {
         if out.len() == 5 { break }
-        if pace_pack_of(start_dungeon(number.to_u64(), number)) != 0 { out.push(number) }
+        if pace_pack_of(pace_start(number)) != 0 { out.push(number) }
     }
     out
 }
@@ -191,7 +198,13 @@ priv const PACE_NONE: u32 = 4294967295
 // flare fells them all), or PACE_NONE when Bob falls or the pack outlives the
 // longest run.
 priv fn pace_clear(number: u32, finds: [u32]) -> u32 {
-    let w = start_dungeon(number.to_u64(), number)
+    pace_clear_led(number, finds, 0)
+}
+
+// The same with a champion of the kind `led` put first in the pack; 0 leaves the
+// pack as it was made.
+priv fn pace_clear_led(number: u32, finds: [u32], led: u32) -> u32 {
+    let w = pace_start(number)
     pace_dress(mut w, finds)
     let pack = pace_pack_of(w)
     let kept: Vec<Enemy> = []
@@ -199,6 +212,7 @@ priv fn pace_clear(number: u32, finds: [u32]) -> u32 {
         if e.pack == pack { kept.push(e) }
     }
     w.enemies = move kept
+    if led != 0 { make_champion(mut w.enemies[0], led) }
     let none: Vec<Order> = []
     let first: u32 = 0
     for tick in 0..PACE_LONGEST {
@@ -218,7 +232,7 @@ priv fn pace_clear(number: u32, finds: [u32]) -> u32 {
 // Ticks from the blow that fells him to the first tick he moves again, the
 // button held all along.
 priv fn pace_return(number: u32) -> u32 {
-    let w = start_dungeon(number.to_u64(), number)
+    let w = pace_start(number)
     strike_hero(mut w, 100000)
     let order = Order.to(w.players[0].x + 3000, w.players[0].y)
     order.held = true
@@ -385,6 +399,10 @@ test "pace: every outfit meets the targets and none runs or strikes slower than 
         missed += pace_line("outfit 2", [NICKED_EDGE, BEETLE_BACK, STONE_FISTS, SPRING_LEG, ECHO_THROAT], bare, page)
         missed += pace_line("outfit 3", [TWIN_CUT, EBB_MAIL, WASP_HANDS, INK_WAKE, UNDERTOW], bare, page)
         missed += pace_line("outfit 4", [LONG_REED, BEETLE_BACK, WASP_HANDS, INK_WAKE, HIGH_WATER], bare, page)
+        missed += pace_line("outfit 5", [WHETSTONE, BEETLE_BACK, WASP_HANDS, REED_CORD, DEEP_BREATH, HERON_BROW,
+            STILL_POND, SNAP_BELT, SPARK_RING, SPLINTER_RING], bare, page)
+        missed += pace_line("outfit 6", [TWIN_CUT, OLD_HIDE, STONE_FISTS, INK_WAKE, ECHO_THROAT, SNAIL_BROW,
+            RAIN_BEADS, BREAKWATER, GRIT_RING, DEW_RING], bare, page)
         assert missed == 0
     }
 }
@@ -394,7 +412,7 @@ test "pace: every outfit meets the targets and none runs or strikes slower than 
 // Plays a whole dungeon: fights what comes near, then walks on to the hall,
 // clears it and lights its lamp. Answers the tick it finished on, or 0.
 priv fn pace_dungeon(number: u32) -> u32 {
-    let w = start_dungeon(number.to_u64(), number)
+    let w = pace_start(number)
     let none: Vec<Order> = []
     for tick in 0..PACE_LONGEST {
         if w.dungeon.finished {
@@ -440,7 +458,7 @@ test "pace: the scripted player finishes the dungeon on all five seeds" {
 test "pace: a player who gives no input among enemies dies" {
     let none: Vec<Order> = []
     for number in pace_seeds() {
-        let w = start_dungeon(number.to_u64(), number)
+        let w = pace_start(number)
         let pack = pace_pack_of(w)
         for e in w.enemies {
             if e.pack == pack {
@@ -458,5 +476,25 @@ test "pace: a player who gives no input among enemies dies" {
             }
         }
         assert down
+    }
+}
+
+test "pace: a champion of each kind first in each of the five packs" {
+    provide { std.sys.Host } {
+        let page = std.sys.Fs.read_text("docs/fight.md") catch {
+            std.sys.IoError { .. } => dbg("pace: docs/fight.md cannot be read"),
+            std.Malformed { .. } => dbg("pace: docs/fight.md is not text"),
+        }
+        let target = pace_target(page, "Time to clear a pack")
+        assert target > 0
+        let missed: u32 = 0
+        for led in [HARD_SHELL, QUICK, BURSTING] {
+            for number in pace_seeds() {
+                let ticks = pace_clear_led(number, [], led)
+                let _ = dbg("PACECHAMPION $led|$number|$ticks")
+                if ticks.to_u64() * 1000 > target * 60 { missed += 1 }
+            }
+        }
+        assert missed == 0
     }
 }

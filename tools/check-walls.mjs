@@ -2,7 +2,10 @@
 // Builds first, serves build/web on a free port and starts Chrome with a
 // throwaway profile inside build/.
 //
-//   node tools/check-walls.mjs
+//   node tools/check-walls.mjs [cellars|roots|comb]
+//
+// With a word every page is in that look (src/web/looks.blood); without one in
+// the look of its number.
 //
 // It stops the page, drives the clock itself and draws the same moment several
 // times with parts left out (src/web/input.blood, INPUT_SHOW, a sum): 4 walls,
@@ -27,6 +30,12 @@ const WIDTH = 1280;
 const HEIGHT = 800;
 const UNIT = 1024;
 const ARENA = 40 * UNIT;
+const LOOKS = { cellars: 1, roots: 2, comb: 3 };
+const asked = process.argv[2];
+if (asked !== undefined && !Object.hasOwn(LOOKS, asked)) {
+  console.error('use: node tools/check-walls.mjs [cellars|roots|comb]');
+  process.exit(1);
+}
 const TICK_MS = 1000 / 60;
 // Most covered pixels of Bob a picture may have (splashes stay when the ground
 // is left out, so an edge over ink can count), and fewest of Bob it must show.
@@ -171,6 +180,9 @@ const HELPER = `(() => {
     }
     instanced.call(gl, gl.TRIANGLES, 0, mesh.length / 7, 1);
     gl.disable(gl.DEPTH_TEST);
+    // The game keeps arrays enabled between draws, and not every program of its
+    // rebinds every slot: none may stay on with a buffer deleted or one place long.
+    for (let slot = 0; slot <= 4; slot += 1) gl.disableVertexAttribArray(slot);
     gl.deleteBuffer(corners);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, write);
@@ -312,6 +324,7 @@ async function open(chrome, base, more = '') {
   await chrome.goto(`${base}?dungeon=1&seed=1&glow=0${more}`);
   await unlessGone(chrome.run('window.ready'), chrome.gone);
   await chrome.run(`(window.game.stop(), window.game.setSize(${WIDTH}, ${HEIGHT}))`);
+  if (asked) await chrome.run(`window.game.input(32, ${LOOKS[asked]}, 0)`);
   await chrome.run(HELPER);
   const step = async (ms = TICK_MS) => decode(await chrome.run(`window.walls.step(${ms})`));
   const count = async (asked = {}) => {
@@ -627,22 +640,29 @@ async function sweeps(page, start, [wx, wy], reach) {
   return [...seen.values()];
 }
 
-// With a find that changes the sweep: in the open, then beside the west wall.
+// With a find that changes the sweep: in the open, then beside the west wall,
+// into it and along it. The wall there is the dungeon's outer one: into it the
+// arc can lie wholly over what is beyond the dungeon, where a level draws the
+// dark and ink has nothing to show on, so only along the wall and in the open
+// must there be light for it.
 async function finds(chrome, base, [number, name, reach]) {
   const before = chrome.errors.length;
   const page = await open(chrome, base, `&worn=${number}`);
   const open4 = await sweeps(page, page.at, [1, 1], reach);
   const at = await walk(page, await page.step(), -AHEAD, 0);
   const wall4 = await sweeps(page, at, [-1, 0], reach);
-  const all = [...open4, ...wall4];
+  const along4 = await sweeps(page, await page.step(), [0, 1], reach);
+  const all = [...open4, ...wall4, ...along4];
   const most = (key) => Math.max(0, ...all.map((s) => s[key]));
   // The sweep that showed least of the spots where it could show.
-  const shown = all.every((s) => s.light >= 2 && s.drawn * 3 >= s.light * 2);
-  const worst = all.reduce((a, b) => (a.drawn * b.light <= b.drawn * a.light ? a : b), all[0] ?? { drawn: 0, light: 0 });
+  const shown = [...open4, ...along4].every((s) => s.light >= 2)
+    && all.every((s) => s.drawn * 3 >= s.light * 2);
+  const lit = all.filter((s) => s.light > 0);
+  const worst = lit.reduce((a, b) => (a.drawn * b.light <= b.drawn * a.light ? a : b), lit[0] ?? { drawn: 0, light: 0 });
   const errors = chrome.errors.length - before;
-  report('finds', open4.length === 4 && wall4.length === 4 && touches(at.x, -1) && shown
+  report('finds', open4.length === 4 && wall4.length === 4 && along4.length === 4 && touches(at.x, -1) && shown
     && most('covered') <= MOST_COVERED && most('outside') <= MOST_COVERED && errors === 0,
-  `${name}: ${open4.length} sweeps in the open and ${wall4.length} beside a wall; `
+  `${name}: ${open4.length} sweeps in the open, ${wall4.length} into a wall and ${along4.length} along it; `
     + `arc seen at ${worst.drawn} of ${worst.light} light spots at least; `
     + `covered at most ${most('covered')}; ${most('outside')} pixels changed past his reach; ${errors} WebGL errors`);
 }

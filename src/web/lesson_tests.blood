@@ -152,3 +152,24 @@ test "lesson: the words reach the page and the game is as it is without them" {
     assert a.world.tick == b.world.tick && a.world.tick > 90
     assert rules.fingerprint(a.world) == rules.fingerprint(b.world)
 }
+
+test "lesson: by touch the lines speak of thumbs, and Skip is a button" {
+    let l = Lesson.new()
+    l.touch = true
+    l.start(false)
+    let none: Vec<rules.Event> = []
+    assert l.text() == "Run: left thumb"
+    l.hear(none.view_of(), 2000)
+    l.age(0.4)
+    assert l.text() == "Strike: the large button"
+    let swept = lesson_heard(rules.SWEPT)
+    l.hear(swept.view_of(), 0)
+    l.age(0.4)
+    assert l.text() == "Flare, all round you: Flare"
+    let flared = lesson_heard(rules.FLARED)
+    l.hear(flared.view_of(), 0)
+    l.age(0.4)
+    assert l.text() == "Dash: Dash"
+    l.touch = false
+    assert l.text() == LESSON_DASH
+}

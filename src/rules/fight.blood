@@ -28,6 +28,12 @@ pub const DONE: u32 = 16
 /// was pushed out by a seventh: its serial, its number and its roll.
 pub const FULL: u32 = 17
 pub const GONE: u32 = 18
+/// A blow Heron Brow turned: he takes nothing.
+pub const TURNED: u32 = 19
+/// A champion fell (its place, and in `a` what it did), and a mark burst (its
+/// place, and `a` 1 when it cost Bob life). Both by the champion's number.
+pub const CHAMPION_FELL: u32 = 20
+pub const BURST: u32 = 21
 
 // A push is made in parts no longer than this.
 priv const PUSH_PART: i32 = 256
@@ -53,10 +59,11 @@ pub fn Event.of(kind: u32, id: u32, x: i32, y: i32, a: i32, b: i32) -> Event {
 }
 
 pub fn tell(mut world: World, event: Event) {
-    // A find's four events are few: they always go in, or a find would be
-    // worn, refused or lost with no line, sound or count.
+    // A find's four events and a champion's two are few: they always go in, or a
+    // find would be worn, refused or lost with no line, sound or count.
     let kind = event.kind
-    if world.events.len() < MAX_EVENTS || kind == DROPPED || kind == PICKED || kind == FULL || kind == GONE {
+    if world.events.len() < MAX_EVENTS || kind == DROPPED || kind == PICKED || kind == FULL || kind == GONE
+        || kind == CHAMPION_FELL || kind == BURST {
         world.events.push(event)
     }
 }
@@ -94,9 +101,16 @@ pub fn tide_speed(speed: i32, tide: i32) -> i32 {
 pub fn strike_hero(mut world: World, amount: i32) {
     let p = world.players[0]
     if world.dungeon.finished || p.down || p.dashing || p.unharmed > 0 || p.hurt_wait > 0 { return }
-    p.hurt_wait = HURT_WAIT
+    p.hurt_wait = hurt_wait_of(world)
+    if turns_aside(mut world) {
+        tell(mut world, Event.of(TURNED, 0, p.x, p.y, 0, p.life))
+        world.players[0] = p
+        return
+    }
     let blow = blunted(world, amount)
+    let before = p.life
     p.life = if p.life > blow { p.life - blow } else { 0 }
+    calm(mut world, mut p, before)
     tell(mut world, Event.of(HURT, 0, p.x, p.y, blow, p.life))
     if p.life == 0 {
         p.down = true
@@ -132,12 +146,15 @@ priv fn wound(mut world: World, i: u64, amount: i32, heavy: bool) {
     p.tide = if p.tide + gain > TIDE_FULL { TIDE_FULL } else { p.tide + gain }
     let most = most_life(world)
     if !p.down && p.life < most {
-        let back = p.life + healed(world)
+        let back = p.life + healed(world) + dew_back(world)
         p.life = if back > most { most } else { back }
     }
     world.players[0] = p
     let pack = clamp_i32(e.pack.to_u64().to_i64(), 0, 1000000)
     tell(mut world, Event.of(FALL, e.id, e.x, e.y, clamp_i32(e.kind.to_u64().to_i64(), 0, 2), pack))
+    if e.champion == 0 { return }
+    tell(mut world, Event.of(CHAMPION_FELL, e.id, e.x, e.y, clamp_i32(e.champion.to_u64().to_i64(), 0, 3), 0))
+    if e.champion == BURSTING { lay_burst(mut world, e) }
 }
 
 /// The same for a given amount.
@@ -151,18 +168,80 @@ pub fn sees(ground: Dungeon, x: i32, y: i32, to_x: i32, to_y: i32) -> bool {
     ground.number == 0 || clear_line(ground.tiles.view_of(), Vec2 { x: x, y: y }, Vec2 { x: to_x, y: to_y }, 0)
 }
 
+// Where `e` ends up when moved by (by_x, by_y), a move `by` long. In parts, and
+// it stops at the first thing in the way: a flare's push is longer than the
+// thinnest stone is wide.
+priv fn shoved(world: World, e: Enemy, by_x: i32, by_y: i32, by: i32) -> Vec2 {
+    let at = Vec2 { x: e.x, y: e.y }
+    let parts = ((if by < 0 { -by } else { by }) + PUSH_PART - 1) / PUSH_PART
+    for k in 0..parts {
+        at.x = e.x + by_x * (k + 1) / parts
+        at.y = e.y + by_y * (k + 1) / parts
+        if world.dungeon.number > 0 {
+            let spot = push_out(world.dungeon.tiles.view_of(), at, stats(e.kind).radius)
+            let blocked = spot.x != at.x || spot.y != at.y
+            at = spot
+            if blocked { break }
+        } else if keep_clear(mut at, stats(e.kind).radius, world.posts.view_of()) {
+            break
+        }
+    }
+    at
+}
+
+// Breakwater: the passed bug goes straight off the dash's line, to its own side,
+// and stands. A beetle takes 40 in 100 and does not stand.
+priv fn shove_aside(mut world: World, i: u64, p: Player) {
+    let e = world.enemies[i]
+    let nx = -p.dash_y
+    let ny = p.dash_x
+    let side = (e.x - p.prev_x).to_i64() * nx.to_i64() + (e.y - p.prev_y).to_i64() * ny.to_i64()
+    // On the line itself its number says which side.
+    let way: i32 = if side > 0 { 1 } else if side < 0 { -1 } else if e.id % 2 == 0 { 1 } else { -1 }
+    let beetle = e.kind == BEETLE
+    let by = if beetle { BREAK_PUSH * 40 / 100 } else { BREAK_PUSH }
+    let by_x = (nx.to_i64() * way.to_i64() * by.to_i64() / UNIT.to_i64()).to_i32()
+    let by_y = (ny.to_i64() * way.to_i64() * by.to_i64() / UNIT.to_i64()).to_i32()
+    let at = shoved(world, e, by_x, by_y, by)
+    e.x = at.x
+    e.y = at.y
+    if !beetle { e.stagger = BREAK_STAGGER }
+    world.enemies[i] = e
+}
+
+// Splinter Ring: the living bug nearest to the struck one at `i`, seen from it,
+// loses 8 before armour. Of two as near the lower number. It draws no chance.
+priv fn splinter(mut world: World, i: u64) {
+    let from = world.enemies[i]
+    let found = world.enemies.len()
+    let best: i32 = std.i32.MAX
+    for j in 0..world.enemies.len() {
+        let e = world.enemies[j]
+        if j == i || e.life <= 0 { continue }
+        let far = length(e.x - from.x, e.y - from.y)
+        if far > SPLINTER_REACH || !sees(world.dungeon, from.x, from.y, e.x, e.y) { continue }
+        if far < best || (far == best && e.id < world.enemies[found].id) {
+            best = far
+            found = j
+        }
+    }
+    if found == world.enemies.len() { return }
+    let armour = stats_of(world.enemies[found]).armour
+    wound(mut world, found, damage_times(SPLINTER_DAMAGE, 0, 0, 1, armour), false)
+}
+
 // Rolls and deals one strike, then pushes the struck straight away from Bob, or
-// with a push below 0 pulls it toward him.
+// with a push below 0 pulls it toward him. Answers whether it was heavy.
 priv fn strike_enemy(
     mut world: World, i: u64, low: i32, high: i32, added: i32, percent: i32, push: i32, stands: u32,
-) {
+) -> bool {
     let roll = world.rng_fight.range_i32(low, high + 1)
     let chance = heavy_chance(world)
     let heavy = heavy_roll(mut world.rng_fight, chance)
     let e = world.enemies[i]
     let p = world.players[0]
     let times = if heavy { heavy_times(world) } else { 1 }
-    let amount = damage_times(roll, added, percent, times, stats(e.kind).armour)
+    let amount = damage_times(roll, added, percent, times, stats_of(e).armour)
     // A beetle takes 40 in 100 of a push, and does not stagger.
     let beetle = e.kind == BEETLE
     let by = if beetle { push * 40 / 100 } else { push }
@@ -178,27 +257,13 @@ priv fn strike_enemy(
     let long = if far == 0 { UNIT } else { far }
     let by_x = (way.x.to_i64() * by.to_i64() / long.to_i64()).to_i32()
     let by_y = (way.y.to_i64() * by.to_i64() / long.to_i64()).to_i32()
-    // In parts, and it stops at the first thing in the way: a flare's push is
-    // longer than the thinnest stone is wide.
-    let at = Vec2 { x: e.x, y: e.y }
-    let parts = ((if by < 0 { -by } else { by }) + PUSH_PART - 1) / PUSH_PART
-    for k in 0..parts {
-        at.x = e.x + by_x * (k + 1) / parts
-        at.y = e.y + by_y * (k + 1) / parts
-        if world.dungeon.number > 0 {
-            let spot = push_out(world.dungeon.tiles.view_of(), at, stats(e.kind).radius)
-            let blocked = spot.x != at.x || spot.y != at.y
-            at = spot
-            if blocked { break }
-        } else if keep_clear(mut at, stats(e.kind).radius, world.posts.view_of()) {
-            break
-        }
-    }
+    let at = shoved(world, e, by_x, by_y, by)
     e.x = at.x
     e.y = at.y
     if !beetle { e.stagger = stands }
     world.enemies[i] = e
     wound(mut world, i, amount, heavy)
+    heavy
 }
 
 // Whether `e` is within the sweep's reach and arc from Bob, facing (fx, fy).
@@ -339,13 +404,20 @@ priv fn skill_hits(mut world: World) {
     if p.swing_t >= SWEEP_WINDUP && p.swing_t < SWEEP_WINDUP + SWEEP_ACTIVE {
         let shape = sweep_shape(world, true)
         let added = sweep_added(world)
+        let heavy: Vec<u64> = []
         for i in 0..world.enemies.len() {
             let e = world.enemies[i]
             if e.life <= 0 || e.struck_by == p.swing_use || !in_arc(p, e, p.swing_x, p.swing_y, shape, world.dungeon) { continue }
             world.enemies[i].struck_by = p.swing_use
             let push = sweep_push_of(world)
             let stands = stagger_of(world)
-            strike_enemy(mut world, i, SWEEP_LOW, SWEEP_HIGH, added, 0, push, stands)
+            if strike_enemy(mut world, i, SWEEP_LOW, SWEEP_HIGH, added, 0, push, stands) { heavy.push(i) }
+        }
+        // After every strike has drawn its chances, so that no later roll moves.
+        if has_find(world, SPLINTER_RING) {
+            for i in heavy {
+                splinter(mut world, i)
+            }
         }
     }
     if p.flare_t != FLARE_WINDUP { return }
@@ -354,7 +426,7 @@ priv fn skill_hits(mut world: World) {
     let full = f.tide >= TIDE_FULL
     let reach = if full { FLARE_REACH * 3 / 2 } else { FLARE_REACH }
     if full { f.tide = 0 }
-    f.flare_wait = flare_wait_of(world) - FLARE_WINDUP
+    f.flare_wait = if calmed_winding(world.loot) { 0 } else { flare_wait_of(world) - FLARE_WINDUP }
     world.players[0] = f
     tell(mut world, Event.of(FLARED, 0, f.x, f.y, reach, 0))
     if has_find(world, ECHO_THROAT) {
@@ -370,12 +442,13 @@ priv fn ring(mut world: World, reach: i32, percent: i32) {
     world.uses += 1
     let use_no = world.uses
     let push = if has_find(world, UNDERTOW) { -FLARE_PUSH } else { FLARE_PUSH }
+    let hurts = percent + flare_added(world)
     for i in 0..world.enemies.len() {
         let e = world.enemies[i]
         if e.life <= 0 || length(e.x - f.x, e.y - f.y) > reach + enemy_radius(e.kind)
             || !sees(world.dungeon, f.x, f.y, e.x, e.y) { continue }
         world.enemies[i].struck_by = use_no
-        strike_enemy(mut world, i, FLARE_LOW, FLARE_HIGH, 0, percent, push, STAGGER)
+        let _ = strike_enemy(mut world, i, FLARE_LOW, FLARE_HIGH, 0, hurts, push, STAGGER)
     }
 }
 
@@ -418,7 +491,7 @@ priv fn wakes(mut world: World) {
             if world.loot.marked.contains(key) { continue }
             world.loot.marked.push(key)
             tell(mut world, Event.of(WAKED, e.id, e.x, e.y, 0, 0))
-            strike_enemy(mut world, i, WAKE_LOW, WAKE_HIGH, 0, 0, 0, STAGGER)
+            let _ = strike_enemy(mut world, i, WAKE_LOW, WAKE_HIGH, 0, 0, 0, STAGGER)
         }
     }
     let kept: Vec<Wake> = []
@@ -468,14 +541,18 @@ priv fn dash_finds(mut world: World, mut p: Player, started: bool) {
             world.loot.wakes[k].y1 = p.y
         }
     }
-    if !has_find(world, SPRING_LEG) { return }
-    for e in world.enemies {
+    let springs = has_find(world, SPRING_LEG)
+    let breaks = has_find(world, BREAKWATER)
+    if !springs && !breaks { return }
+    for i in 0..world.enemies.len() {
+        let e = world.enemies[i]
         if e.life <= 0 || world.loot.passed.contains(e.id) { continue }
         if by_line(e.x, e.y, p.prev_x, p.prev_y, p.x, p.y, enemy_radius(e.kind) + HERO_RADIUS) {
             world.loot.passed.push(e.id)
+            if breaks { shove_aside(mut world, i, p) }
         }
     }
-    if p.dash_left > 0 { return }
+    if !springs || p.dash_left > 0 { return }
     // As it ends; the dash after a refunded one is never refunded.
     if world.loot.sprung {
         world.loot.sprung = false
@@ -573,6 +650,8 @@ priv fn rise(mut world: World) {
         next.next_id = world.next_id
         next.tune = world.tune
         next.loot = Loot.again(world.loot, world.seed)
+        // From the start of their stream, as the packs are.
+        if world.champions { champions_on(mut next) }
         for event in world.events {
             next.events.push(event)
         }
@@ -592,6 +671,7 @@ priv fn rise(mut world: World) {
 pub fn fight(mut world: World, orders: [Order]) {
     world.events.clear()
     let tick = world.tick
+    count_down(mut world.loot.calm_wait)
     arrange(mut world, orders)
     // After the changes of the backpack: a dash that begins now goes by what is
     // worn now.
@@ -653,6 +733,7 @@ pub fn fight(mut world: World, orders: [Order]) {
         world.loot.echo_left = 0
     }
     move_enemies(mut world)
+    bursts(mut world)
     finds(mut world)
     remove_fallen(mut world)
     lamps(mut world)

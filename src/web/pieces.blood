@@ -1,0 +1,448 @@
+namespace game
+
+// The small pieces a level is put together from. A shape is one small mesh,
+// drawn once for each of its pieces with the kit's instanced draw, so that a
+// whole level is a few hundred kilobytes. Picture only.
+
+/// A piece's surface: what the level's shader paints it as. The floor and the
+/// blocks are 0 and 1.
+pub const SURFACE_MOTE: f32 = 3.0
+// The Cellars' own. Above 1.5 a piece is drawn with less pen, above 2.5 it is
+// a speck (PIECE_VERT), so all of these stay under 2.5.
+pub const SURFACE_STONE: f32 = 1.1
+pub const SURFACE_BARREL: f32 = 1.2
+pub const SURFACE_JAR: f32 = 1.3
+pub const SURFACE_CANDLE: f32 = 1.35
+pub const SURFACE_CLOTH: f32 = 1.45
+pub const SURFACE_CAP: f32 = 2.1
+pub const SURFACE_RUBBLE: f32 = 2.2
+pub const SURFACE_FLAME: f32 = 2.3
+// The Drowned Roots' own, painted by their own surface (level_shaders.blood).
+// Their glowing caps are SURFACE_FLAME.
+pub const SURFACE_ROCK: f32 = 1.05
+pub const SURFACE_ROOT: f32 = 1.2
+pub const SURFACE_REED: f32 = 1.3
+pub const SURFACE_PEBBLE: f32 = 1.35
+pub const SURFACE_PALE: f32 = 1.45
+// The Burning Comb's own: wax, and the dark bottom of an open cell. Its eggs
+// are SURFACE_PALE and its glowing cells SURFACE_FLAME.
+pub const SURFACE_WAX: f32 = 1.1
+pub const SURFACE_HOLLOW: f32 = 1.2
+// Wax at the foot of a wall, run down it or in stumps: painted as wax, and told
+// apart so that the check can look at it by itself.
+pub const SURFACE_FOOT: f32 = 1.35
+
+/// The shape a piece is drawn with; the specks have their own.
+pub const FORM_BLOCK: u32 = 0
+pub const FORM_DRUM: u32 = 1
+pub const FORM_BARREL: u32 = 2
+pub const FORM_JAR: u32 = 3
+pub const FORM_FLAME: u32 = 4
+pub const FORM_BANNER: u32 = 5
+pub const FORM_PATCH: u32 = 6
+pub const FORM_LIMB: u32 = 7
+pub const FORM_BALL: u32 = 8
+pub const FORM_REED: u32 = 9
+pub const FORM_COLUMN: u32 = 10
+pub const FORM_CELL: u32 = 11
+pub const FORMS: u32 = 12
+
+/// Twelve numbers: where (x, foot, z, turn), its size (x, y, z) and the width
+/// its upper edges are cut by, a shade from 0 to 1, its surface, and the spot
+/// it sinks with (wall_sink, place.blood). A speck's x and z are its offset
+/// from Bob, its foot how far up its way it starts. A limb (FORM_LIMB) is read
+/// otherwise: x, foot, z and turn are where it starts and its radius there, the
+/// next four where it ends and its radius there.
+@derive(Copy)
+pub struct WallPiece {
+    pub x: f32
+    pub foot: f32
+    pub z: f32
+    pub turn: f32
+    pub sx: f32
+    pub sy: f32
+    pub sz: f32
+    pub cut: f32
+    pub shade: f32
+    pub surface: f32
+    pub ax: f32
+    pub az: f32
+    /// Its shape (FORM_*); not one of the twelve numbers.
+    pub form: u32
+}
+
+pub const PIECE_NUMBERS: u32 = 12
+/// The most pieces a level has; the buffer holds no more.
+pub const MOST_PIECES: u64 = 6000
+/// A corner of a shape: place, direction and the pull of a cut edge.
+pub const SHAPE_NUMBERS: u32 = 9
+
+/// The pieces as the graphics chip reads them.
+pub fn piece_numbers(pieces: [WallPiece]) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for p in pieces {
+        out.push(p.x)
+        out.push(p.foot)
+        out.push(p.z)
+        out.push(p.turn)
+        out.push(p.sx)
+        out.push(p.sy)
+        out.push(p.sz)
+        out.push(p.cut)
+        out.push(p.shade)
+        out.push(p.surface)
+        out.push(p.ax)
+        out.push(p.az)
+    }
+    out
+}
+
+/// Triangles, SHAPE_NUMBERS for each corner.
+pub struct Shape {
+    pub data: Vec<f32>
+}
+
+pub fn Shape.corners(s: Shape) -> u32 {
+    (s.data.len() / SHAPE_NUMBERS.to_u64()).to_u32()
+}
+
+// A corner: its place in the unit shape, the direction its face looks, and how
+// it moves for each metre of cut.
+@derive(Copy)
+priv struct Corner {
+    at: [f32; 3]
+    pull: [f32; 3]
+}
+
+priv fn corner(x: f32, y: f32, z: f32) -> Corner {
+    Corner { at: [x, y, z], pull: [0.0, 0.0, 0.0] }
+}
+
+priv fn pulled(x: f32, y: f32, z: f32, px: f32, py: f32, pz: f32) -> Corner {
+    Corner { at: [x, y, z], pull: [px, py, pz] }
+}
+
+priv fn put_corner(mut s: Shape, c: Corner, way: [f32; 3]) {
+    for i in 0..3u64 { s.data.push(c.at[i]) }
+    for i in 0..3u64 { s.data.push(way[i]) }
+    for i in 0..3u64 { s.data.push(c.pull[i]) }
+}
+
+priv fn face(mut s: Shape, a: Corner, b: Corner, c: Corner, way: [f32; 3]) {
+    put_corner(mut s, a, way)
+    put_corner(mut s, b, way)
+    put_corner(mut s, c, way)
+}
+
+priv fn quad_face(mut s: Shape, a: Corner, b: Corner, c: Corner, d: Corner, way: [f32; 3]) {
+    face(mut s, a, b, c, way)
+    face(mut s, a, c, d, way)
+}
+
+/// Today's block of wall in metres, its foot at the middle of its tile: four
+/// sides and the top.
+pub fn core_shape() -> Shape {
+    core_of(WALL_HIGH)
+}
+
+/// The same block, `h` metres high.
+pub fn core_of(h: f32) -> Shape {
+    let s = Shape { data: [] }
+    let l: f32 = -0.5
+    let r: f32 = 0.5
+    quad_face(mut s, corner(l, 0.0, r), corner(r, 0.0, r), corner(r, h, r), corner(l, h, r), [0.0, 0.0, 1.0])
+    quad_face(mut s, corner(r, 0.0, l), corner(l, 0.0, l), corner(l, h, l), corner(r, h, l), [0.0, 0.0, -1.0])
+    quad_face(mut s, corner(r, 0.0, r), corner(r, 0.0, l), corner(r, h, l), corner(r, h, r), [1.0, 0.0, 0.0])
+    quad_face(mut s, corner(l, 0.0, l), corner(l, 0.0, r), corner(l, h, r), corner(l, h, l), [-1.0, 0.0, 0.0])
+    quad_face(mut s, corner(l, h, r), corner(r, h, r), corner(r, h, l), corner(l, h, l), [0.0, 1.0, 0.0])
+    s
+}
+
+/// A box of size 1, 1 and 1 whose upper edges are cut by the same width
+/// whatever its size: the sides stop a cut below the top, the top stands a cut
+/// inside them and a slope joins the two.
+pub fn block_shape() -> Shape {
+    let s = Shape { data: [] }
+    let h: f32 = 0.707
+    for turn in 0..4u32 {
+        // The side that looks along +z, turned to each of the four ways.
+        let a = turned(turn, -0.5, 0.0, 0.5, 0.0, 0.0, 0.0)
+        let b = turned(turn, 0.5, 0.0, 0.5, 0.0, 0.0, 0.0)
+        let c = turned(turn, 0.5, 1.0, 0.5, 0.0, 1.0, 0.0)
+        let d = turned(turn, -0.5, 1.0, 0.5, 0.0, 1.0, 0.0)
+        let way = turned(turn, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0).at
+        quad_face(mut s, a, b, c, d, way)
+        let e = turned(turn, 0.5, 1.0, 0.5, 1.0, 0.0, 1.0)
+        let f = turned(turn, -0.5, 1.0, 0.5, -1.0, 0.0, 1.0)
+        let slope = turned(turn, 0.0, h, h, 0.0, 0.0, 0.0).at
+        quad_face(mut s, d, c, e, f, slope)
+    }
+    quad_face(
+        mut s,
+        pulled(-0.5, 1.0, 0.5, -1.0, 0.0, 1.0), pulled(0.5, 1.0, 0.5, 1.0, 0.0, 1.0),
+        pulled(0.5, 1.0, -0.5, 1.0, 0.0, -1.0), pulled(-0.5, 1.0, -0.5, -1.0, 0.0, -1.0),
+        [0.0, 1.0, 0.0],
+    )
+    s
+}
+
+// A corner turned a quarter at a time about the upright axis.
+priv fn turned(quarters: u32, x: f32, y: f32, z: f32, px: f32, py: f32, pz: f32) -> Corner {
+    if quarters == 1 { return pulled(z, y, -x, pz, py, -px) }
+    if quarters == 2 { return pulled(-x, y, -z, -px, py, -pz) }
+    if quarters == 3 { return pulled(-z, y, x, -pz, py, px) }
+    pulled(x, y, z, px, py, pz)
+}
+
+/// A diamond of 8 triangles, 1 from its middle to each point.
+pub fn speck_shape() -> Shape {
+    let s = Shape { data: [] }
+    let n: f32 = 0.577
+    for up in [1.0f32, -1.0] {
+        for turn in 0..4u32 {
+            let a = turned(turn, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+            let b = turned(turn, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
+            let way = turned(turn, n, up * n, n, 0.0, 0.0, 0.0).at
+            face(mut s, corner(0.0, up, 0.0), a, b, way)
+        }
+    }
+    s
+}
+
+/// The specks of a dungeon: dust, pale spores or embers, each 0.02 to 0.05 m,
+/// spread over 22 m around Bob.
+pub fn motes(look: u32, number: u32) -> Vec<WallPiece> {
+    let out: Vec<WallPiece> = []
+    if look == LOOK_TODAY { return out }
+    for i in 0..shades_of(look).motes {
+        let size = 0.02 + 0.03 * level_mix(number, i, 1, 9)
+        out.push(WallPiece {
+            x: level_mix(number, i, 2, 9) * 22.0 - 11.0, foot: level_mix(number, i, 3, 9),
+            z: level_mix(number, i, 4, 9) * 22.0 - 11.0, turn: i.to_f32(), sx: size, sy: size, sz: size, cut: 0.0,
+            shade: level_mix(number, i, 5, 9), surface: SURFACE_MOTE, ax: 0.0, az: 0.0, form: FORM_BLOCK,
+        })
+    }
+    out
+}
+
+// Once around the upright axis, a `step`th of `sides` steps from +x toward +z.
+priv fn round_at(step: u32, sides: u32) -> [f32; 2] {
+    let a = 6.2831853 * step.to_f32() / sides.to_f32()
+    [std.f32.cos(a), std.f32.sin(a)]
+}
+
+/// A drum of 1 across and 1 high with `sides` sides and a top. Its upper ring is
+/// drawn in by the cut, so a broken pillar tapers.
+pub fn drum_shape(sides: u32) -> Shape {
+    let s = Shape { data: [] }
+    for k in 0..sides {
+        let a = round_at(k, sides)
+        let b = round_at(k + 1, sides)
+        let m = round_at(2 * k + 1, 2 * sides)
+        let way: [f32; 3] = [m[0], 0.0, m[1]]
+        let la = corner(a[0] * 0.5, 0.0, a[1] * 0.5)
+        let lb = corner(b[0] * 0.5, 0.0, b[1] * 0.5)
+        let ua = pulled(a[0] * 0.5, 1.0, a[1] * 0.5, a[0], 0.0, a[1])
+        let ub = pulled(b[0] * 0.5, 1.0, b[1] * 0.5, b[0], 0.0, b[1])
+        quad_face(mut s, la, lb, ub, ua, way)
+        face(mut s, corner(0.0, 1.0, 0.0), ua, ub, [0.0, 1.0, 0.0])
+    }
+    s
+}
+
+// Turns a profile of rings, each [height, radius] in metres from the foot, about
+// the upright axis into a shape 1 across and 1 high; `wide` is its full width
+// and `high` its height in metres. A ring of radius 0 closes an end.
+priv fn lathe_shape(profile: [[f32; 2]], wide: f32, high: f32, sides: u32) -> Shape {
+    let s = Shape { data: [] }
+    for i in 1..profile.len() {
+        let lo = profile[i - 1]
+        let hi = profile[i]
+        let rise = hi[0] - lo[0]
+        let spread = hi[1] - lo[1]
+        let long = std.f32.max(std.f32.sqrt(rise * rise + spread * spread), 0.0001)
+        let out = rise / long
+        let up = -spread / long
+        for k in 0..sides {
+            let a = round_at(k, sides)
+            let b = round_at(k + 1, sides)
+            let na: [f32; 3] = [a[0] * out, up, a[1] * out]
+            let nb: [f32; 3] = [b[0] * out, up, b[1] * out]
+            let la = corner(a[0] * lo[1] / wide, lo[0] / high, a[1] * lo[1] / wide)
+            let lb = corner(b[0] * lo[1] / wide, lo[0] / high, b[1] * lo[1] / wide)
+            let ua = corner(a[0] * hi[1] / wide, hi[0] / high, a[1] * hi[1] / wide)
+            let ub = corner(b[0] * hi[1] / wide, hi[0] / high, b[1] * hi[1] / wide)
+            put_corner(mut s, la, na)
+            put_corner(mut s, lb, nb)
+            put_corner(mut s, ub, nb)
+            put_corner(mut s, la, na)
+            put_corner(mut s, ub, nb)
+            put_corner(mut s, ua, na)
+        }
+    }
+    s
+}
+
+/// A barrel 0.5 m across at its middle and 0.66 m high.
+pub fn barrel_shape() -> Shape {
+    let rings: [[f32; 2]; 6] = [[0.0, 0.17], [0.16, 0.235], [0.34, 0.25], [0.52, 0.235], [0.66, 0.18], [0.66, 0.0]]
+    lathe_shape(rings, 0.5, 0.66, 10)
+}
+
+/// A jar 0.44 m across and 0.47 m high, with a narrow neck.
+pub fn jar_shape() -> Shape {
+    let rings: [[f32; 2]; 6] = [[0.0, 0.09], [0.1, 0.2], [0.27, 0.22], [0.4, 0.09], [0.47, 0.12], [0.47, 0.0]]
+    lathe_shape(rings, 0.44, 0.47, 10)
+}
+
+/// A candle's flame, 1 across and 1 high, pointed at both ends.
+pub fn flame_shape() -> Shape {
+    let rings: [[f32; 2]; 4] = [[0.0, 0.0], [0.3, 0.5], [0.6, 0.38], [1.0, 0.0]]
+    lathe_shape(rings, 1.0, 1.0, 6)
+}
+
+// The banner's strips: how many, and how far each of their edges waves.
+priv const BANNER_STRIPS: u32 = 6
+
+priv fn banner_corner(j: u32, side: f32) -> Corner {
+    let y = 1.0 - j.to_f32() / BANNER_STRIPS.to_f32()
+    let wave = std.f32.sin(j.to_f32() * 1.3)
+    corner(side, y, wave)
+}
+
+/// A cloth 1 wide, 1 high and waving 1 deep, ending in a point, facing +z. Its
+/// cloth is flat to the light.
+pub fn banner_shape() -> Shape {
+    let s = Shape { data: [] }
+    for j in 0..BANNER_STRIPS {
+        let last = j + 1 == BANNER_STRIPS
+        let under: f32 = if last { 0.0 } else { 0.5 }
+        let a = banner_corner(j, -0.5)
+        let b = banner_corner(j, 0.5)
+        let c = banner_corner(j + 1, under)
+        let d = banner_corner(j + 1, -under)
+        quad_face(mut s, a, b, c, d, [0.0, 0.0, 1.0])
+    }
+    s
+}
+
+/// Squares along each side of a patch of rock.
+pub const PATCH_SQUARES: u32 = 8
+
+/// A flat patch of one tile, 8 squares by 8, its heights given by the shader
+/// (level_shaders.blood).
+pub fn patch_shape() -> Shape {
+    let s = Shape { data: [] }
+    let step = 1.0 / PATCH_SQUARES.to_f32()
+    let up: [f32; 3] = [0.0, 1.0, 0.0]
+    for j in 0..PATCH_SQUARES {
+        for i in 0..PATCH_SQUARES {
+            let l = i.to_f32() * step - 0.5
+            let r = (i + 1).to_f32() * step - 0.5
+            let a = j.to_f32() * step - 0.5
+            let b = (j + 1).to_f32() * step - 0.5
+            quad_face(mut s, corner(l, 0.0, a), corner(l, 0.0, b), corner(r, 0.0, b), corner(r, 0.0, a), up)
+        }
+    }
+    s
+}
+
+/// A tube of 7 sides around the upright axis, 1 long and 1 in radius, open at
+/// both ends. The shader puts it from one point to another.
+pub fn limb_shape() -> Shape {
+    let s = Shape { data: [] }
+    for k in 0..7u32 {
+        let a = round_at(k, 7)
+        let b = round_at(k + 1, 7)
+        let la = corner(a[0], 0.0, a[1])
+        let lb = corner(b[0], 0.0, b[1])
+        let ua = corner(a[0], 1.0, a[1])
+        let ub = corner(b[0], 1.0, b[1])
+        let na: [f32; 3] = [a[0], 0.0, a[1]]
+        let nb: [f32; 3] = [b[0], 0.0, b[1]]
+        put_corner(mut s, la, na)
+        put_corner(mut s, lb, nb)
+        put_corner(mut s, ub, nb)
+        put_corner(mut s, la, na)
+        put_corner(mut s, ub, nb)
+        put_corner(mut s, ua, na)
+    }
+    s
+}
+
+/// A ball of radius 1, of 4 rings and 9 sides.
+pub fn ball_shape() -> Shape {
+    let s = Shape { data: [] }
+    for i in 0..4u32 {
+        let hi = round_at(i, 8)
+        let lo = round_at(i + 1, 8)
+        for k in 0..9u32 {
+            let a = round_at(k, 9)
+            let b = round_at(k + 1, 9)
+            let ha: [f32; 3] = [a[0] * hi[1], hi[0], a[1] * hi[1]]
+            let hb: [f32; 3] = [b[0] * hi[1], hi[0], b[1] * hi[1]]
+            let la: [f32; 3] = [a[0] * lo[1], lo[0], a[1] * lo[1]]
+            let lb: [f32; 3] = [b[0] * lo[1], lo[0], b[1] * lo[1]]
+            put_corner(mut s, corner(ha[0], ha[1], ha[2]), ha)
+            put_corner(mut s, corner(hb[0], hb[1], hb[2]), hb)
+            put_corner(mut s, corner(lb[0], lb[1], lb[2]), lb)
+            put_corner(mut s, corner(ha[0], ha[1], ha[2]), ha)
+            put_corner(mut s, corner(lb[0], lb[1], lb[2]), lb)
+            put_corner(mut s, corner(la[0], la[1], la[2]), la)
+        }
+    }
+    s
+}
+
+/// A blade of reed, 1 wide at its foot and 1 high; the cut leans its tip along x.
+pub fn reed_shape() -> Shape {
+    let s = Shape { data: [] }
+    face(mut s, corner(-0.5, 0.0, 0.0), corner(0.5, 0.0, 0.0), pulled(0.0, 1.0, 0.0, -1.0, 0.0, 0.0), [0.0, 0.0, 1.0])
+    s
+}
+
+/// An open cell of the comb, 1 across and 1 high before its size: six sides whose
+/// upper ring is drawn in by the cut, a rim, and a bowl CELL_DEEP metres deep
+/// whatever the height, as its foot is pulled down by the cut COLUMN_CUT. Its
+/// bottom is a piece of its own.
+pub fn cell_shape() -> Shape {
+    let s = Shape { data: [] }
+    let rim: f32 = 0.355
+    let floor: f32 = 0.304
+    let down = CELL_DEEP / COLUMN_CUT
+    for k in 0..6u32 {
+        let a = round_at(k, 6)
+        let b = round_at(k + 1, 6)
+        let m = round_at(2 * k + 1, 12)
+        let way: [f32; 3] = [m[0], 0.0, m[1]]
+        let into: [f32; 3] = [-m[0], 0.0, -m[1]]
+        let la = corner(a[0] * 0.5, 0.0, a[1] * 0.5)
+        let lb = corner(b[0] * 0.5, 0.0, b[1] * 0.5)
+        let ua = pulled(a[0] * 0.5, 1.0, a[1] * 0.5, a[0], 0.0, a[1])
+        let ub = pulled(b[0] * 0.5, 1.0, b[1] * 0.5, b[0], 0.0, b[1])
+        let ia = corner(a[0] * rim, 1.0, a[1] * rim)
+        let ib = corner(b[0] * rim, 1.0, b[1] * rim)
+        let fa = pulled(a[0] * floor, 1.0, a[1] * floor, 0.0, down, 0.0)
+        let fb = pulled(b[0] * floor, 1.0, b[1] * floor, 0.0, down, 0.0)
+        quad_face(mut s, la, lb, ub, ua, way)
+        quad_face(mut s, ua, ub, ib, ia, [0.0, 1.0, 0.0])
+        quad_face(mut s, ia, ib, fb, fa, into)
+    }
+    s
+}
+
+/// The mesh of a piece's shape.
+pub fn form_shape(form: u32) -> Shape {
+    if form == FORM_DRUM { return drum_shape(12) }
+    if form == FORM_BARREL { return barrel_shape() }
+    if form == FORM_JAR { return jar_shape() }
+    if form == FORM_FLAME { return flame_shape() }
+    if form == FORM_BANNER { return banner_shape() }
+    if form == FORM_PATCH { return patch_shape() }
+    if form == FORM_LIMB { return limb_shape() }
+    if form == FORM_BALL { return ball_shape() }
+    if form == FORM_REED { return reed_shape() }
+    if form == FORM_COLUMN { return drum_shape(6) }
+    if form == FORM_CELL { return cell_shape() }
+    block_shape()
+}

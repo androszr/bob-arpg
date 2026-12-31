@@ -59,6 +59,17 @@ pub struct Asked {
     pub slot: u32
 }
 
+/// A find the run starts with: a worn one in the place `at`; a carried one has
+/// no `at`.
+@derive(std.Json, Copy)
+pub struct Brought {
+    @std.Json(default)
+    pub at: u32
+    pub no: u32
+    @std.Json(default)
+    pub roll: i32
+}
+
 @derive(std.Json)
 pub struct Mark {
     pub tick: u32
@@ -94,6 +105,15 @@ pub struct Recording {
     /// arena. A number above 999,999 is clamped to it.
     @std.Json(default)
     pub dungeon: u32
+    /// Champions lead packs, with the scene "arena"; left out is off.
+    @std.Json(default)
+    pub champions: bool
+    /// The finds he starts with, in a dungeon with a backpack: worn, and then
+    /// carried in their order.
+    @std.Json(default)
+    pub worn: Vec<Brought>
+    @std.Json(default)
+    pub carried: Vec<Brought>
     @std.Json(default)
     pub inputs: Vec<Asked>
     @std.Json(default)
@@ -119,7 +139,8 @@ priv fn refused(code: u32, why: str) -> ReplayError {
 pub fn Recording.empty() -> Recording {
     Recording {
         format: 1, name: "", scene: "", seed: "0", ticks: 0, content: "", bodies: 0, heap: false, loot: false,
-        bag: false, gear: 0, dungeon: 0, inputs: [], expect: [],
+        bag: false, gear: 0, dungeon: 0, champions: false, worn: [], carried: [],
+        inputs: [], expect: [],
     }
 }
 
@@ -147,6 +168,7 @@ pub fn read(bytes: [u8]) -> Recording fails { ReplayError } {
     if file.dungeon != 0 && file.scene != "arena" { fail refused(10, "a dungeon in a scene that holds none") }
     if file.content != numbers { fail refused(9, "made with other numbers than these rules hold") }
     if file.gear > MOST_GEAR { fail refused(11, "a set of places these rules do not know") }
+    if !may_start_with(file) { fail refused(12, "finds to start with that these rules do not allow") }
     if file.bodies > MAX_BODIES { fail refused(4, "too many bodies") }
     if file.ticks > MAX_TICKS { fail refused(5, "too many ticks") }
     let _ = seed_of(file.seed)?
@@ -165,6 +187,38 @@ pub fn read(bytes: [u8]) -> Recording fails { ReplayError } {
         next = mark.tick + 1
     }
     file
+}
+
+// Whether a run of this file can begin with the finds it lists.
+priv fn may_start_with(file: Recording) -> bool {
+    if file.worn.is_empty() && file.carried.is_empty() { return true }
+    if !file.loot || !file.bag || file.dungeon == 0 { return false }
+    if file.worn.len() > places_of(file.gear) || file.carried.len() > MOST_CARRIED { return false }
+    let filled: Vec<u32> = []
+    let held: Vec<u32> = []
+    for find in file.worn {
+        if !may_be(file.gear, find) || !may_lie(file.gear, find) { return false }
+        // Two rings, never the same one twice.
+        if filled.contains(find.at) || held.contains(find.no) { return false }
+        filled.push(find.at)
+        held.push(find.no)
+    }
+    for find in file.carried {
+        if !may_be(file.gear, find) || find.at != 0 { return false }
+    }
+    true
+}
+
+// Whether a worn find is in a place of its own: a ring in either ring place.
+priv fn may_lie(gear: u32, find: Brought) -> bool {
+    let at = find.at.to_u64()
+    at == place_for(gear, find.no) || (gear >= GEAR_TEN && at == RING_TWO && gear_place(find.no) == RING)
+}
+
+// A find of this set, with a number its range can give. Refused, never clamped:
+// clamping would play another run than was made.
+priv fn may_be(gear: u32, find: Brought) -> bool {
+    find.no >= 1 && find.no <= finds_of(gear) && find.roll >= roll_low(find.no) && find.roll <= roll_high(find.no)
 }
 
 priv fn format_of(bytes: [u8]) -> u64 fails { std.json.Bad } {
@@ -206,8 +260,28 @@ pub fn begin(file: Recording) -> World fails { ReplayError } {
         loot_on(mut world)
         if file.gear > 0 { gear_on(mut world, file.gear) }
         if file.bag { bag_on(mut world) }
+        bring_listed(mut world, file)
     }
+    if file.champions && file.scene == "arena" { champions_on(mut world) }
     world
+}
+
+// The file's finds, put on him as going on puts them.
+priv fn bring_listed(mut world: World, file: Recording) {
+    let none = Worn { no: 0, roll: 0 }
+    let worn: Vec<Worn> = []
+    for _ in 0..places_of(file.gear) {
+        worn.push(none)
+    }
+    for find in file.worn {
+        let at = find.at.to_u64()
+        if at < worn.len() { worn[at] = Worn { no: find.no, roll: find.roll } }
+    }
+    let carried: Vec<Worn> = []
+    for find in file.carried {
+        carried.push(Worn { no: find.no, roll: find.roll })
+    }
+    bring(mut world, worn.view_of(), carried.view_of())
 }
 
 /// Fills `orders` with what the recording asks at `tick`, from `next` on, and

@@ -1,15 +1,24 @@
 namespace game
 
 // The backpack on the screen (docs/fight.md, "The backpack"): whether it is
-// open, the chosen row, the changes waiting for the next tick and the words of
-// the panel. No tick runs while it is open; what is changed becomes orders that
-// the first tick after closing takes. Nothing here writes to the rules: the
-// panel shows a forecast, made by the same function the tick uses.
+// open, the chosen slot, a third ring that waits to be told which ring comes
+// off, the changes waiting for the next tick and the words of the panel. No tick
+// runs while it is open; what is changed becomes orders that the first tick
+// after closing takes. Nothing here writes to the rules: the panel shows a
+// forecast, made by the same function the tick uses.
+
+// The panel's slots: the ten places by their numbers, then the backpack's twelve.
+priv const BAG_PLACES: u64 = 10
+priv const BAG_SLOTS: u64 = 22
+// The backpack's slots in one line.
+priv const BAG_ACROSS: u64 = 6
 
 pub struct Bag {
     pub open: bool
-    /// The row of the panel: the places first, then the carried finds.
+    /// The slot of the panel: 0 to 9 a place, 10 to 21 the backpack.
     pub chosen: u64
+    /// While it is asked which ring comes off: the carried slot of the new one.
+    pub asking: Option<u64>
     /// Changes not yet given to a tick, in the order they were pressed.
     pub waiting: Vec<rules.Order>
     /// Since it was opened: finds worn, finds dropped and the time open.
@@ -21,7 +30,7 @@ pub struct Bag {
 }
 
 pub fn Bag.new() -> Bag {
-    Bag { open: false, chosen: 0, waiting: [], swaps: 0, drops: 0, seconds: 0.0, had: [] }
+    Bag { open: false, chosen: 0, asking: .None, waiting: [], swaps: 0, drops: 0, seconds: 0.0, had: [] }
 }
 
 /// What he will wear and carry once the waiting changes are made.
@@ -61,52 +70,273 @@ priv fn effect(gear: u32, find: rules.Worn) -> str {
     if find.no == rules.DEEP_BREATH { return "Your flare is ready $n in 100 sooner" }
     if find.no == rules.HIGH_WATER { return "Falls fill your tide $n in 100 faster" }
     if find.no == rules.BEETLE_BACK { return "Takes $n off each blow" }
+    if find.no == rules.ACORN_CAP { return "Adds $n to most life" }
+    if find.no == rules.SNAIL_BROW { return "After a blow you are safe a little longer" }
+    if find.no == rules.HERON_BROW { return "Every fifth blow on you does nothing" }
+    if find.no == rules.FLY_STRING { return "Your tongue takes finds from farther" }
+    if find.no == rules.RAIN_BEADS { return "Your flare hurts $n in 100 more" }
+    if find.no == rules.STILL_POND { return "When life runs low, your flare is ready at once" }
+    if find.no == rules.ROOT_BELT { return "You run $n in 100 faster" }
+    if find.no == rules.SNAP_BELT { return "You can dash again a little sooner" }
+    if find.no == rules.BREAKWATER { return "Your dash shoves bugs aside and stuns them" }
+    if find.no == rules.GRIT_RING { return "Adds 1 to every sweep" }
+    if find.no == rules.DEW_RING { return "Every fifth fall gives back $n more life" }
+    if find.no == rules.SPARK_RING { return "$n in 100 more heavy hits" }
+    if find.no == rules.SPLINTER_RING { return "Your heavy hits also hurt one more bug" }
     rules.find_line_in(gear, find.no)
 }
 
-// A line a row, its parts apart by `|` (web/words.js): `w`, `e` (an empty
-// place) or `c` (carried), the row, the rank, 1 on the chosen one, the title and
-// what it does. Then `n` the count, `t` the word for an empty backpack and `k`
-// the keys.
-pub fn panel_text(world: rules.World, waiting: [rules.Order], chosen: u64) -> str {
-    let held = forecast(world, waiting)
-    let out: str = ""
-    let places = held.worn.len()
-    for i in 0..places {
-        let find = held.worn[i]
-        let at: u32 = if i == chosen { 1 } else { 0 }
-        let place = rules.place_name_in(world.loot.gear, i)
+// The find in place `i`, `no` 0 for none.
+priv fn worn_at(held: Forecast, i: u64) -> rules.Worn {
+    if i < held.worn.len() { held.worn[i] } else { rules.Worn { no: 0, roll: 0 } }
+}
+
+// Whether wearing this carried find has to ask which ring comes off: a ring,
+// with two other rings worn.
+priv fn asks_which(gear: u32, held: Forecast, no: u32) -> bool {
+    if gear < rules.GEAR_TEN || rules.gear_place(no) != rules.RING { return false }
+    let left = worn_at(held, rules.RING).no
+    let right = worn_at(held, rules.RING_TWO).no
+    left != 0 && right != 0 && left != no && right != no
+}
+
+priv fn rank_and_place(gear: u32, no: u32) -> str {
+    let word = rank_word(rules.find_rank(no))
+    let place = rules.place_name_in(gear, rules.place_for(gear, no))
+    "$word · $place"
+}
+
+// A column of the details: `i`, its heading, the rank or `-`, the name, the rank
+// and place, what is gained or lost and what it does.
+priv fn push_detail(mut out: str, gear: u32, heading: str, find: rules.Worn, lead: str) {
+    let rank = rules.find_rank(find.no)
+    let name = rules.find_name(find.no)
+    let what = rank_and_place(gear, find.no)
+    let does = effect(gear, find)
+    out.push("i|$heading|$rank|$name|$what|$lead|$does\n")
+}
+
+// A column with words alone.
+priv fn push_words(mut out: str, heading: str, words: str) {
+    out.push("i|$heading|-||||$words\n")
+}
+
+// The carried find `find` beside what is worn in place `p`.
+priv fn push_compare(mut out: str, gear: u32, held: Forecast, find: rules.Worn, p: u64) {
+    let old = worn_at(held, p)
+    if old.no == 0 {
+        push_detail(mut out, gear, "In the backpack", find, "▲ You gain")
+        let place = rules.place_name_in(gear, p)
+        push_words(mut out, "$place, worn now", "Nothing: you lose nothing")
+    } else if old.no == find.no {
+        let lead: str = if find.roll > old.roll {
+            let more = find.roll - old.roll
+            "▲ $more more"
+        } else if find.roll < old.roll {
+            let less = old.roll - find.roll
+            "▼ $less less"
+        } else {
+            "The same"
+        }
+        push_detail(mut out, gear, "In the backpack", find, lead)
+        push_detail(mut out, gear, "Worn now", old, "")
+    } else {
+        push_detail(mut out, gear, "In the backpack", find, "▲ You gain")
+        push_detail(mut out, gear, "Worn now", old, "▼ You lose")
+    }
+}
+
+// The details of the chosen slot, or of the ring that waits.
+priv fn push_details(mut out: str, run: rules.Loot, held: Forecast, chosen: u64, asking: Option<u64>) {
+    let gear = run.gear
+    if asking is .Some(j) {
+        if j < held.carried.len() {
+            push_compare(mut out, gear, held, held.carried[j], chosen)
+            return
+        }
+    }
+    if chosen < BAG_PLACES {
+        let find = worn_at(held, chosen)
         if find.no == 0 {
-            out.push("e|$i|-|$at|$place: empty|\n")
+            push_words(mut out, rules.place_name_in(gear, chosen), "Nothing worn here. Choose a find in the backpack.")
+        } else {
+            push_detail(mut out, gear, "Worn now", find, "")
+        }
+        return
+    }
+    let slot = chosen - BAG_PLACES
+    if slot >= held.carried.len() {
+        let words: str = if held.carried.is_empty() { "Nothing carried yet: E takes a find" } else { "An empty slot." }
+        push_words(mut out, "Backpack", words)
+        return
+    }
+    let find = held.carried[slot]
+    if asks_which(gear, held, find.no) {
+        push_detail(mut out, gear, "In the backpack", find, "▲ You gain")
+        // Both rings in one column: the second line has no heading of its own.
+        for p in [rules.RING, rules.RING_TWO] {
+            let ring = worn_at(held, p)
+            let heading: str = if p == rules.RING { "Worn now: ▼ you lose one" } else { "" }
+            let rank = rules.find_rank(ring.no)
+            let name = rules.find_name(ring.no)
+            let does = effect(gear, ring)
+            out.push("i|$heading|$rank|$name|||$does\n")
+        }
+        return
+    }
+    let p = rules.place_for_worn(run, held.worn.view_of(), find.no)
+    push_compare(mut out, gear, held, find, p)
+}
+
+// The sheet of a small screen reads three more kinds of line: `h` the rank or
+// `-`, its word and the heading, `w` one short line, and while it is asked which
+// ring comes off `o` with the two worn rings' names for the buttons.
+priv fn push_head(mut out: str, find: rules.Worn) {
+    let rank = rules.find_rank(find.no)
+    let word = rank_word(rank)
+    let name = rules.find_name(find.no)
+    out.push("h|$rank|$word|$name\n")
+}
+
+priv fn push_bare(mut out: str, title: str) {
+    out.push("h|-||$title\n")
+}
+
+priv fn push_gain(mut out: str, gear: u32, find: rules.Worn) {
+    let does = effect(gear, find)
+    out.push("w|▲ $does\n")
+}
+
+priv fn push_loss(mut out: str, gear: u32, find: rules.Worn) {
+    let does = effect(gear, find)
+    out.push("w|▼ $does\n")
+}
+
+// The carried find `find` against what is worn in place `p`.
+priv fn push_short_compare(mut out: str, gear: u32, held: Forecast, find: rules.Worn, p: u64) {
+    let old = worn_at(held, p)
+    if old.no == find.no {
+        let does = effect(gear, find)
+        if find.roll > old.roll {
+            let more = find.roll - old.roll
+            out.push("w|▲ $more more: $does\n")
+        } else if find.roll < old.roll {
+            let less = old.roll - find.roll
+            out.push("w|▼ $less less: $does\n")
+        } else {
+            out.push("w|The same: $does\n")
+        }
+        return
+    }
+    push_gain(mut out, gear, find)
+    if old.no != 0 { push_loss(mut out, gear, old) }
+}
+
+// The question about the two rings: the new ring, what each worn one does and
+// their names.
+priv fn push_short_asking(mut out: str, gear: u32, held: Forecast, find: rules.Worn) {
+    push_head(mut out, find)
+    out.push("w|Which ring comes off?\n")
+    for p in [rules.RING, rules.RING_TWO] {
+        let ring = worn_at(held, p)
+        let name = rules.find_name(ring.no)
+        let does = effect(gear, ring)
+        out.push("w|▼ $name: $does\n")
+    }
+    let first = rules.find_name(worn_at(held, rules.RING).no)
+    let second = rules.find_name(worn_at(held, rules.RING_TWO).no)
+    out.push("o|$first|$second\n")
+}
+
+// The short words for the chosen slot, or for the ring that waits.
+priv fn push_short(mut out: str, run: rules.Loot, held: Forecast, chosen: u64, asking: Option<u64>) {
+    let gear = run.gear
+    if asking is .Some(j) {
+        if j < held.carried.len() {
+            push_short_asking(mut out, gear, held, held.carried[j])
+            return
+        }
+    }
+    if chosen < BAG_PLACES {
+        let find = worn_at(held, chosen)
+        if find.no == 0 {
+            push_bare(mut out, rules.place_name_in(gear, chosen))
+            out.push("w|Nothing worn here\n")
+        } else {
+            push_head(mut out, find)
+            let does = effect(gear, find)
+            out.push("w|$does\n")
+        }
+        return
+    }
+    let slot = chosen - BAG_PLACES
+    if slot >= held.carried.len() {
+        push_bare(mut out, "Backpack")
+        let words: str = if held.carried.is_empty() { "Nothing carried yet" } else { "An empty slot" }
+        out.push("w|$words\n")
+        return
+    }
+    let find = held.carried[slot]
+    push_head(mut out, find)
+    if asks_which(gear, held, find.no) {
+        push_gain(mut out, gear, find)
+        out.push("w|▼ One of your two rings\n")
+        return
+    }
+    push_short_compare(mut out, gear, held, find, rules.place_for_worn(run, held.worn.view_of(), find.no))
+}
+
+// The panel's words, a line each, its parts apart by `|` (web/words.js): `b` the
+// places filled, 22 lines `s` (slot, find or 0, rank or `-`, 1 on the chosen
+// one, the label), `n` the backpack's count or the question about rings, `r|1`
+// while it is asked, the details as `i` lines, the sheet's `h`, `w` and `o` lines
+// and `k` the keys.
+pub fn panel_text(world: rules.World, waiting: [rules.Order], chosen: u64, asking: Option<u64>) -> str {
+    let held = forecast(world, waiting)
+    let gear = world.loot.gear
+    let out: str = ""
+    let filled: u32 = 0
+    for i in 0..BAG_PLACES {
+        if worn_at(held, i).no != 0 { filled += 1 }
+    }
+    out.push("b|$filled of 10 places filled\n")
+    for slot in 0..BAG_SLOTS {
+        let place = slot < BAG_PLACES
+        let find = if place {
+            worn_at(held, slot)
+        } else if slot - BAG_PLACES < held.carried.len() {
+            held.carried[slot - BAG_PLACES]
+        } else {
+            rules.Worn { no: 0, roll: 0 }
+        }
+        let title: str = if place { rules.place_name_in(gear, slot) } else { "Backpack" }
+        let at: u32 = if slot == chosen { 1 } else { 0 }
+        let no = find.no
+        if no == 0 {
+            out.push("s|$slot|0|-|$at|$title: empty\n")
             continue
         }
-        let rank = rules.find_rank(find.no)
-        let name = rules.find_name(find.no)
+        let rank = rules.find_rank(no)
+        let name = rules.find_name(no)
         let word = rank_word(rank)
-        let does = effect(world.loot.gear, find)
-        out.push("w|$i|$rank|$at|$place: $name · $word|$does\n")
-    }
-    for j in 0..held.carried.len() {
-        let find = held.carried[j]
-        let row = places + j
-        let at: u32 = if row == chosen { 1 } else { 0 }
-        let rank = rules.find_rank(find.no)
-        let name = rules.find_name(find.no)
-        let word = rank_word(rank)
-        let place = rules.place_name_in(world.loot.gear, rules.place_in(world.loot, find.no))
-        let does = effect(world.loot.gear, find)
-        out.push("c|$row|$rank|$at|$name · $word · $place|$does\n")
+        out.push("s|$slot|$no|$rank|$at|$title: $name, $word")
+        if !place {
+            let goes = rules.place_name_in(gear, rules.place_for(gear, no))
+            out.push(", $goes")
+        }
+        out.push("\n")
     }
     let count = held.carried.len()
     let most = rules.MOST_CARRIED
-    out.push("n|$count of $most carried\n")
-    if count == 0 { out.push("t|Nothing carried yet: E takes a find\n") }
-    out.push("k|W S choose · E wear or swap · X drop · B or Esc close\n")
+    if asking.is_some() {
+        out.push("n|Which ring comes off? Click one, or A D and E\nr|1\n")
+    } else {
+        out.push("n|Backpack, $count of $most\n")
+    }
+    push_details(mut out, world.loot, held, chosen, asking)
+    push_short(mut out, world.loot, held, chosen, asking)
+    out.push("k|W A S D choose · E wear or swap · X drop · B or Esc close\n")
     out
-}
-
-priv fn rows(held: Forecast) -> u64 {
-    held.worn.len() + held.carried.len()
 }
 
 // Opens only for a living Bob with a backpack, never in a played-back run.
@@ -117,7 +347,9 @@ priv fn open_bag(mut s: Scene) {
     s.bag.swaps = 0
     s.bag.drops = 0
     let held = forecast(s.world, s.bag.waiting.view_of())
-    s.bag.chosen = if held.carried.is_empty() { 0 } else { held.worn.len() }
+    s.bag.asking = .None
+    // The first carried find, or else the place of the sword.
+    s.bag.chosen = if held.carried.is_empty() { 0 } else { BAG_PLACES }
     s.bag.had.clear()
     for w in held.worn {
         s.bag.had.push(w.no)
@@ -126,6 +358,7 @@ priv fn open_bag(mut s: Scene) {
 
 priv fn close_bag(mut s: Scene) {
     s.bag.open = false
+    s.bag.asking = .None
     s.controls.forget()
     let held = forecast(s.world, s.bag.waiting.view_of())
     let ms = std.f32.clamp(s.bag.seconds * 1000.0, 0.0, 1000000000.0).to_u32()
@@ -142,41 +375,118 @@ priv fn close_bag(mut s: Scene) {
     })
 }
 
-// Moves the chosen row one up or down, held inside the list.
-priv fn step_row(mut s: Scene, down: bool) {
-    let held = forecast(s.world, s.bag.waiting.view_of())
-    if down {
-        if s.bag.chosen + 1 < rows(held) { s.bag.chosen += 1 }
-    } else if s.bag.chosen > 0 {
-        s.bag.chosen -= 1
+/// The slot a step from `slot` in `way` (0 up, 1 left, 2 down, 3 right) leads
+/// to; a way the panel has nothing in stays where it is.
+pub fn neighbour(slot: u64, way: u32) -> u64 {
+    if way > 3 || slot >= BAG_SLOTS { return slot }
+    if slot < BAG_PLACES {
+        // Up, left, down, right of each place in turn.
+        let places: [[u64; 4]; 10] = [
+            [0, 5, 1, 0], [0, 6, 2, 1], [1, 4, 9, 2], [2, 7, 13, 9], [6, 4, 8, 2],
+            [5, 5, 6, 0], [5, 6, 4, 1], [4, 8, 12, 3], [4, 8, 10, 7], [2, 3, 15, 9],
+        ]
+        return places[slot][way.to_u64()]
     }
+    let at = slot - BAG_PLACES
+    let column = at % BAG_ACROSS
+    let first = at < BAG_ACROSS
+    if way == 0 {
+        if !first { return slot - BAG_ACROSS }
+        let above: [u64; 6] = [8, 7, 7, 3, 3, 9]
+        return above[column]
+    }
+    if way == 2 { return if first { slot + BAG_ACROSS } else { slot } }
+    if way == 1 { return if column > 0 { slot - 1 } else { slot } }
+    if column + 1 < BAG_ACROSS { slot + 1 } else { slot }
 }
 
-// Wears the chosen carried find, or with `drop` lets the chosen one go. A row
+// A step by the keys. While it is asked which ring comes off, only left and
+// right choose between the two.
+priv fn step_slot(mut s: Scene, way: u32) {
+    if s.bag.asking.is_some() {
+        if way == 1 { s.bag.chosen = rules.RING }
+        if way == 3 { s.bag.chosen = rules.RING_TWO }
+        return
+    }
+    s.bag.chosen = neighbour(s.bag.chosen, way)
+}
+
+// Keeps both rings: the panel stays open on the find that asked.
+priv fn keep_rings(mut s: Scene) {
+    if s.bag.asking is .Some(j) { s.bag.chosen = BAG_PLACES + j }
+    s.bag.asking = .None
+}
+
+// The new ring goes to the chosen one of the two places.
+priv fn put_ring(mut s: Scene, j: u64) {
+    let what = if s.bag.chosen == rules.RING_TWO { rules.BAG_WEAR_RING_TWO } else { rules.BAG_WEAR_RING }
+    let at = rules.clamp_i32(j.to_i64(), 0, 1000).to_u32()
+    s.bag.waiting.push(bag_order(what, at))
+    s.bag.swaps += 1
+    s.bag.asking = .None
+    s.bag.chosen = BAG_PLACES + j
+}
+
+// Wears the chosen carried find, or with `drop` lets the chosen one go. A slot
 // with no find, and wearing what is worn, do nothing.
 priv fn change(mut s: Scene, drop: bool) {
+    if s.bag.asking is .Some(j) {
+        if !drop { put_ring(mut s, j) }
+        return
+    }
     let held = forecast(s.world, s.bag.waiting.view_of())
-    let places = held.worn.len()
-    let row = s.bag.chosen
-    if row < places {
-        if !drop || held.worn[row].no == 0 { return }
-        let at = rules.clamp_i32(row.to_i64(), 0, 1000).to_u32()
+    let chosen = s.bag.chosen
+    if chosen < BAG_PLACES {
+        if !drop || worn_at(held, chosen).no == 0 { return }
+        let at = rules.clamp_i32(chosen.to_i64(), 0, 1000).to_u32()
         s.bag.waiting.push(bag_order(rules.BAG_DROP_WORN, at))
         s.bag.drops += 1
     } else {
-        let slot = row - places
+        let slot = chosen - BAG_PLACES
         if slot >= held.carried.len() { return }
         let at = rules.clamp_i32(slot.to_i64(), 0, 1000).to_u32()
         if drop {
             s.bag.waiting.push(bag_order(rules.BAG_DROP, at))
             s.bag.drops += 1
+        } else if asks_which(s.world.loot.gear, held, held.carried[slot].no) {
+            s.bag.asking = .Some(slot)
+            s.bag.chosen = rules.RING
+            return
         } else {
             s.bag.waiting.push(bag_order(rules.BAG_WEAR, at))
             s.bag.swaps += 1
         }
     }
-    let after = rows(forecast(s.world, s.bag.waiting.view_of()))
-    if s.bag.chosen >= after && after > 0 { s.bag.chosen = after - 1 }
+    // A chosen backpack slot past the last find goes to the last one, so that X
+    // pressed again goes on dropping.
+    let count = forecast(s.world, s.bag.waiting.view_of()).carried.len()
+    if s.bag.chosen >= BAG_PLACES && s.bag.chosen - BAG_PLACES >= count {
+        s.bag.chosen = BAG_PLACES + if count > 0 { count - 1 } else { 0 }
+    }
+}
+
+// The slot a pointer event names, if it names one.
+priv fn slot_named(x: f32) -> Option<u64> {
+    if !std.f32.is_finite(x) || x < 0.0 || x >= 22.0 { return .None }
+    .Some(x.to_u32().to_u64())
+}
+
+// A press on a slot: it chooses, and then wears, or with `drop` drops. While it
+// is asked which ring comes off, a press on a ring answers and any other keeps
+// both.
+priv fn press_slot(mut s: Scene, slot: u64, drop: bool) {
+    if s.bag.asking.is_some() {
+        if slot == rules.RING || slot == rules.RING_TWO {
+            s.bag.chosen = slot
+            change(mut s, false)
+        } else {
+            keep_rings(mut s)
+        }
+        return
+    }
+    s.bag.chosen = slot
+    // A press on a worn find only chooses it: change() wears carried ones.
+    change(mut s, drop)
 }
 
 /// B: opens it, in a run that may.
@@ -188,27 +498,32 @@ pub fn Scene.open_backpack(mut s: Scene) {
 /// what is let go, and the keys and buttons that are held, still reach the
 /// controls, so that nothing sticks.
 pub fn Scene.bag_input(mut s: Scene, kind: u32, x: f32, y: f32) {
-    if kind == INPUT_BAG || (kind == INPUT_BAG_KEY && x < 1.0) {
+    if kind == INPUT_BAG {
         close_bag(mut s)
+    } else if kind == INPUT_BAG_KEY && x < 1.0 {
+        if s.bag.asking.is_some() { keep_rings(mut s) } else { close_bag(mut s) }
     } else if kind == INPUT_BAG_KEY {
-        step_row(mut s, x >= 2.0)
+        // 1 to 4: up, down, left, right.
+        let way: u32 = if x >= 4.0 { 3 } else if x >= 3.0 { 1 } else if x >= 2.0 { 2 } else { 0 }
+        step_slot(mut s, way)
     } else if kind == INPUT_GO {
-        if y >= 1.0 && (x == 0.0 || x == 2.0) { step_row(mut s, x == 2.0) }
+        if y >= 1.0 && x >= 0.0 && x <= 3.0 { step_slot(mut s, x.to_u32()) }
         s.controls.event(kind, x, y)
     } else if kind == INPUT_TAKE {
         change(mut s, false)
     } else if kind == INPUT_BAG_DROP {
+        // Nothing while it is asked which ring comes off.
         change(mut s, true)
+    } else if kind == INPUT_BAG_POINT {
+        if slot_named(x) is .Some(slot) {
+            if s.bag.asking.is_none() || slot == rules.RING || slot == rules.RING_TWO { s.bag.chosen = slot }
+        }
     } else if kind == INPUT_BAG_ROW {
-        if !std.f32.is_finite(x) || x < 0.0 { return }
-        let row = std.f32.min(x, 1000.0).to_u32().to_u64()
-        if row >= rows(forecast(s.world, s.bag.waiting.view_of())) { return }
-        s.bag.chosen = row
-        change(mut s, y >= 1.0)
+        if slot_named(x) is .Some(slot) { press_slot(mut s, slot, y >= 1.0) }
     } else if kind == INPUT_MOVE || kind == INPUT_UP || kind == INPUT_DASH_UP || kind == INPUT_RELEASE
         || kind == INPUT_HIDDEN || kind == INPUT_POINTER_LOST || kind == INPUT_FLARE_UP || kind == INPUT_STAND_DOWN
         || kind == INPUT_STAND_UP || kind == INPUT_HIT_DOWN || kind == INPUT_HIT_UP || kind == INPUT_CROAK_DOWN
-        || kind == INPUT_CROAK_UP || kind == INPUT_KEYS_UP {
+        || kind == INPUT_CROAK_UP || kind == INPUT_KEYS_UP || kind == INPUT_STICK {
         s.controls.event(kind, x, y)
     }
 }

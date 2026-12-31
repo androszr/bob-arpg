@@ -3,6 +3,10 @@
 
 // No sum of sounds is louder than this part of full scale.
 export const PEAK = 0.8;
+// The number of the quiet background (SOUND_HUM, src/web/sound.blood), and the
+// seconds it takes to come up.
+export const HUM = 14;
+const HUM_RISE = 2;
 
 // Passes what is under the peak unchanged and holds the rest to it.
 function limit() {
@@ -16,10 +20,27 @@ export function createSound(bank) {
   const buffers = new Map();
   let master = null;
   let wanted = true;
+  // The background, looped from the first press on. The sound key and a hidden
+  // tab silence it as they do all else.
+  function hum(context) {
+    const buffer = buffers.get(`${HUM}:0`);
+    if (!buffer) return false;
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    const rise = context.createGain();
+    rise.gain.setValueAtTime(0, context.currentTime);
+    rise.gain.linearRampToValueAtTime(1, context.currentTime + HUM_RISE);
+    source.connect(rise).connect(master);
+    source.start();
+    return true;
+  }
   const sound = {
     context: null,
     played: 0,
-    // Chrome allows sound only from a press or a key, so this is called in one.
+    humming: false,
+    // Chrome allows sound only from a press, a key or a finger lifted, so this is
+    // called in one.
     unlock() {
       if (!sound.context) {
         // Opening the sound device holds the page up for a tenth of a second or
@@ -38,6 +59,7 @@ export function createSound(bank) {
           buffers.set(name, buffer);
         }
         sound.context = context;
+        sound.humming = hum(context);
       }
       if (sound.context.state === 'suspended' && document.visibilityState !== 'hidden') sound.context.resume();
     },

@@ -19,7 +19,10 @@ priv fn every_outfit() -> Vec<Outfit> {
         for gloves in filling(rules.GLOVES) {
             for shoes in filling(rules.SHOES) {
                 for charm in [0u32, 4] {
-                    out.push(Outfit { sword: 0, armor: armor, gloves: gloves, shoes: shoes, charm: charm })
+                    out.push(Outfit {
+                        sword: 0, armor: armor, gloves: gloves, shoes: shoes, charm: charm, helmet: 0, necklace: 0,
+                        belt: 0,
+                    })
                 }
             }
         }
@@ -33,6 +36,12 @@ priv fn alone(place: u64, no: u32) -> Outfit {
         o.armor = no
     } else if place == rules.GLOVES {
         o.gloves = no
+    } else if place == rules.HELMET {
+        o.helmet = no
+    } else if place == rules.NECKLACE {
+        o.necklace = no
+    } else if place == rules.BELT {
+        o.belt = no
     } else {
         o.shoes = no
     }
@@ -296,8 +305,10 @@ test "wear: no share above where a piece hangs from, and soles have none" {
         for back in [false, true] {
             for p in pieces(outfit, back) {
                 assert p.loose >= 0.0 && p.loose <= 1.0
-                assert share_at(p, p.held) == 0.0 && share_at(p, p.held - 1.0) == 0.0
-                assert share_at(p, p.low) == p.loose && share_at(p, p.low + 1.0) == p.loose
+                // Held at its top line, or at its foot as a feather is.
+                let down: f32 = if p.low > p.held { 1.0 } else { -1.0 }
+                assert share_at(p, p.held) == 0.0 && share_at(p, p.held - down) == 0.0
+                assert share_at(p, p.low) == p.loose && share_at(p, p.low + down) == p.loose
                 // Soles lie from line 13.1 down, one line lower from behind.
                 let sole: f32 = if back { 14.1 } else { 13.1 }
                 if p.y0 >= sole - 0.01 && p.x1 - p.x0 > 3.0 { assert p.loose == 0.0 }
@@ -419,4 +430,279 @@ test "wear: the edge beside a mark takes the share of the piece under it" {
     }
     let edge = bob_outline(false, o)
     assert carries(edge) && follows(edge, plate_of)
+}
+
+// --- helmet, necklace and belt ----------------------------------------------
+
+priv fn new_places() -> Vec<u64> {
+    [rules.HELMET, rules.NECKLACE, rules.BELT]
+}
+
+// Each of the nine alone and with each armor, a charm with it.
+priv fn nine_outfits() -> Vec<Outfit> {
+    let out: Vec<Outfit> = []
+    for place in new_places() {
+        for no in filling(place) {
+            if no == 0 { continue }
+            for armor in filling(rules.ARMOR) {
+                let o = alone(place, no)
+                o.armor = armor
+                o.charm = rules.ECHO_THROAT
+                out.push(o)
+            }
+        }
+    }
+    out
+}
+
+test "wear: there are three helmets, three necklaces and three belts" {
+    for place in new_places() {
+        assert filling(place).len() == 4
+    }
+}
+
+test "wear: a helmet lies above his eyes and no ink of it reaches their white" {
+    for no in filling(rules.HELMET) {
+        if no == 0 { continue }
+        for back in [false, true] {
+            let down: f32 = if back { 1.0 } else { 0.0 }
+            for p in pieces(alone(rules.HELMET, no), back) {
+                // Snail Brow's guards hang beside his head.
+                let guard = p.x1 <= 1.501 || p.x0 >= 13.499
+                assert p.y0 >= 0.199 + down
+                if guard { assert no == rules.SNAIL_BROW && cover_of(p, back).bottom <= 8.001 + down } else { assert p.y1 <= 4.801 + down }
+                if back { continue }
+                // As the camera sees it on the plane of his eyes.
+                let seen = seen_cover(p, false, 0.19)
+                // His eyes' white: columns 2 to 6 and 9 to 13, from line 5 down.
+                let over_eyes = (seen.right > 2.0 && seen.left < 6.0) || (seen.right > 9.0 && seen.left < 13.0)
+                if over_eyes { assert seen.bottom <= 5.001 }
+            }
+        }
+    }
+}
+
+test "wear: a necklace and a belt stay below line 8, a necklace ends by line 10.1 and the belt's buckles beside the charm" {
+    for place in [rules.NECKLACE, rules.BELT] {
+        for no in filling(place) {
+            if no == 0 { continue }
+            for back in [false, true] {
+                let floor: f32 = if back { 15.0 } else { 14.0 }
+                for p in pieces(alone(place, no), back) {
+                    let ink = cover_of(p, back)
+                    assert ink.top >= 7.999 && ink.bottom <= floor + 0.001
+                    if place == rules.NECKLACE { assert p.y1 <= 10.101 }
+                    if place == rules.BELT && is_mark(p) { assert p.x1 <= 6.8 || p.x0 >= 8.2 }
+                }
+            }
+        }
+    }
+}
+
+test "wear: each of the nine is inked, stands out and has at most three inked shapes a side" {
+    for place in new_places() {
+        for no in filling(place) {
+            if no == 0 { continue }
+            for back in [false, true] {
+                let left: u32 = 0
+                let right: u32 = 0
+                for p in pieces(alone(place, no), back) {
+                    if p.edge { assert p.z1 >= 0.229 }
+                    if !p.edge || is_mark(p) { continue }
+                    let middle = (p.x0 + p.x1) / 2.0
+                    if middle < 7.75 { left += 1 }
+                    if middle > 7.25 { right += 1 }
+                }
+                assert left <= 3 && right <= 3
+                assert pieces(alone(place, no), back).is_empty() == (back && place == rules.NECKLACE)
+            }
+        }
+    }
+}
+
+test "wear: from behind no helmet or belt shows its rank's colour" {
+    for place in new_places() {
+        for no in filling(place) {
+            if no == 0 { continue }
+            for p in pieces(alone(place, no), true) {
+                assert !is_mark(p)
+            }
+        }
+    }
+}
+
+test "wear: any two helmets, necklaces and belts are different pieces" {
+    for place in new_places() {
+        let finds = filling(place)
+        for back in [false, true] {
+            if back && place == rules.NECKLACE { continue }
+            for i in 0..finds.len() {
+                for j in i + 1..finds.len() {
+                    let a = pieces(alone(place, finds[i]), back)
+                    let b = pieces(alone(place, finds[j]), back)
+                    assert !same_pieces(a.view_of(), b.view_of())
+                }
+            }
+        }
+    }
+}
+
+// How many pieces of an outfit span him from side to side at a belt's height.
+priv fn belts_on(o: Outfit, back: bool) -> u32 {
+    let n: u32 = 0
+    for p in pieces(o, back) {
+        if p.edge && p.x1 - p.x0 > 8.0 && p.y0 > 10.5 && p.y1 < 13.0 { n += 1 }
+    }
+    n
+}
+
+test "wear: Old Hide under a worn belt has one belt" {
+    for back in [false, true] {
+        assert belts_on(alone(rules.ARMOR, rules.OLD_HIDE), back) == 1
+        for no in filling(rules.BELT) {
+            if no == 0 { continue }
+            let o = alone(rules.BELT, no)
+            o.armor = rules.OLD_HIDE
+            assert belts_on(o, back) == 1
+        }
+    }
+}
+
+test "wear: the nine with each armor keep every limit of the others" {
+    for outfit in nine_outfits() {
+        assert vertices(bob_body(false, outfit)) + vertices(bob_outline(false, outfit)) <= 11016
+        assert vertices(bob_body(true, outfit)) + vertices(bob_outline(true, outfit)) <= 11376
+        for back in [false, true] {
+            let edge = bob_outline(back, outfit)
+            for p in pieces(outfit, back) {
+                assert p.colour > 2 && p.colour != TONGUE && p.colour < BOB_COLOURS
+                assert cover_of(p, back).bottom <= if back { 15.001f32 } else { 14.001f32 }
+                assert !crosses(edge, p, back)
+            }
+            for m in [bob_body(back, outfit), bob_outline(back, outfit)] {
+                let at: u64 = 0
+                loop {
+                    if at >= m.data.len() { break }
+                    assert part(m, at) < 0.4501
+                    at += STRIDE
+                }
+            }
+        }
+    }
+}
+
+test "wear: only a belt's loose end, the drops, the stone and the feathers trail him" {
+    for place in new_places() {
+        for no in filling(place) {
+            if no == 0 { continue }
+            for back in [false, true] {
+                let most: f32 = 0.0
+                for p in pieces(alone(place, no), back) {
+                    most = std.f32.max(most, p.loose)
+                }
+                let want: f32 = if back && place != rules.HELMET {
+                    0.0
+                } else if no == rules.ROOT_BELT {
+                    1.0
+                } else if no == rules.RAIN_BEADS || no == rules.STILL_POND {
+                    0.7
+                } else if no == rules.HERON_BROW {
+                    0.4
+                } else {
+                    0.0
+                }
+                assert most == want
+            }
+        }
+    }
+}
+
+// Every outfit of what may cover his green below his eyes, in turn: a helmet
+// lies above it.
+test "wear: at least 8 of his pixels stay green below his eyes with a belt and a necklace" {
+    for armor in filling(rules.ARMOR) {
+        for gloves in filling(rules.GLOVES) {
+            for belt in filling(rules.BELT) {
+                for necklace in filling(rules.NECKLACE) {
+                    let o = alone(rules.ARMOR, armor)
+                    o.gloves = gloves
+                    o.belt = belt
+                    o.necklace = necklace
+                    o.charm = rules.ECHO_THROAT
+                    for shoes in filling(rules.SHOES) {
+                        o.shoes = shoes
+                        for back in [false, true] {
+                            assert green_left(o, back) >= 8.0
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A helmet lies above his green below the eyes, its guards with it, so it is
+// held apart from the belts and necklaces.
+test "wear: at least 8 of his pixels stay green below his eyes under every helmet" {
+    for helmet in filling(rules.HELMET) {
+        for armor in filling(rules.ARMOR) {
+            for gloves in filling(rules.GLOVES) {
+                for shoes in filling(rules.SHOES) {
+                    let o = alone(rules.HELMET, helmet)
+                    o.armor = armor
+                    o.gloves = gloves
+                    o.shoes = shoes
+                    o.charm = rules.ECHO_THROAT
+                    for back in [false, true] {
+                        assert green_left(o, back) >= 8.0
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- bare of helmet, necklace and belt ---------------------------------------
+
+// One number from every value of a mesh, in steps of 1/4096 m.
+priv fn mixed(h: u64, m: Mesh) -> u64 {
+    let out = (h * 1000003 + m.data.len()) % 2147483647
+    for v in m.data.view_of() {
+        out = (out * 1000003 + ((v + 1000.0) * 4096.0).to_u64()) % 2147483647
+    }
+    out
+}
+
+// His body, the shape behind a dash and his sword, from both sides, over every
+// glove, shoe and charm with `armor`.
+priv fn drawn_with(armor: u32) -> u64 {
+    let h: u64 = 0
+    for gloves in [0u32, rules.REED_WRAPS, rules.STONE_FISTS, rules.WASP_HANDS] {
+        for shoes in [0u32, rules.REED_CORD, rules.SPRING_LEG, rules.INK_WAKE] {
+            for charm in [0u32, 4] {
+                let o = Outfit.bare()
+                o.armor = armor
+                o.gloves = gloves
+                o.shoes = shoes
+                o.charm = charm
+                o.sword = rules.LONG_REED
+                for back in [false, true] {
+                    h = mixed(h, bob_body(back, o))
+                    h = mixed(h, bob_outline(back, o))
+                    h = mixed(h, bob_sword(back, o))
+                }
+            }
+        }
+    }
+    h
+}
+
+// The values were taken at commit 580c1d7, with only the sword's edge line taken
+// out of drawn_with, when that edge went. A change that means to move these
+// meshes takes them again.
+test "wear: bare of helmet, necklace and belt every mesh is what it was" {
+    assert drawn_with(0) == 159851211
+    assert drawn_with(rules.OLD_HIDE) == 1281489628
+    assert drawn_with(rules.BEETLE_BACK) == 1117721950
+    assert drawn_with(rules.EBB_MAIL) == 1597133672
 }

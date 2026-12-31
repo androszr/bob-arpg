@@ -88,15 +88,17 @@ test "a click on a wall goes to the nearest floor" {
     assert !p.running
 }
 
-test "5,000 dashes at the highest speed never end in a wall" {
+// A thousand dashes in chance directions. Five tests share the 5,000, so that
+// each stays far from the test time limit on a busy machine.
+priv fn thousand_dashes_hold(seed: u64) {
     let w = start_dungeon(1, 1)
     w.enemies.clear()
     // The longest dash a number can be turned to.
     w.tune.dash_ticks = 16
     w.players[0].unharmed = 1000000
-    let rng = std.rand.seeded(11)
+    let rng = std.rand.seeded(seed)
     let bad: u32 = 0
-    for n in 0..5000u32 {
+    for n in 0..1000u32 {
         let p = w.players[0]
         let order = Order.to(p.x, p.y)
         order.stay = true
@@ -117,6 +119,26 @@ test "5,000 dashes at the highest speed never end in a wall" {
         }
     }
     assert bad == 0
+}
+
+test "5,000 dashes at the highest speed never end in a wall, part 1 of 5" {
+    thousand_dashes_hold(11)
+}
+
+test "5,000 dashes at the highest speed never end in a wall, part 2 of 5" {
+    thousand_dashes_hold(12)
+}
+
+test "5,000 dashes at the highest speed never end in a wall, part 3 of 5" {
+    thousand_dashes_hold(13)
+}
+
+test "5,000 dashes at the highest speed never end in a wall, part 4 of 5" {
+    thousand_dashes_hold(14)
+}
+
+test "5,000 dashes at the highest speed never end in a wall, part 5 of 5" {
+    thousand_dashes_hold(15)
 }
 
 test "a dash does not pass through a wall" {

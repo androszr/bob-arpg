@@ -1,7 +1,8 @@
 namespace game
 
 // What a tick's happenings feel like: flashes, sparks, flying bodies, splashes
-// on the ground, shake and the short hold. It reads the rules' events and
+// on the ground, shake, the short hold, a heavy hit's number and the flare's
+// flash. It reads the rules' events and
 // writes nothing back, and its chance is its own, so that the fight ends where
 // it would have ended without it. Starting numbers of docs/look.md.
 
@@ -36,6 +37,9 @@ pub const HOLD_APART: f64 = 0.25
 pub const HOLD_IN_SECOND_MS: f32 = 100.0
 /// This many falls in one tick are felt as one blow.
 pub const MANY: u32 = 5
+
+/// How long the ground around Bob is white from his flare; halved when calm.
+pub const FLARE_FLASH_SECONDS: f32 = 0.12
 
 priv const HURT_SECONDS: f32 = 0.1
 priv const RIM_SECONDS: f32 = 0.35
@@ -83,6 +87,8 @@ pub struct Dying {
     pub x: f32
     pub z: f32
     pub kind: u32
+    /// What a champion did, so that it falls as it stood; 0 for a common bug.
+    pub change: u32
     pub age: f32
     pub vx: f32
     pub vz: f32
@@ -110,6 +116,10 @@ pub struct Feel {
     pub marks: Vec<Mark>
     pub bodies: Vec<Dying>
     pub trail: Vec<Ghost>
+    /// The numbers of heavy hits (numbers.blood).
+    pub numbers: Vec<Blow>
+    /// Seconds since Bob's last flare.
+    pub flare_age: f32
     pub shake: f32
     pub shake_age: f32
     pub hurt_age: f32
@@ -125,8 +135,8 @@ pub struct Feel {
 
 pub fn Feel.new() -> Feel {
     Feel {
-        calm: false, flashes: [], sparks: [], marks: [], bodies: [], trail: [], shake: 0.0,
-        shake_age: SHAKE_SECONDS, hurt_age: 10.0, now: 0.0, recent: [], asked: 0.0, holds: 0, chance: 1,
+        calm: false, flashes: [], sparks: [], marks: [], bodies: [], trail: [], numbers: [], flare_age: 10.0,
+        shake: 0.0, shake_age: SHAKE_SECONDS, hurt_age: 10.0, now: 0.0, recent: [], asked: 0.0, holds: 0, chance: 1,
     }
 }
 
@@ -203,6 +213,14 @@ priv fn Feel.hold(mut f: Feel) {
     f.holds += 1
 }
 
+// What the champion that fell with this number did; 0 for a common bug.
+priv fn change_of(events: [rules.Event], id: u32) -> u32 {
+    for e in events {
+        if e.kind == rules.CHAMPION_FELL && e.id == id { return rules.clamp_i32(e.a.to_i64(), 1, 3).to_u32() }
+    }
+    0
+}
+
 /// What one tick's happenings start.
 pub fn Feel.hear(mut f: Feel, events: [rules.Event], bob: Stance) {
     let falls: u32 = 0
@@ -218,6 +236,22 @@ pub fn Feel.hear(mut f: Feel, events: [rules.Event], bob: Stance) {
             if hard {
                 heavy = true
                 struck.push(e.id)
+                let dx = x - bob.x
+                let dz = z - bob.z
+                let far = std.f32.sqrt(dx * dx + dz * dz)
+                let amount: u32 = if e.a < 0 {
+                    0
+                } else if e.a > MOST_DAMAGE {
+                    MOST_DAMAGE.to_u32()
+                } else {
+                    e.a.to_u32()
+                }
+                let away_x: f32 = if far > 0.01 { dx / far } else { 1.0 }
+                let away_z: f32 = if far > 0.01 { dz / far } else { 0.0 }
+                f.numbers.push(Blow {
+                    x: x, z: z, away_x: away_x, away_z: away_z, bob_x: bob.x, bob_z: bob.z, amount: amount,
+                    age: 0.0,
+                })
             }
             f.flash(e.id)
             f.burst(x, z, if hard { 6 } else { 2 })
@@ -234,11 +268,21 @@ pub fn Feel.hear(mut f: Feel, events: [rules.Event], bob: Stance) {
             let speed = 3.0 + 2.0 * f.roll()
             let vx: f32 = if far > 0.01 { dx / far * speed } else { speed }
             let vz: f32 = if far > 0.01 { dz / far * speed } else { 0.0 }
-            f.bodies.push(Dying { x: x, z: z, kind: kind, age: 0.0, vx: vx, vz: vz })
+            let change = change_of(events, e.id)
+            f.bodies.push(Dying { x: x, z: z, kind: kind, change: change, age: 0.0, vx: vx, vz: vz })
             f.shaken(if struck.contains(e.id) { SHAKE_HEAVY_KILL } else { SHAKE_KILL })
         }
         if e.kind == rules.HURT {
             f.hurt_age = 0.0
+            f.shaken(SHAKE_DASH)
+        }
+        if e.kind == rules.FLARED { f.flare_age = 0.0 }
+        // A blow Heron Brow turned: sparks, and nothing else.
+        if e.kind == rules.TURNED { f.burst(x, z, 6) }
+        if e.kind == rules.CHAMPION_FELL { f.mark(x, z, 0.9) }
+        if e.kind == rules.BURST {
+            f.burst(x, z, 12)
+            f.mark(x, z, 1.1)
             f.shaken(SHAKE_DASH)
         }
         if e.kind == rules.ROSE {
@@ -246,6 +290,8 @@ pub fn Feel.hear(mut f: Feel, events: [rules.Event], bob: Stance) {
             f.flashes.clear()
             f.sparks.clear()
             f.marks.clear()
+            f.numbers.clear()
+            f.flare_age = 10.0
         }
     }
     if falls >= MANY { f.mark(fallen_x / falls.to_f32(), fallen_z / falls.to_f32(), 1.1) }
@@ -258,6 +304,7 @@ pub fn Feel.hear(mut f: Feel, events: [rules.Event], bob: Stance) {
     newest(mut f.sparks, MAX_SPARKS)
     newest(mut f.bodies, MAX_BODIES_FLYING)
     newest(mut f.trail, MAX_TRAIL)
+    newest(mut f.numbers, MAX_NUMBERS)
     if heavy || falls >= MANY { f.hold() }
 }
 
@@ -268,6 +315,15 @@ pub fn Feel.age(mut f: Feel, dt: f32) {
     f.now += dt.to_f64()
     f.shake_age = std.f32.min(SHAKE_SECONDS, f.shake_age + dt)
     f.hurt_age = std.f32.min(10.0, f.hurt_age + dt)
+    f.flare_age = std.f32.min(10.0, f.flare_age + dt)
+
+    let numbers: Vec<Blow> = []
+    for n in f.numbers {
+        let old = n
+        old.age += dt
+        if old.age < NUMBER_SECONDS { numbers.push(old) }
+    }
+    f.numbers = move numbers
 
     let flashes: Vec<Flash> = []
     for s in f.flashes {
@@ -324,6 +380,12 @@ pub fn Feel.flashing(f: Feel, id: u32) -> bool {
         if s.id == id { return s.age < f.flash_lasts() }
     }
     false
+}
+
+/// Whether the ground around Bob is white from his flare.
+pub fn Feel.flaring(f: Feel) -> bool {
+    let lasts: f32 = if f.calm { FLARE_FLASH_SECONDS / 2.0 } else { FLARE_FLASH_SECONDS }
+    f.flare_age < lasts
 }
 
 /// How far the camera is moved now, in metres.

@@ -27,6 +27,9 @@ pub const PITCH: f32 = 0.90
 pub const YAW: f32 = 0.70
 pub const FAR_AWAY: f32 = 24.0
 priv const FIELD: f32 = 0.50
+// A narrow picture's field opens until this many metres fit from side to side
+// at Bob's distance.
+priv const SEEN_WIDE: f32 = 11.0
 /// The point looked at is this high above the ground.
 pub const AIM_HEIGHT: f32 = 0.75
 // The lead at full run speed, and the time the camera takes to follow.
@@ -131,7 +134,31 @@ priv fn look(x: f32, z: f32) -> Mat4 {
 /// From the world to the screen, looking at (x, z), for a picture of this width
 /// over height.
 pub fn view_proj(aspect: f32, x: f32, z: f32) -> Mat4 {
-    mul(perspective(FIELD, aspect, 1.0, 100.0), look(x, z))
+    mul(perspective(field_for(aspect), aspect, 1.0, 100.0), look(x, z))
+}
+
+/// `vp` with the picture moved so that the point it was aimed at lands in the
+/// middle of what a sheet leaves uncovered: `share` of the picture is covered,
+/// from below, or from the right with `right`. The move is in the projection,
+/// so the camera stays and `ground_at` of the result stays true.
+pub fn shift_view(vp: Mat4, share: f32, right: bool) -> Mat4 {
+    // Half the covered part; a picture is 2 across from edge to edge.
+    let dx: f32 = if right { -share } else { 0.0 }
+    let dy: f32 = if right { 0.0 } else { share }
+    let out = Mat4 { at: vp.at }
+    for col in 0..4u64 {
+        out.at[col * 4] += dx * vp.at[col * 4 + 3]
+        out.at[col * 4 + 1] += dy * vp.at[col * 4 + 3]
+    }
+    out
+}
+
+// FIELD, or wider for a picture that would show less than SEEN_WIDE.
+priv fn field_for(aspect: f32) -> f32 {
+    if !(aspect > 0.0) { return FIELD }
+    let half = SEEN_WIDE / (2.0 * FAR_AWAY * aspect)
+    if half <= std.f32.tan(FIELD / 2.0) { return FIELD }
+    2.0 * std.f32.atan(half)
 }
 
 /// The place on the ground under a point of the screen (-1 to 1 each way, up is
@@ -200,4 +227,35 @@ priv fn project(m: Mat4, x: f32, y: f32, z: f32) -> Seen {
     let pz = m.at[2] * x + m.at[6] * y + m.at[10] * z + m.at[14]
     let pw = m.at[3] * x + m.at[7] * y + m.at[11] * z + m.at[15]
     Seen { x: px / pw, y: py / pw, depth: pz / pw }
+}
+
+// The light's view is this far to each side of its middle, a little over the
+// 17 m it must keep, and this far toward and away from the light.
+priv const SUN_HALF: f32 = 17.02
+priv const SUN_DEEP: f32 = 20.0
+
+/// What the light sees: 34 m across around (x, z), along `way` (toward the
+/// light), moved in whole steps of its own pixels so that edges do not crawl
+/// when Bob runs.
+pub fn sun_view(way: [f32; 3], x: f32, z: f32) -> Mat4 {
+    let long = std.f32.sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2])
+    let f: [f32; 3] = [way[0] / long, way[1] / long, way[2] / long]
+    let flat = std.f32.sqrt(f[2] * f[2] + f[0] * f[0])
+    let r: [f32; 3] = [f[2] / flat, 0.0, -f[0] / flat]
+    let u: [f32; 3] = [f[1] * r[2] - f[2] * r[1], f[2] * r[0] - f[0] * r[2], f[0] * r[1] - f[1] * r[0]]
+    let step = 2.0 * SUN_HALF / SHADOW_SIZE.to_f32()
+    let across = std.f32.floor((r[0] * x + r[2] * z) / step + 0.5) * step
+    let up = std.f32.floor((u[0] * x + u[2] * z) / step + 0.5) * step
+    let toward = std.f32.floor((f[0] * x + f[2] * z) / step + 0.5) * step
+    let m = Mat4 { at: [0.0; 16] }
+    for i in 0..3u64 {
+        m.at[i * 4] = r[i] / SUN_HALF
+        m.at[i * 4 + 1] = u[i] / SUN_HALF
+        m.at[i * 4 + 2] = -f[i] / SUN_DEEP
+    }
+    m.at[12] = -across / SUN_HALF
+    m.at[13] = -up / SUN_HALF
+    m.at[14] = toward / SUN_DEEP
+    m.at[15] = 1.0
+    m
 }

@@ -71,9 +71,9 @@ test "pickup: a press counts up to 48 pixels from the find" {
 }
 
 test "pickup: the fact of a find says who asked for it" {
-    assert find_fact(7, 1, 0) / 2048 == 0
-    assert find_fact(7, 1, 1) / 2048 == 1
-    assert find_fact(7, 3, 2) / 2048 == 2
-    assert find_fact(7, 5, 2) / 256 % 8 == 5
-    assert find_fact(17, 5, 2) % 32 == 17
+    assert find_fact(7, 1, 0) / 4096 == 0
+    assert find_fact(7, 1, 1) / 4096 == 1
+    assert find_fact(7, 3, 2) / 4096 == 2
+    assert find_fact(7, 10, 2) / 256 % 16 == 10
+    assert find_fact(30, 10, 2) % 32 == 30
 }

@@ -21,10 +21,12 @@ pub struct Lesson {
     pub seen_told: bool
     /// Facts not yet taken by the scene.
     pub told: Vec<Told>
+    /// Whether fingers steer, so the lines speak of thumbs.
+    pub touch: bool
 }
 
 pub fn Lesson.new() -> Lesson {
-    Lesson { on: false, by_key: false, done: [false; 4], ran: 0, wait: 0.0, seen_told: false, told: [] }
+    Lesson { on: false, by_key: false, done: [false; 4], ran: 0, wait: 0.0, seen_told: false, told: [], touch: false }
 }
 
 /// From the first line, with nothing done.
@@ -104,6 +106,19 @@ pub fn Lesson.age(mut l: Lesson, dt: f32) {
 pub fn Lesson.text(l: Lesson) -> str {
     if !l.on || l.wait > 0.0 { return "" }
     let at = l.current()
+    if l.touch {
+        // The page has its own Skip button.
+        let thumbs: str = if at == 0 {
+            "Run: left thumb"
+        } else if at == 1 {
+            "Strike: the large button"
+        } else if at == 2 {
+            "Flare, all round you: Flare"
+        } else {
+            "Dash: Dash"
+        }
+        return thumbs.clone()
+    }
     let line: str = if at == 0 {
         "Move: W A S D, or click the ground"
     } else if at == 1 {

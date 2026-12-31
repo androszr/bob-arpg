@@ -18,7 +18,7 @@ alone, whatever the marker line above says.
 | Field | Value |
 |---|---|
 | `src_dir` | `src/` |
-| Framework | a fast action game written in Blood, built to WebAssembly, played in desktop Chrome on this Mac |
+| Framework | a fast action game written in Blood, built to WebAssembly, played in desktop Chrome on this Mac, and on phones by touch |
 | Package manager | none |
 | `lint_gate` | `bash tools/lint.sh` |
 | `typecheck_gate` | `bash tools/typecheck.sh` |
@@ -44,7 +44,9 @@ spawned on judgment when the diff touches its domain through other files.
 
 | Agent | Fires when a changed path matches |
 |---|---|
-| `ab-security-reviewer` | `^vendor/|^tools/(install-blood|toolchain|env|public|private)|workspace\.blood|package\.lock|^\.github/|^web/|^tools/serve\.mjs|^tools/chrome\.mjs|^docs/dependencies\.md` |
+| `ab-security-reviewer` | `^\.github/|^\.gitignore$|^docs/deploy\.md|^tools/(public|public-commit|private)(\.test)?\.mjs|^web/(analytics(\.test)?\.mjs|analytics\.js|counts\.(js|html)|facts\.js)|^analytics/|\.env|\.(pem|p12|key)$` |
+
+**Only these paths:** `ab-security-reviewer`
 
 ## Architecture
 
@@ -97,8 +99,10 @@ changing code; its rules `R1` onwards name the check for each.
   the checks' Chrome only: the one a person plays in starts as any Chrome does.
 - **Chrome check.** `node tools/play_check.mjs open` drives the built game,
   `move` plays it with real pointer and keys; `keep` proves that stopping play loses nothing stored. Run by hand, not gates.
-- **Feel check.** `node tools/check-feel.mjs smooth | feedback | events`, by
-  hand, hidden. `smooth` plays the crowd three times and says how fast pictures
+- **Feel check.** `node tools/check-feel.mjs smooth | feedback | events |
+  effects`, by hand, hidden. `effects` counts the numbers over heavy hits, the
+  clicks before bugs strike, the hum and the flare's white flash, with pictures
+  in `build/feel-effects/`. `smooth` plays the crowd three times and says how fast pictures
   are finished (at least 90 a second); with `--take-the-screen` after it (the
   person's word only) it opens a visible window three times and needs an unlocked
   screen and a Mac that is not busy. Its arena (`?measure=1`, `rules.start_measure`) has
@@ -120,11 +124,24 @@ changing code; its rules `R1` onwards name the check for each.
   in a window only with `--take-the-screen`), whose arena now has 6
   finds lying and every move change on. `?worn=<number>` starts the arena with
   that find worn.
-- **Backpack check.** `node tools/check-bag.mjs pause | change | full |
-  replay`, by hand, in a hidden Chrome with real pointer and key events: the
-  pause, each change by keys and mouse, a full backpack and recordings played
-  back, with pictures in `build/bag-check/`. `?carried=<number>` starts a run
-  with that many finds carried.
+- **Champion check.** `node tools/check-champions.mjs [look | burst | replay]`,
+  by hand, in a hidden muted Chrome with real pointer and key events: the common
+  bug and the three champions of each kind told apart by shape (`?champions=1`),
+  the mark of a burst with Bob staying, stepping aside and dashing out, and
+  `replays/dungeon-4.json` played in the picture, with pictures in
+  `build/champion-check/`.
+- **Backpack check.** `node tools/check-bag.mjs pause | change | full | rings |
+  point | pictures | items | replay`, by hand, in a hidden Chrome with real pointer and
+  key events: the pause; each change by keys and mouse and every way through the
+  panel; the whole panel at two sizes with every pair of finds that share a
+  place; a third ring; pointing; the 30 pictures (look at
+  `build/bag-check/sheet.png` and the panel in grey); and recordings played back.
+  `?carried=<number>` starts a run with that many finds carried, and
+  `?pack=<number>,<number>` (up to twelve) with those ones.
+  `items` checks the finds drawn in ink (`docs/look.md`): today's picture until
+  one is made, the inked one after, the three frames told apart in grey, the
+  first picture no later for the making and no slice over 12 ms
+  (`build/bag-check/items.png`); `?items=0` leaves the making out.
 - **Gear check.** `node tools/check-gear.mjs looks | swap | open | replay`, by
   hand, in a hidden Chrome: what Bob wears, in every pose, taken in the run and
   changed with the backpack open, with sheets in `build/gear-check/` (look at
@@ -134,15 +151,36 @@ changing code; its rules `R1` onwards name the check for each.
   the folder (`build/gear-check/compare/`). `move` measures how each outfit runs, stops, dashes and strikes and
   `press` that each press shows in its first picture. `trail` plays the same keys with less motion and without
   and shows that what he wears trails him and comes to rest, with a sheet of each
-  find (`trail-<name>.png`). `?dress=<number>,<number>` (up to five) starts a run with those finds
+  find (`trail-<name>.png`). `?dress=<number>,<number>` (up to ten) starts a run with those finds
   worn. `bash tools/pace.sh --outfits` gives the speeds in every outfit.
 - **Dungeon check.** `node tools/check-dungeon.mjs play | fall | smooth |
-  events`, by hand. `play` shows that a number always gives the same place and
+  events | looks`, by hand. `play` shows that a number always gives the same place and
+  that Bob wears in the next one what he wore at the finish, and
   saves pictures in `build/dungeon-check/`; `fall` times the return after a fall;
   `smooth` is the feel check's run in a full great hall
   (`?dungeon=1&measure=1`), hidden, and in a window only with
-  `--take-the-screen`.
-- **Wall check.** `node tools/check-walls.mjs`, by hand, with no visible window.
+  `--take-the-screen`, in all three looks in turn or in one
+  (`smooth cellars | roots | comb`). `looks` shows each level's look, measures
+  its floor against Bob, the ranks of finds and ink, counts green pixels, stands
+  Bob at a pool of the Roots and saves pictures. With the levels' looks, measured hidden on 30 December 2026
+  (M5 Max, mains power, 3,200 by 2,000 pixels, at least 134 enemies in view):
+  cellars 271, roots 333 and comb 309 pictures finished a second (middle of three
+  runs), all within 18 ms. With the Cellars' laid stone, pillars and things
+  (same Mac, hidden, 3,200 by 2,000 pixels, at least 134 enemies in view, 30
+  December 2026): the middle of three was 273 finished a second in one run and
+  166 and 208 in two more (load 6 to 17, other programs busy), all within
+  18 ms and above the 154 asked of it. With the Roots' rock, roots, water and
+  mist (same Mac, hidden, 3,200 by 2,000 pixels, at least 134 enemies in view,
+  30 December 2026, load 6 to 16): the middle of three was 206 finished a second,
+  all within 18 ms. Two later runs of the finished code gave 155 at load 9 to
+  10 and 131 at load 51, the second under the 154 asked of it, so the Roots are
+  the slowest look. With the Comb's columns, cells, eggs and burning floor (same
+  Mac, hidden, 3,200 by 2,000 pixels, at least 134 enemies in view, 30 December
+  2026, load about 20 to 38): the middle of three was 176 finished a second, all
+  within 18 ms. A later run of the same work under heavy load had 98.08% within
+  18 ms, under the 99% asked. The screen's rate with these looks is not measured.
+- **Wall check.** `node tools/check-walls.mjs [cellars|roots|comb]`, by hand,
+  with no visible window; the word puts every page in that look.
   It stands Bob against walls and counts what they hide of him, his sweep, bugs
   beside him and charge warnings, also with each find that changes the sweep
   (`?dungeon=1&worn=<number>`); it fails above 100 covered pixels of him or of a
@@ -160,10 +198,13 @@ changing code; its rules `R1` onwards name the check for each.
   movement showed (`docs/look.md`, "Attack movements"), how often, and pictures
   in `build/moves-check/`.
 - **Movement check.** `node tools/check-steps.mjs feet | quick | flow | stand |
-  replay | wall | blink`, by hand, in a hidden Chrome with real pointer and key
+  replay | wall | blink | edge`, by hand, in a hidden Chrome with real pointer and key
   events: that Bob's feet do not slide, that a press shows in the next picture,
   that nothing jumps and that he blinks in everything he does (`docs/look.md`,
-  "Movement of Bob"), with picture strips in `build/steps-check/`.
+  "Movement of Bob"), with picture strips in `build/steps-check/`. `edge` measures
+  that his green outline goes all the way round him standing and eight ways, bare
+  and dressed, stays within 5 pixels of him and shows through bugs and a wall,
+  with six sheets there.
 - **Frame boxes.** `node tools/frame-boxes.mjs make | twice`, by hand, in a
   hidden Chrome with real key events: the readme's moving picture
   (`docs/pictures/frame-by-frame.gif`), four boxes of 48 ticks each, with sheets
@@ -175,6 +216,19 @@ changing code; its rules `R1` onwards name the check for each.
   it exits 1 on a miss. `--chrome` also times a run and a return after death in
   the built game on the real clock. By hand, not a gate; `test_gate` holds the
   same targets.
+- **Touch check.** `node tools/check-touch.mjs move | strike | buttons |
+  finish | record | sizes | backpack | items`, by hand: real finger events in a hidden Chrome that
+  acts as a phone, upright and on its side; pictures in `build/touch-check/`.
+  `backpack` uses the backpack's sheet at 390 x 844, 844 x 390, 844 x 340 and 667 x 320:
+  every button by a finger, Bob free of the sheet and every pair of finds without
+  cut words (look at the `sheet-*` pictures). `items` sees the inked finds
+  whole in the sheet at those four sizes, kept when the full panel turns into the
+  sheet, and ready within 60 s on a processor four times slower.
+- **Chip time.** `node tools/chip-time.mjs`, by hand, in a hidden Chrome: what
+  one picture of the game costs the graphics chip in the arena and the three
+  looks, and whether the finds on the floor and the new monsters fit
+  (`docs/look.md`, "Measured: the room left"). It waits up to 10 minutes for a
+  quiet chip.
 - **Keys check.** `node tools/check-keys.mjs keys | turns | strikes | tutorial |
   events | record`, by hand: real key events in a hidden Chrome.
 - **Walk.** `node tools/walk.mjs`, by hand, plays the built game once in a hidden
@@ -210,7 +264,9 @@ coding.
 6. **Blood 0.0.26's silent pattern change** is named there too.
 7. **Number conversions wrap silently**, so clamp before converting.
 8. **Expected replay answers change only with a stated reason.**
-9. **Desktop Chrome only.** There is no mobile behaviour.
+9. **Desktop Chrome first, and phones by touch.** A phone is checked by
+   `node tools/check-touch.mjs`, by hand, in a hidden Chrome that acts as one;
+   no real phone's browser is checked by anything.
 10. **Nothing leaves this Mac except by one path:** a Lead pushes `main` to
     `bob-arpg` on the person's word, and GitHub's workflow checks and publishes
     it ([`docs/deploy.md`](deploy.md)). Every push needs the person's word. No

@@ -82,6 +82,12 @@ pub fn root(flag: u32) -> u64 {
             + scene_state(handle, mut out) + sound_bank(0, 0, mut out)
         if scene_close(handle) && asked { return written.to_u64() }
     }
+    if flag == 0x4954454du32 {
+        let out: [u8; 16] = [0; 16]
+        let handle = items_open()
+        let made = items_make(handle, 0, 1, mut out)
+        if items_close(handle) { return made.to_u64() }
+    }
     0
 }
 
@@ -92,8 +98,9 @@ pub fn root(flag: u32) -> u64 {
 /// number starts it with that find worn; bit 6 (32) says the first-run words
 /// were not seen yet; bit 7 (64) or 8 (128) starts a scene of the finds' check,
 /// the second behind a wall, and 4,096 times a count starts it with that many
-/// finds carried. A `dungeon` above 0 opens that dungeon
-/// in place of the arena. Answers a handle, or 0.
+/// finds carried; 65,536 starts the twelve still bugs of the champion check. A
+/// `dungeon` above 0 opens that dungeon in place of the arena. Answers a handle,
+/// or 0.
 @export("scene_open")
 pub fn scene_open(seed: u64, bodies: u32, freeze: i32, flags: u32, dungeon: u32) -> u64 {
     let scene = open_scene(seed, bodies, freeze, flags & 1 != 0, flags & 2 == 0, flags & 4 != 0, flags & 8 != 0)
@@ -112,6 +119,8 @@ pub fn scene_open(seed: u64, bodies: u32, freeze: i32, flags: u32, dungeon: u32)
         if measure { scene.measure() }
         if worn != 0 { scene.worn_from_start(worn) }
         if flags & 192 != 0 { scene.take_from_start(flags & 128 != 0) }
+        // The twelve bugs of tools/check-champions.mjs.
+        if flags & 65536 != 0 { scene.champions_from_start() }
     }
     if std.hot.try_box_new(move scene) is .Ok(handle) { return handle }
     0
@@ -216,6 +225,32 @@ pub fn sound_bank(kind: u32, variant: u32, mut out: [u8]) -> i64 {
         out[i] = view[i]
     }
     numbers.len().to_i64()
+}
+
+/// The maker of the finds' inked pictures (forge.blood). Answers a handle, or 0.
+@export("items_open")
+pub fn items_open() -> u64 {
+    if std.hot.try_box_new(Maker.new(PICTURE_SIDE)) is .Ok(handle) { return handle }
+    0
+}
+
+/// Does up to `spots` spots of a picture, `wanted`'s first: see Maker.make.
+/// -1 also for a bad handle.
+@export("items_make")
+pub fn items_make(handle: u64, wanted: u32, spots: u32, mut out: [u8]) -> i64 {
+    let taken = std.hot.try_box_take<Maker>(handle)
+    if move taken is .Some(held) {
+        let maker = held
+        let answer = maker.make(wanted, spots, mut out)
+        if std.hot.try_box_put(handle, move maker).is_some() { return -1 }
+        return answer
+    }
+    -1
+}
+
+@export("items_close")
+pub fn items_close(handle: u64) -> bool {
+    std.hot.try_box_drop<Maker>(handle)
 }
 
 @export("scene_close")

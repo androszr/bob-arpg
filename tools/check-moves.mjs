@@ -225,14 +225,14 @@ async function cut(chrome, base) {
   // In the arena the same bugs fell him at the same tick each time he only
   // stands. So he begins to sweep a moment before that tick, one way after
   // another, until a fall comes in the middle of a sweep.
-  page = await open(chrome, base, '?arena=1');
+  page = await open(chrome, base, '?arena=1&seed=1');
   for (let n = 0; n < 400 && page.at().downs === 0; n += 1) await page.step(60);
-  page = await open(chrome, base, '?arena=1');
+  page = await open(chrome, base, '?arena=1&seed=1');
   for (let n = 0; n < 20000 && page.at().downs === 0; n += 1) await page.step(1);
   const fell = page.at().tick;
   let found = null;
   for (let tries = 0; tries < 48 && !found; tries += 1) {
-    page = await open(chrome, base, '?arena=1');
+    page = await open(chrome, base, '?arena=1&seed=1');
     await page.step(fell - page.at().tick - 3 - Math.floor(tries / 8));
     await point(page, [WIDTH / 2 + 260 * Math.cos(tries * Math.PI / 4), HEIGHT / 2 + 260 * Math.sin(tries * Math.PI / 4)]);
     await BY.buttons.sweepDown(page);

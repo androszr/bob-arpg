@@ -463,6 +463,14 @@ pub fn start_dungeon_loot(seed: u64, number: u32) -> World {
     loot_on(mut world)
     gear_on(mut world, GEAR_WORN)
     bag_on(mut world)
+    champions_on(mut world)
+    world
+}
+
+/// The next dungeon, or the same one again, with what he wears and carries.
+pub fn start_dungeon_from(seed: u64, number: u32, worn: [Worn], carried: [Worn]) -> World {
+    let world = start_dungeon_loot(seed, number)
+    bring(mut world, worn, carried)
     world
 }
 
@@ -480,7 +488,11 @@ priv const MEASURE_HALL: u32 = 200
 /// awake, two in three too tough to fall and no blow reaching him, with every
 /// move change on. Never a run that is played or recorded.
 pub fn start_dungeon_measure(seed: u64, number: u32) -> World {
-    let world = start_dungeon_loot(seed, number)
+    // Without champions, so that its figures stay comparable.
+    let world = start_dungeon(seed, number)
+    loot_on(mut world)
+    gear_on(mut world, GEAR_WORN)
+    bag_on(mut world)
     loot_every(mut world)
     wear_most(mut world)
     let lamp = world.dungeon.lamps[2]

@@ -20,6 +20,10 @@
 //   node tools/check-steps.mjs blink    how often and how long he blinks, his
 //                                       eyes open and shut in each movement,
 //                                       and shut while he is down
+//   node tools/check-steps.mjs edge     his green outline goes all the way round
+//                                       him standing and eight ways, bare and
+//                                       dressed, and shows through bugs and a
+//                                       wall
 //
 // Pictures go to build/steps-check/. Exit 0 or 1.
 import { fileURLToPath } from 'node:url';
@@ -625,7 +629,7 @@ async function fromBehind(chrome, base, blinks) {
 }
 
 async function falls(chrome, base, calm) {
-  const page = await open(chrome, base, '?arena=1');
+  const page = await open(chrome, base, '?arena=1&seed=1');
   const all = [];
   for (let n = 0; n < 300 && !all.some((at) => at.down); n += 1) all.push(...await page.step(60));
   for (let n = 0; n < 20 && all.at(-1).down; n += 1) all.push(...await page.step(60));
@@ -651,4 +655,104 @@ async function blink(chrome, base) {
   await falls(chrome, base, true);
 }
 
-await runCase({ feet, quick, flow, stand, replay, wall, blink }, 'check-steps.mjs', OUT);
+// --- the outline ---------------------------------------------------------
+
+// Read from the canvas inside the page: one picture as played, without the
+// outline and without him tells which pixels are him and which his outline.
+const LOOK = `(() => {
+  const game = window.game, gl = game.context();
+  const [W, H] = [gl.drawingBufferWidth, gl.drawingBufferHeight];
+  const take = (show) => { game.input(13, show, 0); game.draw(window.clockMs);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    const p = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, p); return p; };
+  // The box is left, top, width, height on the canvas. Show 1 keeps the outline,
+  // 2 leaves it out, 8 leaves him out, 4 the walls, 32 the lift, 64 the sword.
+  window.edgeOf = ([x0, y0, w, h], extra, front) => {
+    const apart = (a, b, x, y) => { const i = 4 * ((H - 1 - y - y0) * W + x + x0);
+      return Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > 24; };
+    const lined = take(1 | 4 | extra), body = take(2 | 4 | extra), none = take(2 | 4 | 8 | extra);
+    const played = front === undefined ? null : take(front);
+    const B = new Uint8Array(w * h), E = new Uint8Array(w * h), O = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      B[y * w + x] = apart(body, none, x, y) ? 1 : 0; E[y * w + x] = apart(lined, body, x, y) ? 1 : 0; }
+    const at = (M, x, y) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : M[y * w + x]);
+    const queue = [0]; O[0] = 1;
+    while (queue.length) { const k = queue.pop(), x = k % w, y = (k - x) / w;
+      for (const [X, Y] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) { const j = Y * w + X;
+        if (X < 0 || Y < 0 || X >= w || Y >= h || O[j] || B[j] || E[j]) continue; O[j] = 1; queue.push(j); } }
+    let rim = 0, bare = 0, edge = 0, loose = 0, covered = 0, shows = 0, drawn = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const k = y * w + x;
+      if (!O[k] && (at(O, x - 1, y) || at(O, x + 1, y) || at(O, x, y - 1) || at(O, x, y + 1))) { rim++; if (!E[k]) bare++; }
+      if (E[k]) { edge++; let near = false;
+        for (let dy = -5; !near && dy <= 5; dy++) for (let dx = -5; !near && dx <= 5; dx++) near = at(B, x + dx, y + dy) === 1;
+        if (!near) loose++; }
+      if (played) { const i = 4 * ((H - 1 - y - y0) * W + x + x0);
+        if (B[k] && !E[k] && apart(played, lined, x, y)) covered++;
+        if (E[k] && lined[i + 1] - lined[i] >= 30) { drawn++; if (played[i + 1] - played[i] >= 20) shows++; } } }
+    take(0);
+    return { edge, loose, rim, bare, covered, drawn, shows };
+  };
+})()`;
+const boxRound = (page) => { const at = page.at(); const [x, y] = onScreen(at, at.drawnX, at.drawnY, 1);
+  return [Math.round(x) - 150, Math.round(y) - 170, 300, 320]; };
+const outlineOf = (page, extra, front) => page.chrome.run(`window.edgeOf(${JSON.stringify(boxRound(page))}, ${extra}, ${front})`);
+const percent = (a, b) => `${(100 * a / b).toFixed(1)}%`;
+async function edge(chrome, base) {
+  for (const calm of [false, true]) {
+    if (calm) await chrome.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    for (const [name, more] of [['bare', ''], ['dressed', '&dress=7,10,15,9,11']]) {
+      const row = [];
+      for (const way of [[], ...WAYS]) {
+        const page = await open(chrome, base, `?quiet=1&tutorial=0&seed=1${more}`);
+        await chrome.run(LOOK);
+        await keys(page, way, true); await page.step(41);
+        const got = await outlineOf(page, calm ? 0 : 64);
+        report(`${name}${calm ? ', sword in hand' : ''}, ${way.join('+') || 'standing'}`, got.rim > 200 && got.bare <= 0.01 * got.rim && got.loose === 0,
+          `rim ${got.rim}, no outline ${percent(got.bare, got.rim)}, outline ${got.edge}, loose ${got.loose}`);
+        row.push(await crop(page));
+        await keys(page, way, false);
+      }
+      const page = await open(chrome, base, '?quiet=1');
+      save(`${name}${calm ? '-blade' : ''}`, await join(page, [[name, row]], 1));
+    }
+  }
+  await chrome.send('Emulation.setEmulatedMedia', { features: [] });
+  const page = await open(chrome, base, '?measure=1');
+  await chrome.run(LOOK);
+  await page.step(300);
+  let most = null, least = 1;
+  const row = [];
+  for (const way of WAYS) {
+    await keys(page, way, true);
+    for (let n = 0; n < 6; n += 1) {
+      await page.step(8);
+      const got = await outlineOf(page, 0, 0);
+      least = Math.min(least, got.shows / got.drawn);
+      if (!most || got.covered > most.covered) { most = got; row[0] = await crop(page); }
+    }
+    await keys(page, way, false);
+  }
+  save('crowd', await join(page, [['crowd', row]], 2));
+  report('bugs in front', most.covered >= 2000 && least >= 0.9, `most of him covered ${most.covered} pixels, there ${percent(most.shows, most.drawn)} of ${most.drawn} shows; least ${(100 * least).toFixed(1)}%`);
+  // Held by a wall, whichever way hides most of him; the lift is left out of both pictures.
+  let best = null;
+  for (const way of WAYS) {
+    const w = await open(chrome, base, '?dungeon=1&seed=1&tutorial=0');
+    await chrome.run(LOOK);
+    await keys(w, way, true);
+    let last = w.at();
+    for (let n = 0; n < 40; n += 1) { await w.step(20); if (Math.hypot(w.at().x - last.x, w.at().y - last.y) < 8) break; last = w.at(); }
+    await keys(w, way, false);
+    await w.step(30);
+    const got = await outlineOf(w, 32, 1 | 32);
+    if (!best || got.covered > best.covered) {
+      best = got;
+      await chrome.run('(window.game.input(13, 33, 0), window.game.draw(window.clockMs))');
+      best.picture = await crop(w);
+    }
+  }
+  report('a wall in front, the lift off', best.covered >= 2000 && best.shows >= 0.9 * best.drawn, `him covered ${best.covered}, ${percent(best.shows, best.drawn)} of ${best.drawn} shows`);
+  const p2 = await open(chrome, base, '?quiet=1');
+  save('wall', await join(p2, [['wall', [best.picture]]], 2));
+}
+await runCase({ feet, quick, flow, stand, replay, wall, blink, edge }, 'check-steps.mjs', OUT);

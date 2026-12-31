@@ -1,5 +1,8 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: black; color: white; }
-canvas { display: block; width: 100vw; height: 100vh; }
+/* A finger on the picture or a button is the game's: nothing scrolls, zooms,
+   is chosen or opens a menu under it. */
+canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; }
+canvas, .t-button { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 p { position: fixed; top: 1em; left: 1em; margin: 0; font: 16px system-ui, sans-serif; }
 
 /* The words about finds. They take no click: it goes through to the canvas. */
@@ -26,6 +29,13 @@ p { position: fixed; top: 1em; left: 1em; margin: 0; font: 16px system-ui, sans-
 #names span { position: absolute; transform: translate(-50%, 18px); white-space: nowrap; font-size: 13px; }
 #names span { background: rgb(17 17 17 / 45%); text-shadow: 0 0 3px #000, 0 0 3px #000; padding: 1px 5px; }
 
+/* The numbers over heavy hits (src/web/numbers.blood): pale digits with a dark
+   edge and no plate, under the finds' names. */
+#hits { position: fixed; left: 0; top: 0; pointer-events: none; font: 700 20px system-ui, sans-serif; }
+#hits span { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; color: #eee;
+  -webkit-text-stroke: 4px #111; paint-order: stroke fill; }
+#hits span[hidden] { display: none; }
+
 /* The words at the end of a dungeon, above Bob in the middle of the picture; a
    click still goes to the canvas. */
 #summary { position: fixed; top: 24px; left: 50%; transform: translateX(-50%); pointer-events: none;
@@ -39,25 +49,244 @@ p { position: fixed; top: 1em; left: 1em; margin: 0; font: 16px system-ui, sans-
   background: #111; color: #eee; padding: 8px 18px; }
 #lesson[hidden] { display: none; }
 
-/* The backpack (src/web/bag.blood): at the left, so that the fight and Bob stay
-   in view. It takes the pointer; its rows and buttons take no focus. */
-#bag { position: fixed; top: 4px; left: 8px; box-sizing: border-box; width: 36vw; max-height: calc(100vh - 8px);
-  overflow: auto; padding: 6px; background: rgb(17 17 17 / 94%); color: #eee; user-select: none; cursor: default;
-  font: 600 12px/14px system-ui, sans-serif; }
+/* The backpack (src/web/bag.blood): at the right, one unit for everything, 400
+   by 616 of them. It takes the pointer; its slots and buttons take no focus. */
+#bag { --u: min(calc(36vw / 400), calc((100vh - 16px) / 616));
+  position: fixed; right: 8px; top: 50%; transform: translateY(-50%);
+  width: calc(400 * var(--u)); height: calc(616 * var(--u)); background: #0c0c0c; color: #eee;
+  user-select: none; cursor: default; font: 600 calc(13 * var(--u)) / 1.25 system-ui, sans-serif; }
 #bag[hidden] { display: none; }
-/* The line about a find stands clear of the panel. */
-body:has(#bag:not([hidden])) #line { left: 68%; }
+#bag > * { position: absolute; box-sizing: border-box; }
+/* The words over the picture stand in the middle of what is left of the panel. */
+body:has(#bag:not([hidden])) :is(#line, #summary, #lesson) { left: 32%; }
 #finds[hidden] { display: none; }
-.bag-row { display: flex; align-items: center; gap: 6px; margin-bottom: 2px; padding: 1px 4px 1px 6px;
-  border-left: 5px solid var(--rank, #444); outline: 2px solid transparent; outline-offset: -2px; }
-.bag-row[class*='rank-']::before { color: var(--rank); }
-.bag-row.chosen { outline-color: #eee; }
-.bag-words { flex: 1; min-width: 0; }
-.bag-name, .bag-does { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.bag-does { font-weight: 400; color: #bbb; }
+.bag-top { left: calc(12 * var(--u)); right: calc(12 * var(--u)); top: calc(8 * var(--u)); display: flex;
+  justify-content: space-between; font-size: calc(15 * var(--u)); }
+.bag-filled, .bag-keys, .bag-lab { color: #a9a9a9; font-weight: 500; }
+.bag-filled, .bag-keys, .bag-lab { font-size: calc(12 * var(--u)); }
+.bag-stand, .bag-slot.full { background: #e0e0e0; }
+.bag-stand { left: calc(98 * var(--u)); top: calc(34 * var(--u)); width: calc(204 * var(--u));
+  height: calc(204 * var(--u)); }
+.bag-slot svg, .bag-stand svg, .bag-ink { display: block; width: 100%; height: 100%; pointer-events: none; }
+/* A find drawn in ink stands whole on pale paper that darkens to the edge. */
+.bag-ink { object-fit: contain; background: radial-gradient(circle at 50% 56%, rgb(251 250 246), rgb(207 202 192) 62%); }
+.bag-slot { width: calc(46 * var(--u)); height: calc(46 * var(--u)); background: #1d1d1d;
+  border: calc(1 * var(--u)) dashed #5a5a5a; }
+.bag-slot.full { border: 0; }
+/* The frame says the rank without colour too: Pebble one line, Shell a second
+   line inside it, Pearl both and pointed corners at the three without the mark.
+   Drawn inside the slot, whose size stays. */
+.bag-slot.full::after { content: ''; position: absolute; inset: 0; box-sizing: border-box; pointer-events: none;
+  border: calc(2.6 * var(--u)) solid var(--rank); }
+.bag-slot.full:is(.rank-1, .rank-2)::after { outline: calc(0.7 * var(--u)) solid var(--rank);
+  outline-offset: calc(-4.3 * var(--u)); }
+.bag-slot.full.rank-2::after { --corner: var(--pearl-corner, calc(9 * var(--u)));
+  background:
+    linear-gradient(135deg, var(--rank) 50%, transparent 50%) left top / var(--corner) var(--corner) no-repeat border-box,
+    linear-gradient(45deg, var(--rank) 50%, transparent 50%) left bottom / var(--corner) var(--corner) no-repeat border-box,
+    linear-gradient(315deg, var(--rank) 50%, transparent 50%) right bottom / var(--corner) var(--corner) no-repeat border-box; }
+/* The old drawings stand clear of the frame's lines and corners. */
+.bag-slot.full > svg { box-sizing: border-box; padding: calc(5 * var(--u)); }
+/* The rank's mark, in the corner on the rank's colour. */
+.bag-slot.full::before { position: absolute; z-index: 1; right: 0; top: 0;
+  width: calc(17 * var(--u)); height: calc(17 * var(--u)); background: var(--rank); color: #fff;
+  font-size: calc(12 * var(--u)); line-height: calc(17 * var(--u)); text-align: center; }
+/* An empty worn slot shows what belongs there, very faint and without colour. */
+.bag-slot:not(.full) svg { filter: grayscale(1) invert(1); opacity: 0.2; }
+.bag-slot.chosen { box-shadow: 0 0 0 calc(2 * var(--u)) #0c0c0c, 0 0 0 calc(4.5 * var(--u)) #fff; z-index: 2; }
+/* A worn slot stands close over its word: its ring is narrower. */
+.bag-slot.bag-worn.chosen { box-shadow: 0 0 0 calc(1 * var(--u)) #0c0c0c, 0 0 0 calc(3.5 * var(--u)) #fff; }
+.bag-slot.ask { outline: calc(2 * var(--u)) dashed #fff; outline-offset: calc(1.5 * var(--u)); }
+.bag-slot.ask.chosen { outline: 0; }
+/* At the top, away from where a click lands: a low click puts the find on. */
+#bag .bag-drop { position: absolute; z-index: 2; left: 0; top: 0;
+  width: max(calc(17 * var(--u)), 14px); height: max(calc(17 * var(--u)), 14px);
+  font: 700 calc(12 * var(--u)) / 1 system-ui, sans-serif; background: #111; color: #fff; border: 0; padding: 0;
+  cursor: pointer; }
+#bag .bag-drop:hover { background: #444; }
+/* Helmet, necklace, charm and a ring at the left; sword, armor, gloves and a
+   ring at the right; belt and shoes below him. */
+.bag-s0, .bag-s1, .bag-s2, .bag-s9 { left: calc(330 * var(--u)); }
+.bag-s4, .bag-s5, .bag-s6, .bag-s8 { left: calc(24 * var(--u)); }
+.bag-s0, .bag-s5 { top: calc(34 * var(--u)); }
+.bag-s1, .bag-s6 { top: calc(99 * var(--u)); }
+.bag-s2, .bag-s4 { top: calc(164 * var(--u)); }
+.bag-s8, .bag-s9 { top: calc(229 * var(--u)); }
+.bag-s7 { left: calc(122 * var(--u)); top: calc(246 * var(--u)); }
+.bag-s3 { left: calc(232 * var(--u)); top: calc(246 * var(--u)); }
+.bag-lab { width: calc(74 * var(--u)); text-align: center; line-height: 1; }
+.bag-l0, .bag-l1, .bag-l2, .bag-l9 { left: calc(316 * var(--u)); }
+.bag-l4, .bag-l5, .bag-l6, .bag-l8 { left: calc(10 * var(--u)); }
+.bag-l0, .bag-l5 { top: calc(84 * var(--u)); }
+.bag-l1, .bag-l6 { top: calc(149 * var(--u)); }
+.bag-l2, .bag-l4 { top: calc(214 * var(--u)); }
+.bag-l8, .bag-l9 { top: calc(279 * var(--u)); }
+.bag-l7 { left: calc(108 * var(--u)); top: calc(296 * var(--u)); }
+.bag-l3 { left: calc(218 * var(--u)); top: calc(296 * var(--u)); }
+.bag-count { left: calc(12 * var(--u)); right: calc(12 * var(--u)); top: calc(315 * var(--u)); }
+/* The backpack: six across and two down. */
+.bag-s10, .bag-s11, .bag-s12, .bag-s13, .bag-s14, .bag-s15 { top: calc(336 * var(--u)); }
+.bag-s16, .bag-s17, .bag-s18, .bag-s19, .bag-s20, .bag-s21 { top: calc(398 * var(--u)); }
+.bag-slot.bag-s10, .bag-slot.bag-s11, .bag-slot.bag-s12, .bag-slot.bag-s13, .bag-slot.bag-s14, .bag-slot.bag-s15,
+.bag-slot.bag-s16, .bag-slot.bag-s17, .bag-slot.bag-s18, .bag-slot.bag-s19, .bag-slot.bag-s20, .bag-slot.bag-s21 {
+  width: calc(58 * var(--u)); height: calc(58 * var(--u)); }
+.bag-s10, .bag-s16 { left: calc(12 * var(--u)); }
+.bag-s11, .bag-s17 { left: calc(75.6 * var(--u)); }
+.bag-s12, .bag-s18 { left: calc(139.2 * var(--u)); }
+.bag-s13, .bag-s19 { left: calc(202.8 * var(--u)); }
+.bag-s14, .bag-s20 { left: calc(266.4 * var(--u)); }
+.bag-s15, .bag-s21 { left: calc(330 * var(--u)); }
+.bag-info { left: calc(12 * var(--u)); right: calc(12 * var(--u)); top: calc(462 * var(--u));
+  height: calc(126 * var(--u)); border-top: 1px solid #444; padding-top: calc(7 * var(--u)); display: grid;
+  grid-template-columns: 1fr 1fr; gap: calc(12 * var(--u)); align-content: start; }
+.bag-info.one { grid-template-columns: 1fr; }
+.bag-column { min-width: 0; }
+.bag-column h3 { margin: 0; font-size: calc(15 * var(--u)); line-height: 1.2; }
+.bag-column h3 b { display: inline-block; margin-right: calc(5 * var(--u)); padding: 0 calc(4 * var(--u));
+  background: var(--rank); color: #fff; font-size: calc(12 * var(--u)); }
+.bag-column small { display: block; color: #a9a9a9; font-size: calc(12 * var(--u)); font-weight: 500; }
+.bag-column i { display: block; margin-top: calc(4 * var(--u)); font-style: normal; font-weight: 700; color: #fff; }
+.bag-column i.bag-ring { margin-top: calc(2 * var(--u)); }
+.bag-column i.bag-ring::before { color: var(--rank); margin-right: calc(4 * var(--u)); }
+.bag-column .bag-does { display: block; font-weight: 500; }
 .bag-does::first-letter { text-transform: uppercase; }
-.bag-e { color: #999; min-height: 14px; }
-#bag button { font: 600 12px/14px system-ui, sans-serif; background: #333; color: #eee; border: 1px solid #777;
-  border-radius: 3px; padding: 1px 6px; }
-.bag-n, .bag-t, .bag-k { margin-top: 3px; }
-.bag-k { font-weight: 400; color: #bbb; }
+.bag-keys { left: calc(12 * var(--u)); right: calc(12 * var(--u)); bottom: calc(8 * var(--u)); }
+
+/* By touch (web/touch.js). Nothing here shows until a finger touches. */
+.t-button, #t-stick, #t-after { display: none; }
+body.touch { touch-action: none; overscroll-behavior: none; user-select: none; -webkit-user-select: none; }
+body.touch .t-button { display: block; position: fixed; box-sizing: border-box; margin: 0; padding: 0 10px;
+  touch-action: none; -webkit-tap-highlight-color: transparent; border: 2px solid #eee; border-radius: 12px;
+  background: rgb(17 17 17 / 70%); color: #eee; font: 700 14px / 1.15 system-ui, sans-serif; }
+body.touch .t-button:active { background: #555; }
+body.touch .t-button[hidden], body.touch #t-after[hidden], body.touch #t-stick[hidden] { display: none; }
+/* The right thumb's three. */
+body.touch :is(#t-strike, #t-dash, #t-flare) { border-radius: 50%; padding: 0; }
+body.touch #t-strike { width: 84px; height: 84px; font-size: 16px;
+  right: calc(16px + env(safe-area-inset-right)); bottom: calc(20px + env(safe-area-inset-bottom)); }
+body.touch :is(#t-dash, #t-flare) { width: 60px; height: 60px; }
+body.touch #t-dash { right: calc(112px + env(safe-area-inset-right)); bottom: calc(20px + env(safe-area-inset-bottom)); }
+body.touch #t-flare { right: calc(28px + env(safe-area-inset-right)); bottom: calc(116px + env(safe-area-inset-bottom)); }
+body.touch #t-flare.waiting { opacity: 0.35; }
+body.touch #t-bag { width: 76px; height: 48px; padding: 0; font-size: 13px;
+  right: calc(8px + env(safe-area-inset-right)); top: calc(8px + env(safe-area-inset-top)); }
+/* Its width leaves life, at the top left, clear. */
+body.touch #t-take { height: 48px; max-width: min(180px, calc(100vw - 292px)); min-width: 48px; overflow: hidden;
+  font-size: 12px; right: calc(92px + env(safe-area-inset-right)); top: calc(8px + env(safe-area-inset-top)); }
+body.touch #t-after:not([hidden]) { display: flex; position: fixed; left: 0; right: 0; top: 260px; gap: 12px;
+  justify-content: center; pointer-events: none; }
+body.touch #t-after .t-button { position: static; height: 52px; padding: 0 18px; font-size: 16px; pointer-events: auto; }
+body.touch #t-skip { left: 50%; top: 196px; transform: translateX(-50%); height: 44px; min-width: 72px; }
+/* The stick appears under the left thumb: where it landed, and which way. */
+body.touch #t-stick:not([hidden]) { display: block; position: fixed; width: 112px; height: 112px; margin: -56px 0 0 -56px;
+  border: 2px solid rgb(238 238 238 / 45%); border-radius: 50%; pointer-events: none; }
+#t-stick i { position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px 0 0 -22px;
+  border-radius: 50%; background: rgb(238 238 238 / 55%); }
+/* The words stand under the top row, out of the thumbs' way; the find line
+   wraps within the picture, and after a dungeon stands under the two buttons. */
+body.touch #line { top: 72px; box-sizing: border-box; width: max-content; max-width: calc(100vw - 24px);
+  white-space: normal; text-align: center; }
+body.touch #summary { top: 72px; }
+body.touch #lesson { top: 140px; bottom: auto; }
+body.touch:has(#summary:not([hidden])) #line { top: 324px; }
+body.touch:has(#bag:not([hidden])) #line { max-width: 60vw; }
+/* The list of what he wears lies under the left thumb: the backpack shows it. */
+body.touch #finds { display: none; }
+body.touch:has(#summary:not([hidden])) :is(#lesson, #t-skip) { display: none; }
+/* With the backpack open the fight's buttons are put away; its sheet, below,
+   has its own. */
+body.touch:has(#bag:not([hidden])) :is(#t-strike, #t-dash, #t-flare, #t-take, #t-after, #t-skip, #t-stick) { display: none; }
+@media (orientation: portrait) {
+  body.touch:has(#bag:not([hidden])) :is(#line, #summary, #lesson, #names) { display: none; }
+}
+/* By touch nothing names a key. */
+body.touch #names b, body.touch .bag-keys { display: none; }
+/* On its side the first-run words stand at the very top, clear of him. */
+@media (orientation: landscape) {
+  body.touch #lesson { top: 8px; }
+  body.touch #t-skip { top: 60px; }
+  body.touch #line { top: 110px; max-width: calc(100vw - 360px); }
+}
+/* A phone on its side with the address bar showing: after a dungeon the words
+   and the buttons stand closer, so that the find line stays inside. */
+@media (orientation: landscape) and (max-height: 389px) {
+  body.touch #summary { top: 64px; font-size: 15px; line-height: 1.35; padding: 8px 20px; }
+  body.touch #t-after:not([hidden]) { top: 190px; }
+  body.touch:has(#summary:not([hidden])) #line { top: 254px; }
+}
+
+/* The backpack's sheet, on a small screen or by touch (web/words.js): the same
+   slots without words under them, two short lines and large buttons. At the
+   bottom upright, at the right on its side; Bob stands in what is left. All
+   of it is under `.sheet`, so that the full panel is as it was. */
+.bag-say, .bag-acts, .bag-shut { display: none; }
+body #bag.sheet { --u: 1px; left: 0; right: 0; top: auto; bottom: 0; transform: none; width: auto; height: auto;
+  touch-action: none; font: 600 14px / 1.3 system-ui, sans-serif; }
+body #bag.sheet:not([hidden]) { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 6px;
+  box-sizing: border-box; padding: 10px calc(10px + env(safe-area-inset-right))
+  calc(12px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left)); }
+#bag.sheet > * { position: static; }
+#bag.sheet > :is(.bag-top, .bag-stand, .bag-lab, .bag-count, .bag-info, .bag-keys), #bag.sheet .bag-drop {
+  display: none; }
+/* Five places across and two down, then six slots across and two down. */
+#bag.sheet > .bag-slot { position: relative; left: auto; top: auto; flex: 0 0 calc((100% - 30px) / 6);
+  width: auto; height: 52px; cursor: pointer; }
+#bag.sheet > .bag-slot.bag-worn { flex-basis: calc((100% - 24px) / 5); }
+#bag.sheet > .bag-s5 { order: 1; }
+#bag.sheet > .bag-s6 { order: 2; }
+#bag.sheet > .bag-s4 { order: 3; }
+#bag.sheet > .bag-s8 { order: 4; }
+#bag.sheet > .bag-s9 { order: 5; }
+#bag.sheet > .bag-s0 { order: 6; }
+#bag.sheet > .bag-s1 { order: 7; }
+#bag.sheet > .bag-s2 { order: 8; }
+#bag.sheet > .bag-s7 { order: 9; }
+#bag.sheet > .bag-s3 { order: 10; }
+#bag.sheet > .bag-slot:not(.bag-worn) { order: 20; }
+#bag.sheet > :is(.bag-s10, .bag-s11, .bag-s12, .bag-s13, .bag-s14, .bag-s15) { margin-top: 6px; }
+#bag.sheet > .bag-say { order: 30; display: block; flex: 0 0 100%; height: 114px; overflow: hidden; }
+.bag-head { margin: 0; font-size: 17px; line-height: 1.25; }
+.bag-head b { display: inline-block; margin-right: 7px; padding: 0 5px; background: var(--rank); color: #fff; }
+.bag-line { display: block; font-weight: 500; color: #dcdcdc; }
+.bag-line::first-letter { text-transform: uppercase; }
+.bag-unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#bag.sheet > .bag-acts { order: 40; display: grid; flex: 0 0 100%; grid-template-columns: 2fr 1fr; gap: 8px;
+  height: 48px; }
+#bag.sheet > .bag-acts.two { grid-template-columns: 1fr 1fr 48px; }
+#bag.sheet .bag-acts button, #bag.sheet > .bag-shut { margin: 0; padding: 0 6px; border: 1px solid #8a8a8a;
+  background: #333; color: #fff; font: 700 14px / 1.15 system-ui, sans-serif; cursor: pointer;
+  touch-action: none; -webkit-tap-highlight-color: transparent; }
+#bag.sheet .bag-acts :is(.bag-wear, .bag-off) { background: #e0e0e0; border-color: #e0e0e0; color: #0b0b0b; }
+#bag.sheet .bag-acts button:disabled { opacity: 0.35; cursor: default; }
+/* The closing mark, on the sheet's top edge. */
+#bag.sheet > .bag-shut { display: block; position: absolute; right: calc(8px + env(safe-area-inset-right)); top: -44px;
+  width: 44px; height: 44px; background: #0c0c0c; font-size: 20px; border: 0; }
+/* The one Backpack button gives way to it. */
+body.touch:has(#bag.sheet:not([hidden])) #t-bag { display: none; }
+@media (orientation: portrait) {
+  body:has(#bag.sheet:not([hidden])) :is(#line, #summary, #lesson, #names) { display: none; }
+}
+@media (orientation: landscape) {
+  body #bag.sheet { left: auto; top: 0; width: 52%; }
+  body #bag.sheet:not([hidden]) { padding-top: 6px; padding-bottom: calc(6px + env(safe-area-inset-bottom));
+    padding-left: 8px; padding-right: calc(8px + env(safe-area-inset-right)); }
+  #bag.sheet > .bag-slot { height: 44px; --pearl-corner: 7px; }
+  /* The closing mark stands inside, at the end of the places' two lines. */
+  #bag.sheet > :is(.bag-s9, .bag-s3) { margin-right: 50px; }
+  #bag.sheet > .bag-slot.bag-worn { flex-basis: calc((100% - 74px) / 5); }
+  #bag.sheet > .bag-shut { top: 6px; }
+  #bag.sheet > .bag-say { height: clamp(62px, calc(100dvh - 268px), 114px); font-size: 13px; line-height: 1.2; }
+  .bag-head { font-size: 15px; }
+  /* The two buttons say "Off": the question is only read out. */
+  .bag-asks { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #bag.sheet > .bag-acts { height: 44px; }
+  body:has(#bag.sheet:not([hidden])) :is(#line, #summary, #lesson) { left: 24%; }
+  body.touch:has(#bag.sheet:not([hidden])) #line { max-width: 44vw; }
+}
+/* Lower still, the lines stand closer, so that Wear and Drop stay inside. */
+@media (orientation: landscape) and (max-height: 329px) {
+  body #bag.sheet:not([hidden]) { row-gap: 3px; padding-top: 3px; padding-bottom: calc(3px + env(safe-area-inset-bottom)); }
+  #bag.sheet > :is(.bag-s10, .bag-s11, .bag-s12, .bag-s13, .bag-s14, .bag-s15) { margin-top: 3px; }
+  #bag.sheet > .bag-shut { top: 3px; }
+  #bag.sheet > .bag-say { height: calc(100dvh - 244px); }
+}

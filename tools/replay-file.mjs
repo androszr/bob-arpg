@@ -31,15 +31,26 @@ function parsed(text) {
   return file;
 }
 
+const MOST_LISTED = 12;
+const whole = (n) => n === undefined || Number.isInteger(n);
+const findList = (list) => Array.isArray(list) && list.length <= MOST_LISTED
+  && list.every((f) => f !== null && typeof f === 'object' && whole(f.at) && Number.isInteger(f.no) && whole(f.roll));
+
 // One recording, with every optional key filled in. Keys it does not know stay.
 export function readRecording(text) {
   const file = parsed(text);
   known(file.format);
-  const got = { name: '', content: FIRST_CONTENT, heap: false, dungeon: 0, inputs: [], expect: [], ...file };
+  const got = {
+    name: '', content: FIRST_CONTENT, heap: false, dungeon: 0, worn: [], carried: [], inputs: [], expect: [], ...file,
+  };
   got.seed = u64(got.seed, 'seed');
   // The dungeon's number; 0, or left out, is no dungeon.
   for (const key of ['ticks', 'bodies', 'dungeon']) {
     if (!isU32(got[key])) throw new Error(`${key} is not a whole number`);
+  }
+  // The finds the run starts with; what a find may be is the rules' to say.
+  for (const key of ['worn', 'carried']) {
+    if (!findList(got[key])) throw new Error(`${key} is not a list of finds`);
   }
   if (!Array.isArray(got.inputs)) throw new Error('inputs is not a list');
   if (!Array.isArray(got.expect)) throw new Error('expect is not a list');

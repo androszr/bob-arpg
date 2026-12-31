@@ -122,6 +122,11 @@ pub struct World {
     pub loot: Loot
     /// The walls and lamps; `number` 0 for none.
     pub dungeon: Dungeon
+    /// Champions (champions.blood): off unless champions_on, with their own
+    /// stream and the marks waiting to burst, in the order they were laid.
+    pub champions: bool
+    pub rng_champions: std.rand.Rng
+    pub bursts: Vec<Burst>
 }
 
 /// `count` bodies placed by the seeded generator all over the arena. The goal
@@ -159,7 +164,7 @@ priv fn place(seed: u64, count: u32, heap: bool) -> World {
         players: [], posts: [], tune: Tune.start(), enemies: [], events: [], seed: seed, waves: false,
         rng_packs: stream(seed, 1), rng_fight: stream(seed, 2), next_id: 1, next_pack: 0, pack_no: 0,
         uses: 0, start_x: ARENA / 2, start_y: ARENA / 2, grid: Grid.new(), most_near: 0, loot: Loot.new(seed),
-        dungeon: Dungeon.none(),
+        dungeon: Dungeon.none(), champions: false, rng_champions: stream(seed, 4), bursts: [],
     }
 }
 
@@ -179,12 +184,45 @@ pub fn start_arena(seed: u64) -> World {
     world
 }
 
-/// The arena with finds: the game as it is played.
+/// The arena with finds and champions: the game as it is played.
 pub fn start_loot(seed: u64) -> World {
     let world = start_arena(seed)
     loot_on(mut world)
     gear_on(mut world, GEAR_WORN)
     bag_on(mut world)
+    champions_on(mut world)
+    world
+}
+
+// How long the bugs of the check's scene stand still.
+priv const SHOWN_STILL: u32 = 600
+
+/// For tools/check-champions.mjs: the quiet arena with twelve awake bugs that
+/// stand for ten seconds, each a pack of its own: a beetle and an ant north of
+/// Bob and a wasp south, each common, hard shell, quick and bursting from west
+/// to east. Never a run that is recorded for a check of the rules.
+pub fn start_champions(seed: u64) -> World {
+    let world = start_quiet(seed)
+    loot_on(mut world)
+    gear_on(mut world, GEAR_WORN)
+    bag_on(mut world)
+    champions_on(mut world)
+    let hero = world.players[0]
+    let kinds: [u32; 3] = [BEETLE, ANT, WASP]
+    let souths: [i32; 3] = [-6 * UNIT, -3 * UNIT, 7 * UNIT / 2]
+    let easts: [i32; 4] = [-9 * UNIT / 2, -3 * UNIT / 2, 3 * UNIT / 2, 9 * UNIT / 2]
+    for row in 0..3u64 {
+        for col in 0..4u32 {
+            let _ = add_enemy(mut world, kinds[row], hero.x + easts[col.to_u64()], hero.y + souths[row])
+            let i = world.enemies.len() - 1
+            world.pack_no += 1
+            world.enemies[i].pack = world.pack_no
+            make_champion(mut world.enemies[i], col)
+            world.enemies[i].stagger = SHOWN_STILL
+            world.enemies[i].rest = SHOWN_STILL
+            world.enemies[i].charge_rest = SHOWN_STILL
+        }
+    }
     world
 }
 
@@ -538,9 +576,26 @@ pub fn fingerprint(world: World) -> u64 {
     }
     if world.players.is_empty() { return h }
     let fight = fingerprint_players(h, world)
-    let found = if world.loot.on { fingerprint_loot(fight, world.loot) } else { fight }
+    let led = if world.champions { fingerprint_champions(fight, world) } else { fight }
+    let found = if world.loot.on { fingerprint_loot(led, world.loot) } else { led }
     if world.dungeon.number == 0 { return found }
     fingerprint_dungeon(found, world.dungeon)
+}
+
+// Only with champions on, so that a run without them keeps its old numbers.
+priv fn fingerprint_champions(from: u64, world: World) -> u64 {
+    let h = mix(from, world.rng_champions.state)
+    for e in world.enemies {
+        h = mix(h, e.champion.to_u64())
+    }
+    h = mix(h, world.bursts.len())
+    for b in world.bursts {
+        h = mix(h, b.id.to_u64())
+        h = mix_i32(h, b.x)
+        h = mix_i32(h, b.y)
+        h = mix(h, b.at.to_u64())
+    }
+    h
 }
 
 // Only with loot on, so that a run without it keeps its old numbers.
@@ -605,7 +660,9 @@ priv fn fingerprint_loot(from: u64, loot: Loot) -> u64 {
     if loot.gear == 0 { return kept }
     let set = mix(kept, loot.gear.to_u64())
     if loot.gear < GEAR_FELT { return set }
-    mix(set, loot.blade.to_u64())
+    let felt = mix(set, loot.blade.to_u64())
+    if loot.gear < GEAR_TEN { return felt }
+    mix(mix(felt, loot.blows.to_u64()), loot.calm_wait.to_u64())
 }
 
 priv fn mix_flag(h: u64, v: bool) -> u64 {

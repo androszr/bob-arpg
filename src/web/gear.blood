@@ -12,10 +12,13 @@ pub struct Outfit {
     pub gloves: u32
     pub shoes: u32
     pub charm: u32
+    pub helmet: u32
+    pub necklace: u32
+    pub belt: u32
 }
 
 pub fn Outfit.bare() -> Outfit {
-    Outfit { sword: 0, armor: 0, gloves: 0, shoes: 0, charm: 0 }
+    Outfit { sword: 0, armor: 0, gloves: 0, shoes: 0, charm: 0, helmet: 0, necklace: 0, belt: 0 }
 }
 
 /// The outfit of what is worn, whatever set of places it was worn in.
@@ -24,6 +27,8 @@ pub fn Outfit.of(worn: [rules.Worn]) -> Outfit {
     for w in worn {
         if w.no == 0 { continue }
         let place = rules.gear_place(w.no)
+        // A ring is under one of his pixels: it shows in its slot alone.
+        if place >= rules.RING { continue }
         if place == rules.SWORD {
             out.sword = w.no
         } else if place == rules.ARMOR {
@@ -32,6 +37,12 @@ pub fn Outfit.of(worn: [rules.Worn]) -> Outfit {
             out.gloves = w.no
         } else if place == rules.SHOES {
             out.shoes = w.no
+        } else if place == rules.HELMET {
+            out.helmet = w.no
+        } else if place == rules.NECKLACE {
+            out.necklace = w.no
+        } else if place == rules.BELT {
+            out.belt = w.no
         } else {
             out.charm = w.no
         }
@@ -124,6 +135,92 @@ pub fn sword_cells(sword: u32, back: bool) -> Vec<Cell> {
     out.push(Cell { row: 10, col: 2, colour: OUTLINE })
     out.push(Cell { row: 10, col: 3, colour: OUTLINE })
     out
+}
+
+// --- charms, necklaces and rings ----------------------------------------------
+
+/// The drawing of a charm, necklace or ring for the panel, eleven by eleven in
+/// the swords' letters; nothing for any other find. On Bob a charm stays the
+/// framed stone it is, and a ring does not show.
+pub fn small_rows(no: u32) -> Vec<str> {
+    if no == rules.ECHO_THROAT {
+        return [
+            "..KKKKKKK..", ".KRRRRRRRK.", "KRRRRRPRRRK", "KRPRRPRRPRK",
+            "KRRPRPRPRRK", "KRRPRPRPRRK", "KRRPRPRPRRK", "KRPRRPRRPRK",
+            "KRRRRRPRRRK", ".KRRRRRRRK.", "..KKKKKKK..",
+        ]
+    }
+    if no == rules.UNDERTOW {
+        return [
+            "..KKKKKKK..", ".KRRRRRRRK.", "KRRPPPPRRRK", "KRPRRRRPRRK",
+            "KRPRPPRRPRK", "KRPRPRPRPRK", "KRPRRRPRPRK", "KRRPPPRRPRK",
+            "KRRRRRRPRRK", ".KRRRRPRRK.", "..KKKKKKK..",
+        ]
+    }
+    if no == rules.DEEP_BREATH {
+        return [
+            "..KKKKKKK..", ".KRRRRRRRK.", "KRRRRPRRRRK", "KRRRPPPRRRK",
+            "KRRPRPRPRRK", "KRRRRPRRRRK", "KRRRRPRRRRK", "KRRRRPRRRRK",
+            "KRPPPPPPPRK", ".KRRRRRRRK.", "..KKKKKKK..",
+        ]
+    }
+    if no == rules.HIGH_WATER {
+        return [
+            "..KKKKKKK..", ".KRRRRRRRK.", "KRRRRRRRRRK", "KRPPRRRPPRK",
+            "KPRRPRPRRPK", "KRRRRPRRRRK", "KRPPRRRPPRK", "KPRRPRPRRPK",
+            "KPPPPPPPPPK", ".KPPPPPPPK.", "..KKKKKKK..",
+        ]
+    }
+    if no == rules.FLY_STRING {
+        return [
+            "..K.....K..", ".KLK...KLK.", ".KLK...KLK.", ".KK.....KK.",
+            "KLK.....KLK", ".KK.....KK.", ".KLK...KLK.", "..KLKKKLK..",
+            "...KKRKK...", "....KRK....", ".....K.....",
+        ]
+    }
+    if no == rules.RAIN_BEADS {
+        return [
+            "..K.....K..", ".KRK...KRK.", ".KRK...KRK.", "..K.....K..",
+            ".KPK...KPK.", ".KPK...KPK.", "..KKK.KKK..", "..KRKKKRK..",
+            "..KRKPKRK..", "...KKPKK...", "....KKK....",
+        ]
+    }
+    if no == rules.STILL_POND {
+        return [
+            ".K.......K.", ".KD.....DK.", "..KD...DK..", "..KDK.KDK..",
+            "...KKKKK...", "..KRRRRRK..", ".KRRPPPRRK.", ".KRPRRRPRK.",
+            ".KRRPPPRRK.", "..KRRRRRK..", "...KKKKK...",
+        ]
+    }
+    if no == rules.GRIT_RING {
+        return [
+            "....KKK....", "...KDRDK...", "...KRDRK...", "..KKKKKKK..",
+            ".KLLKKKLLK.", ".KLK...KLK.", ".KLK...KLK.", ".KLK...KLK.",
+            ".KLLKKKLLK.", "..KLLLLLK..", "...KKKKK...",
+        ]
+    }
+    if no == rules.DEW_RING {
+        return [
+            ".....K.....", "....KRK....", "...KRPRK...", "..KKRRRKK..",
+            ".KPPKKKPPK.", ".KPK...KPK.", ".KPK...KPK.", ".KPK...KPK.",
+            ".KPPKKKPPK.", "..KPPPPPK..", "...KKKKK...",
+        ]
+    }
+    if no == rules.SPARK_RING {
+        return [
+            "..K..K..K..", ".KRKKRKKRK.", "..KRRPRRK..", "..KKRRRKK..",
+            ".KLLKKKLLK.", ".KLK...KLK.", ".KLK...KLK.", ".KLK...KLK.",
+            ".KLLKKKLLK.", "..KLLLLLK..", "...KKKKK...",
+        ]
+    }
+    if no == rules.SPLINTER_RING {
+        return [
+            ".K.......K.", "KRK..K..KRK", ".KRKKRKKRK.", "..KRRPRRK..",
+            ".KDDKKKDDK.", ".KDK...KDK.", ".KDK...KDK.", ".KDK...KDK.",
+            ".KDDKKKDDK.", "..KDDDDDK..", "...KKKKK...",
+        ]
+    }
+    []
 }
 
 /// How far the sword in his hand reaches from his grip, in metres: its tip stays

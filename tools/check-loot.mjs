@@ -43,10 +43,14 @@ function report(name, ok, detail) {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${detail}`);
 }
 
-const rankOf = (no) => ([1, 2, 4, 6, 14, 17].includes(no) ? 2 : [3, 5, 8, 12, 13, 16].includes(no) ? 1 : 0);
-// Sword, Armor, Gloves, Shoes, Charm.
-const PLACES = [[2, 3, 7, 8], [10, 13, 14], [15, 16, 17], [1, 5, 9]];
-const placeOf = (no) => { const at = PLACES.findIndex((p) => p.includes(no)); return at < 0 ? 4 : at; };
+const rankOf = (no) => ([1, 2, 4, 6, 14, 17, 20, 23, 26, 30].includes(no) ? 2
+  : [3, 5, 8, 12, 13, 16, 19, 22, 25, 29].includes(no) ? 1 : 0);
+// Sword, Armor, Gloves, Shoes, Charm (the rest), Helmet, Necklace, Belt and the
+// first ring place; the second ring place is the one after it.
+const PLACES = [[2, 3, 7, 8], [10, 13, 14], [15, 16, 17], [1, 5, 9], [4, 6, 11, 12], [18, 19, 20], [21, 22, 23],
+  [24, 25, 26], [27, 28, 29, 30]];
+const RING = 8;
+const placeOf = (no) => PLACES.findIndex((p) => p.includes(no));
 
 // The read-out of src/web/scene.blood; the finds follow what the feel shows.
 function decode(a) {
@@ -121,7 +125,13 @@ async function game(chrome, base, query) {
 }
 
 // Whether the tongue would take it on the way past.
-const wanted = (at, f) => !at.worn[placeOf(f.no)] || rankOf(f.no) > rankOf(at.worn[placeOf(f.no)]);
+const wanted = (at, f) => {
+  const place = placeOf(f.no);
+  const better = (no) => !no || rankOf(f.no) > rankOf(no);
+  if (place !== RING) return better(at.worn[place]);
+  const rings = at.worn.slice(RING, RING + 2);
+  return rings.includes(f.no) ? false : rings.some(better);
+};
 
 // A moment of fighting with real presses: a flare in a press of bugs, and a
 // click on the nearest, which Bob then sweeps.
@@ -156,7 +166,7 @@ async function takeOne(page) {
     } else {
       at = await fight(page, at);
     }
-    // With five places the tongue also takes one in the thick of a fight. A take
+    // With ten places the tongue also takes one in the thick of a fight. A take
     // whose line another line has already covered is not the one looked for.
     const gained = at.worn.some((no, i) => no && no !== now.worn[i]);
     const said = gained && await page.words();
@@ -258,7 +268,7 @@ async function events(base) {
       if (method === 'Network.webSocketCreated') asked.push(params.url);
     });
     await chrome.send('Network.enable');
-    const page = await game(chrome, base, '?arena=1');
+    const page = await game(chrome, base, '?arena=1&seed=1');
     await takeOne(page);
     await chrome.goto(`${base}counts.html`);
     const stored = JSON.parse(await chrome.run("localStorage.getItem('arpg-blood.counts') ?? '{}'"));
@@ -400,16 +410,26 @@ async function changes(chrome, base) {
 
 // A real dungeon run with every way of asking, kept as a recording.
 async function record(chrome, base) {
-  const page = await game(chrome, base, `?dungeon=1&seed=3&tutorial=0`);
-  let at = await page.draw(30);
   // One that lies where a place is already filled, out of the tongue's way.
   const spare = (now) => now.ground.filter((f) => now.worn[placeOf(f.no)])
     .sort((a, b) => far(now, a) - far(now, b))[0];
-  for (let tries = 0; tries < 2500 && !spare(at); tries += 1) at = await fight(page, at);
+  // With ten places a dungeon can be cleared before any find drops for a filled
+  // one. Which dungeon does so turns on the tick Chrome happens to have reached
+  // when the script takes over, so the next seed's dungeon is played then.
+  let page;
+  let at;
+  const tried = [];
+  for (let seed = 3; seed < 11 && !(at && spare(at)); seed += 1) {
+    page = await game(chrome, base, `?dungeon=1&seed=${seed}&tutorial=0`);
+    at = await page.draw(30);
+    for (let tries = 0; tries < 2500 && at.enemies.length && !spare(at); tries += 1) at = await fight(page, at);
+    tried.push(`seed ${seed}: ${at.tick} ticks, ${at.kills} kills`);
+  }
   if (!spare(at)) {
-    report('the dungeon run', false, `no spare find after ${at.tick} ticks, ${at.kills} kills`);
+    report('the dungeon run', false, `no spare find (${tried.join('; ')})`);
     return;
   }
+  if (tried.length > 1) console.log(`spare find on ${tried.at(-1)}, after ${tried.length - 1} dungeon(s) without one`);
   // What a press or E is for: within reach the find E would take, farther off
   // the nearest, and always one whose place is filled.
   const goal = (high) => (high < 6 ? at.ground.find((f) => f.serial === at.near && at.worn[placeOf(f.no)]) : undefined)

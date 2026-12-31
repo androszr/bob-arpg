@@ -54,6 +54,7 @@ no such code for our functions.
 | `web/words.js` | shows the words Blood sends over the picture; which words, and when, is Blood's choice |
 | `web/analytics.js` | the counter, kept in the browser's storage |
 | `web/counts.js` | fills the totals page |
+| `web/touch.js` | hears the fingers: the stick and the buttons, turned into inputs; nothing about the game |
 | `web/settings.js` | keeps the one setting, whether the first-run words were seen, in the browser's storage |
 
 `web/index.html`, `web/counts.html` and their style sheets are the two pages.

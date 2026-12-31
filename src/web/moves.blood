@@ -29,7 +29,6 @@ pub const SWEEP_SHOWN: u32 = 13
 pub const FLARE_SHOWN: u32 = 21
 
 const BLADE_MESH: u32 = 64
-const BLADE_EDGE_MESH: u32 = 65
 const STREAK_MESH: u32 = 66
 const BLADE_PLACES: u32 = 67
 
@@ -534,21 +533,7 @@ priv fn stretch(sword: u32, i: u64, rows: u64) -> (f32, f32) {
     (low, low + each)
 }
 
-// The cells across of one row: how far each reaches, in y.
-priv fn across(sword: u32, line: str) -> (f32, f32) {
-    let low: f32 = 100.0
-    let high: f32 = -100.0
-    for j in 0..4u64 {
-        if line.byte(j) == '.' { continue }
-        let y = (j.to_f32() - middle_of(sword)) * cell_wide(sword)
-        low = std.f32.min(low, y - cell_wide(sword) / 2.0)
-        high = std.f32.max(high, y + cell_wide(sword) / 2.0)
-    }
-    (low, high)
-}
-
-// The shader's materials of Bob (bob.blood): green, the sword's paper, ink.
-priv const SWORD_GREEN: f32 = 0.0
+// The shader's materials of Bob (bob.blood): the sword's paper and ink.
 priv const SWORD_STEEL: f32 = 5.0
 priv const SWORD_EDGE_INK: f32 = 6.0
 
@@ -595,36 +580,6 @@ pub fn bob_blade(sword: u32) -> Mesh {
     m
 }
 
-/// Green strips along all four sides of the blade, so that they show from any
-/// slope.
-pub fn blade_edge(sword: u32) -> Mesh {
-    let m = Mesh.empty()
-    let green = KIND_BOB + SWORD_GREEN
-    let tip = blade_long(sword)
-    let long = tip + 0.04
-    if sword == 0 {
-        slab(mut m, 0.18, 0.16, -0.015, long, 0.19, 0.015, green)
-        slab(mut m, 0.18, -0.19, -0.015, long, -0.16, 0.015, green)
-        slab(mut m, 0.18, -0.015, 0.09, long, 0.015, 0.12, green)
-        slab(mut m, 0.18, -0.015, -0.12, long, 0.015, -0.09, green)
-        slab(mut m, tip, -0.19, -0.015, long, 0.19, 0.015, green)
-        return m
-    }
-    // Round the outside of each row, so that the edge follows the blade's shape.
-    let rows = sword_rows(sword)
-    for i in 0..rows.len() - 1 {
-        let (x0, x1) = stretch(sword, i, rows.len())
-        let (y0, y1) = across(sword, rows[i])
-        slab(mut m, x0, y1 + 0.04, -0.015, x1, y1 + 0.07, 0.015, green)
-        slab(mut m, x0, y0 - 0.07, -0.015, x1, y0 - 0.04, 0.015, green)
-    }
-    slab(mut m, 0.18, -0.015, 0.09, long, 0.015, 0.12, green)
-    slab(mut m, 0.18, -0.015, -0.12, long, 0.015, -0.09, green)
-    let (low, high) = across(sword, rows[0])
-    slab(mut m, tip, low - 0.07, -0.015, long, high + 0.07, 0.015, green)
-    m
-}
-
 /// A thin line of ink where the outer part of the blade just was.
 pub fn bob_streak(sword: u32) -> Mesh {
     let m = Mesh.empty()
@@ -636,12 +591,11 @@ pub fn bob_streak(sword: u32) -> Mesh {
 @derive(Copy)
 pub struct MoveCorners {
     pub blade: u32
-    pub edge: u32
     pub streak: u32
 }
 
 pub fn MoveCorners.none() -> MoveCorners {
-    MoveCorners { blade: 0, edge: 0, streak: 0 }
+    MoveCorners { blade: 0, streak: 0 }
 }
 
 priv fn send_blade(mut k: web.GpuBuf, id: u32, m: Mesh) -> u32 {
@@ -655,7 +609,6 @@ priv fn send_blade(mut k: web.GpuBuf, id: u32, m: Mesh) -> u32 {
 pub fn dress_blade(mut k: web.GpuBuf, sword: u32) -> MoveCorners {
     MoveCorners {
         blade: send_blade(mut k, BLADE_MESH, bob_blade(sword)),
-        edge: send_blade(mut k, BLADE_EDGE_MESH, blade_edge(sword)),
         streak: send_blade(mut k, STREAK_MESH, bob_streak(sword)),
     }
 }
@@ -687,9 +640,4 @@ pub fn draw_blade(mut k: web.GpuBuf, shown: Shown, corners: MoveCorners, white: 
     for streak in shown.streaks {
         if streak.held { draw_at(mut k, STREAK_MESH, corners.streak, streak, false) }
     }
-}
-
-/// Its green edge, for the pass over everything.
-pub fn draw_blade_edge(mut k: web.GpuBuf, shown: Shown, corners: MoveCorners) {
-    draw_at(mut k, BLADE_EDGE_MESH, corners.edge, shown.blade, false)
 }

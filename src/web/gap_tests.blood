@@ -58,3 +58,10 @@ test "a fact is a part of its own: a code and a whole number" {
     let want: [u8; 13] = [2, 8,0,0,0, 1,0,0,0, 44,1,0,0]
     assert same(f.out.view_of(), want)
 }
+
+test "level: a shadow target's order is its id and its width" {
+    let g = Gap.new()
+    g.shadow_target(7, 2048)
+    let want: [u8; 9] = [8, 7,0,0,0, 0,8,0,0]
+    assert same(g.bytes.view_of(), want)
+}

@@ -313,7 +313,13 @@ test "the read-out counts the enemies on the picture, and the checks can leave t
     // backpack's four and what is carried. And whether his eyes are shut, the
     // movement's three, and last the dungeon's seven, all 0 in the arena.
     let finds = 1 + s.world.loot.worn.len() + 4 + 4 * s.world.loot.ground.len() + 4 + s.world.loot.bag.len()
-    assert numbers.len() == 43 + 5 * s.world.enemies.len() + 12 + finds + 1 + 1 + 7 + 3 + 7
+    // The champions, each one's number and what it does, and the marks.
+    let led: u64 = 0
+    for e in s.world.enemies {
+        if e.champion != 0 { led += 1 }
+    }
+    let champions = 2 + 2 * led + 3 * s.world.bursts.len()
+    assert numbers.len() == 43 + 5 * s.world.enemies.len() + 12 + finds + 1 + champions + 1 + 7 + 3 + 7
     s.input(INPUT_SHOW, 1.0, 0.0)
     paint(mut s, 200.0 * 17.0)
     assert s.show == 1
@@ -371,11 +377,9 @@ priv fn highest_past(m: Mesh, past: f32) -> f32 {
     top
 }
 
-test "the sword's outline is its own, drawn only when the sword is" {
+test "the shape behind a dash holds no sword" {
     // Past his arm's end only the sword is high up.
     assert highest_past(bob_outline(false, Outfit.bare()), 1.05) <= 0.96
-    assert highest_past(sword_outline(false, Outfit.bare()), 1.05) > 1.8
-    assert highest_past(sword_outline(true, Outfit.bare()), 0.0) > 1.8
 }
 
 test "a beetle that warns lowers its horn" {
@@ -466,7 +470,8 @@ priv fn splashed(enemies: [rules.Enemy], x: f32, z: f32) -> u64 {
     let pose = Pose {
         x: -15.0, z: -15.0, height: 0.0, tall: 1.0, back: false, turn: 0.0, way_x: 0.0, way_z: 1.0, hopping: false,
     }
-    splash_places(f, pose, enemies, 1.0).len() / 6
+    let none: Vec<rules.Burst> = []
+    splash_places(f, pose, enemies, none.view_of(), 1.0).len() / 6
 }
 
 test "no point of a splash reaches Bob's pale ring" {
@@ -511,4 +516,22 @@ test "a killing blow flashes the falling body, half as long when calm" {
         f.age(0.05)
         assert foe_places(none.view_of(), f.bodies.view_of(), f, rules.ANT, 1.0, 0.0, false)[4] > 0.0
     }
+}
+
+test "effects: with the backpack open no number shows and no flash is drawn" {
+    let s = playing()
+    paint(mut s, 0.0)
+    let events: [rules.Event; 2] = [
+        rules.Event.of(rules.HIT, 1, rules.ARENA / 2 + 2 * rules.UNIT, rules.ARENA / 2, 10, 1),
+        rules.Event.of(rules.FLARED, 0, rules.ARENA / 2, rules.ARENA / 2, 6000, 0),
+    ]
+    s.feel.hear(events, Stance { x: 0.0, z: 0.0, dashing: false, landed: false })
+    paint(mut s, 17.0)
+    assert s.said_hits != "" && s.flash_shows()
+    s.bag.open = true
+    paint(mut s, 34.0)
+    assert s.said_hits == "" && !s.flash_shows()
+    s.bag.open = false
+    paint(mut s, 51.0)
+    assert s.said_hits != ""
 }

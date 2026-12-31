@@ -15,7 +15,7 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 // What a player needs.
 export const PUBLIC = [
   'index.html', 'page.css', 'main.js', 'gap.js', 'facts.js', 'analytics.js', 'sound.js', 'words.js',
-  'settings.js', 'blood-gpu.js', 'blood-web.LICENSE', 'game.wasm',
+  'settings.js', 'touch.js', 'blood-gpu.js', 'blood-web.LICENSE', 'game.wasm',
 ];
 // The totals page: nothing links to it, and its counts are this Mac's own.
 export const LEFT_OUT = ['counts.html', 'counts.css', 'counts.js'];
@@ -61,7 +61,7 @@ export function lay(root = ROOT) {
 }
 
 // The game's addresses on the front page: where its "Play online" badge leads.
-// The page holds other games' addresses too, so only the badge counts.
+// Only the badge counts, whatever other addresses the page holds.
 export function gameAddresses(readme) {
   const badge = /\[!\[Play online in your browser\]\([^)\s]*\)\]\((https:\/\/[a-z0-9-]+\.vercel\.app)\/?\)/g;
   return [...new Set([...readme.matchAll(badge)].map(([, at]) => at))];

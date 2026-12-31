@@ -1,0 +1,41 @@
+namespace game
+
+// Which fights with a champion ended, for the event `champion_fought`
+// (analytics/events.md). It reads a tick's events and writes nothing back into
+// the rules.
+
+// What Bob was felled by, or 0: a burst that cost him life in the same tick is a
+// bursting one's, and else the nearest awake champion within 5 m.
+priv fn felled_by(events: [rules.Event], enemies: [rules.Enemy], x: i32, y: i32) -> u32 {
+    for e in events {
+        if e.kind == rules.BURST && e.a == 1 { return rules.BURSTING }
+    }
+    let best: i64 = NEAR_A_FALL.to_i64() * NEAR_A_FALL.to_i64() + 1
+    let found: u32 = 0
+    for e in enemies {
+        if e.champion == 0 || !e.awake { continue }
+        let dx = (e.x - x).to_i64()
+        let dy = (e.y - y).to_i64()
+        let far = dx * dx + dy * dy
+        if far < best {
+            best = far
+            found = e.champion
+        }
+    }
+    found
+}
+
+/// Takes one tick: `enemies` are those still standing after it. A fact's number
+/// is the champion's kind from 0, twice over, and 1 more when Bob fell to it.
+pub fn champion_facts(events: [rules.Event], enemies: [rules.Enemy], mut found: Vec<Told>) {
+    for e in events {
+        if e.kind == rules.CHAMPION_FELL {
+            let change = rules.clamp_i32(e.a.to_i64(), 1, 3).to_u32()
+            found.push(Told { code: FACT_CHAMPION, value: (change - 1) * 2 })
+        }
+        if e.kind == rules.FELL {
+            let change = felled_by(events, enemies, e.x, e.y)
+            if change != 0 { found.push(Told { code: FACT_CHAMPION, value: (change - 1) * 2 + 1 }) }
+        }
+    }
+}

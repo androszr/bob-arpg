@@ -29,7 +29,12 @@ test "each sound is heard and has its length" {
             assert made.len() == (sound_seconds(kind) * SOUND_RATE.to_f32()).to_u64()
             let loudest: f32 = 0.0
             for x in made { loudest = std.f32.max(loudest, std.f32.abs(x)) }
-            assert loudest > 0.2
+            // The background lies well under everything else.
+            if kind == SOUND_HUM || kind == SOUND_DRIP {
+                assert loudest > 0.01 && loudest < 0.1
+            } else {
+                assert loudest > 0.2
+            }
         }
         assert sound_samples(kind, sound_variants(kind)).is_empty()
     }
@@ -41,7 +46,12 @@ test "each sound starts and ends at zero" {
     for kind in 0..SOUNDS {
         let made = sound_samples(kind, 0)
         assert made[0] == 0.0
-        assert made[made.len() - 1] == 0.0
+        // The hum is looped: its end stops one step short of its beginning.
+        if kind == SOUND_HUM {
+            assert std.f32.abs(made[made.len() - 1]) < 0.005
+        } else {
+            assert made[made.len() - 1] == 0.0
+        }
     }
 }
 
@@ -140,4 +150,113 @@ test "sound off, or before the first click, starts none" {
     assert v.toggle()
     v.hear(events, false)
     assert v.pick(0.016).len() == 1
+}
+
+priv fn warnings(count: u32) -> Vec<rules.Event> {
+    let events: Vec<rules.Event> = []
+    for i in 0..count { events.push(event(rules.WARNED, i + 1, 0, 0)) }
+    events
+}
+
+priv fn loudest_of(kind: u32) -> f32 {
+    let loudest: f32 = 0.0
+    for x in sound_samples(kind, 0) { loudest = std.f32.max(loudest, std.f32.abs(x)) }
+    loudest
+}
+
+// How many drips start in `pictures` pictures a tenth of a second apart, and the
+// picture of each.
+priv fn drips(mut v: Voices, pictures: u32) -> Vec<u32> {
+    let at: Vec<u32> = []
+    for i in 0..pictures {
+        let starts = v.pick(0.1)
+        if of_kind(starts.view_of(), SOUND_DRIP) > 0 { at.push(i + 1) }
+    }
+    at
+}
+
+test "effects: ten warnings give three clicks, and no more within half a second" {
+    let v = listening()
+    let events = warnings(10)
+    v.hear(events.view_of(), false)
+    assert of_kind(v.pick(0.016).view_of(), SOUND_WARN) == 3
+    v.hear(events.view_of(), false)
+    assert v.pick(0.2).is_empty()
+    v.hear(events.view_of(), false)
+    assert v.pick(0.29).is_empty()
+    v.hear(events.view_of(), false)
+    assert of_kind(v.pick(0.02).view_of(), SOUND_WARN) == 3
+}
+
+test "effects: a click starts while the enemies hold all their voices" {
+    let v = listening()
+    for _ in 0..MAX_ENEMY_VOICES { v.playing.push(Voice { kind: SOUND_HIT, ends: 100.0 }) }
+    let events = warnings(1)
+    v.hear(events.view_of(), false)
+    assert of_kind(v.pick(0.016).view_of(), SOUND_WARN) == 1
+}
+
+test "effects: a long list of hits pushes out no later sound of the same picture" {
+    let v = listening()
+    let hits: Vec<rules.Event> = []
+    for i in 0..100u32 { hits.push(event(rules.HIT, i + 1, 10, 0)) }
+    v.hear(hits.view_of(), false)
+    let next: [rules.Event; 3] = [
+        event(rules.SWEPT, 0, 1024, 0), event(rules.WARNED, 1, 0, 0), event(rules.FLARED, 0, 6000, 0),
+    ]
+    v.hear(next, false)
+    let starts = v.pick(0.016)
+    assert of_kind(starts.view_of(), SOUND_SWEEP) == 1
+    assert of_kind(starts.view_of(), SOUND_WARN) == 1
+    assert of_kind(starts.view_of(), SOUND_FLARE) == 1
+    // Bob's own first, then the warning, then the enemies.
+    assert starts[0].kind == SOUND_SWEEP && starts[1].kind == SOUND_FLARE && starts[2].kind == SOUND_WARN
+}
+
+test "effects: the end of the hum meets its beginning" {
+    let made = sound_samples(SOUND_HUM, 0)
+    assert made.len() == (4.0f32 * SOUND_RATE.to_f32()).to_u64()
+    let most: f32 = 0.0
+    for i in 1..made.len() { most = std.f32.max(most, std.f32.abs(made[i] - made[i - 1])) }
+    assert std.f32.abs(made[0] - made[made.len() - 1]) <= most
+}
+
+test "effects: hum and drip are heard, at most a quarter as loud as any other sound" {
+    let quietest: f32 = 1.0
+    for kind in 0..SOUNDS {
+        if kind == SOUND_HUM || kind == SOUND_DRIP { continue }
+        quietest = std.f32.min(quietest, loudest_of(kind))
+    }
+    assert loudest_of(SOUND_HUM) > 0.01 && loudest_of(SOUND_HUM) <= quietest / 4.0
+    assert loudest_of(SOUND_DRIP) > 0.01 && loudest_of(SOUND_DRIP) <= quietest / 4.0
+    assert sound_variants(SOUND_DRIP) == 2 && sound_variants(SOUND_WARN) == 1
+}
+
+test "effects: drips come 6 to 14 s apart, none before the first press or with sound off" {
+    let v = Voices.new()
+    assert drips(mut v, 300).is_empty()
+    v.unlock()
+    let at = drips(mut v, 3000)
+    assert at.len() >= 20
+    assert at[0] >= 59 && at[0] <= 141
+    let shortest: u32 = 1000
+    let longest: u32 = 0
+    for i in 1..at.len() {
+        let gap = at[i] - at[i - 1]
+        assert gap >= 59 && gap <= 141
+        if gap < shortest { shortest = gap }
+        if gap > longest { longest = gap }
+    }
+    assert longest > shortest
+    assert !v.toggle()
+    assert drips(mut v, 300).is_empty()
+}
+
+test "effects: one voice is kept for the hum, so 23 others at most" {
+    let v = listening()
+    for _ in 0..(MAX_VOICES - 1) { v.playing.push(Voice { kind: SOUND_DOWN, ends: 100.0 }) }
+    let events: [rules.Event; 1] = [event(rules.FLARED, 0, 6000, 0)]
+    v.hear(events, false)
+    assert v.pick(0.016).is_empty()
+    assert v.playing.len() == MAX_VOICES - 1
 }

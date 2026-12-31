@@ -1,15 +1,19 @@
 // What Bob wears, seen in Chrome with real keys. Builds first, serves build/web
 // on 127.0.0.1 and starts Chrome with a throwaway profile inside build/.
 //
-//   node tools/check-gear.mjs looks    bare, each find alone and four outfits:
+//   node tools/check-gear.mjs looks    bare, each find alone, four outfits and
+//                                      two of ten, each of the helmets and
+//                                      belts seen from behind too:
 //                                      standing, running, dashing and every
 //                                      sweep and flare, with a sheet of each;
 //                                      each armor, gloves and shoes also how
 //                                      far past bare Bob's outline it reaches
 //                                      and how much ink lies on his green
-//   node tools/check-gear.mjs compare <folder>
+//   node tools/check-gear.mjs compare [<folder>]
 //                                      the sheets of looks and move, each under
-//                                      the sheet of the same name in <folder>
+//                                      the sheet of the same name in <folder>;
+//                                      with no folder, looks alone, which tells
+//                                      any two finds of a place apart
 //   node tools/check-gear.mjs swap     E puts a find of each place on while D
 //                                      and 1 are held; a fall leaves him bare
 //   node tools/check-gear.mjs open     each change with the backpack open
@@ -56,11 +60,19 @@ const PLACES = [[7, 8, 2, 3], [10, 13, 14], [15, 16, 17], [9, 5, 1], [4, 6, 11, 
 const NAMES = {
   1: 'Ink Wake', 2: 'Twin Cut', 3: 'Long Reed', 4: 'Echo Throat', 5: 'Spring Leg', 6: 'Undertow', 7: 'Whetstone',
   8: 'Nicked Edge', 9: 'Reed Cord', 10: 'Old Hide', 11: 'Deep Breath', 12: 'High Water', 13: 'Beetle Back',
-  14: 'Ebb Mail', 15: 'Reed Wraps', 16: 'Stone Fists', 17: 'Wasp Hands',
+  14: 'Ebb Mail', 15: 'Reed Wraps', 16: 'Stone Fists', 17: 'Wasp Hands', 18: 'Acorn Cap', 19: 'Snail Brow',
+  20: 'Heron Brow', 21: 'Fly String', 22: 'Rain Beads', 23: 'Still Pond', 24: 'Root Belt', 25: 'Snap Belt',
+  26: 'Breakwater',
 };
 const OUTFITS = {
   'outfit 1': [7, 10, 15, 9, 11], 'outfit 2': [8, 13, 16, 5, 4], 'outfit 3': [2, 14, 17, 1, 6],
   'outfit 4': [3, 13, 17, 1, 12],
+};
+// The places whose finds lie within his outline or above it: helmet, necklace
+// and belt.
+const HEAD_AND_MIDDLE = [[18, 19, 20], [21, 22, 23], [24, 25, 26]];
+const OF_TEN = {
+  'ten 1': [7, 10, 15, 9, 11, 18, 21, 24, 27, 28], 'ten 2': [3, 13, 16, 1, 4, 20, 23, 26, 29, 30],
 };
 // The movements each sword's strikes show (src/web/moves.blood); Twin Cut's
 // spin is every third strike.
@@ -279,7 +291,8 @@ async function looks(chrome, base) {
   for (const place of PLACES) {
     for (const no of place) stands[no] = await poses(chrome, base, NAMES[no], [no]);
   }
-  for (const [name, finds] of Object.entries(OUTFITS)) await poses(chrome, base, name, finds);
+  for (const no of HEAD_AND_MIDDLE.flat()) stands[no] = await poses(chrome, base, NAMES[no], [no]);
+  for (const [name, finds] of Object.entries({ ...OUTFITS, ...OF_TEN })) await poses(chrome, base, name, finds);
   const bare = await shapes(chrome, base, [0]);
   for (const no of PLACES.slice(1, 4).flat()) {
     const worn = await shapes(chrome, base, [no]);
@@ -289,9 +302,42 @@ async function looks(chrome, base) {
         `${got.past} pixels past bare Bob's outline, ${got.inked} of ink on his green`);
     }
   }
+  // A necklace is not seen from behind.
+  for (const no of HEAD_AND_MIDDLE.flat()) {
+    const worn = await shapes(chrome, base, [no]);
+    await chrome.run(LOOK);
+    const sides = HEAD_AND_MIDDLE[1].includes(no) ? ['standing'] : ['standing', 'behind'];
+    for (const side of sides) {
+      const got = await chrome.run(`window.apart(${JSON.stringify(bare[side][0])}, ${JSON.stringify(worn[side][0])})`);
+      report(`${NAMES[no]} shows on him ${side === 'behind' ? 'from behind' : 'standing'}`, got.colour >= APART,
+        `${got.colour} pixels unlike bare Bob`);
+    }
+  }
+  // Each belt also lies on top of each armor, and shows there.
+  for (const armor of PLACES[1]) {
+    const without = await shapes(chrome, base, [armor]);
+    const belted = [];
+    for (const no of HEAD_AND_MIDDLE[2]) {
+      const worn = await shapes(chrome, base, [armor, no]);
+      await chrome.run(LOOK);
+      for (const side of ['standing', 'behind']) {
+        const got = await chrome.run(`window.apart(${JSON.stringify(without[side][0])}, ${JSON.stringify(worn[side][0])})`);
+        report(`${NAMES[no]} shows over ${NAMES[armor]} ${side === 'behind' ? 'from behind' : 'standing'}`,
+          got.colour >= APART, `${got.colour} pixels changed`);
+        write(`belt-${no}-${armor}-${side}`, worn[side][0]);
+      }
+      // And from the others on the same armor.
+      for (const [other, picture] of belted) {
+        const got = await chrome.run(`window.apart(${JSON.stringify(picture)}, ${JSON.stringify(worn.standing[0])})`);
+        report(`${NAMES[other]} and ${NAMES[no]} are told apart over ${NAMES[armor]}`,
+          got.colour >= APART && got.grey >= APART, `${got.colour} pixels in colour, ${got.grey} in grey`);
+      }
+      belted.push([no, worn.standing[0]]);
+    }
+  }
   await chrome.run(LOOK);
   // The charms share one look: they are left out.
-  for (const place of PLACES.slice(0, 4)) {
+  for (const place of [...PLACES.slice(0, 4), ...HEAD_AND_MIDDLE]) {
     for (let i = 0; i < place.length; i += 1) {
       for (let j = i + 1; j < place.length; j += 1) {
         const got = await chrome.run(`window.apart(${JSON.stringify(stands[place[i]])}, ${JSON.stringify(stands[place[j]])})`);
@@ -564,8 +610,9 @@ async function trail(chrome, base) {
 // Every sheet of looks and move under the one of the same name in the folder.
 async function compare(chrome, base) {
   const folder = process.argv[3];
-  if (!folder || !existsSync(folder)) throw new Error('use: node tools/check-gear.mjs compare <folder of sheets>');
+  if (folder && !existsSync(folder)) throw new Error('use: node tools/check-gear.mjs compare [<folder of sheets>]');
   await looks(chrome, base);
+  if (!folder) return;
   await move(chrome, base);
   mkdirSync(`${OUT}/compare`, { recursive: true });
   const keep = saver(`${OUT}/compare`);
@@ -575,7 +622,10 @@ async function compare(chrome, base) {
   const faults = [];
   for (const name of sheets) {
     const before = `${folder.replace(/\/$/, '')}/${name}.png`;
+    // The sheets of the finds and outfits added since have nothing to be held to.
+    const added = [...HEAD_AND_MIDDLE.flat().map((no) => file(NAMES[no])), ...Object.keys(OF_TEN).map(file)];
     if (!existsSync(before)) {
+      if (added.includes(name)) continue;
       faults.push(`${name}: no sheet of that name before`);
       continue;
     }
@@ -678,7 +728,7 @@ async function press(chrome, base) {
 
 const PANEL_KEYS = {
   b: ['KeyB', 'b', 66], e: ['KeyE', 'e', 69], x: ['KeyX', 'x', 88], up: ['ArrowUp', 'ArrowUp', 38],
-  down: ['ArrowDown', 'ArrowDown', 40],
+  down: ['ArrowDown', 'ArrowDown', 40], left: ['ArrowLeft', 'ArrowLeft', 37],
 };
 async function tap(page, name) {
   const [code, text, number] = PANEL_KEYS[name];
@@ -687,8 +737,26 @@ async function tap(page, name) {
   }
 }
 
-// His box, as bytes of a picture.
-const box = (page) => crop(page);
+// His box, as bytes of a picture, without the panel: it lies over a part of the
+// box, and a changed panel is not a changed Bob.
+async function box(page) {
+  const hide = (value) => page.chrome.run(`document.getElementById('bag').style.visibility = '${value}'`);
+  await hide('hidden');
+  const picture = await crop(page);
+  await hide('');
+  return picture;
+}
+
+// A press on a slot of the panel: 0 to 9 a place, 10 and on the backpack.
+async function pressSlot(page, slot) {
+  const spot = await page.chrome.run(`(() => {
+    const b = document.querySelector('#bag .bag-s${slot}').getBoundingClientRect();
+    return [b.x + b.width / 2, b.y + b.height / 2];
+  })()`);
+  await point(page, spot);
+  await mouse(page, 'mousePressed', 'left', spot);
+  await mouse(page, 'mouseReleased', 'left', spot);
+}
 
 async function swap(chrome, base) {
   // A find of each place with its own rank's colour: Whetstone (slate), Beetle
@@ -699,10 +767,10 @@ async function swap(chrome, base) {
   await tap(page, 'b');
   await page.step(1);
   // Drop what is in the four places: it lies at his feet.
-  for (let i = 0; i < 12; i += 1) await tap(page, 'up');
   for (let place = 0; place < 4; place += 1) {
+    await pressSlot(page, place);
     await tap(page, 'x');
-    await tap(page, 'down');
+    await page.step(1);
   }
   await tap(page, 'b');
   await page.step(2);
@@ -753,19 +821,41 @@ async function swap(chrome, base) {
 // The camera's turn about the upright axis (src/web/view.blood).
 const YAW = 0.70;
 
-// The panel's right edge and his left edge, and whether his picture changed.
+// The panel's left edge, how wide it is and his right edge.
 async function beside(page) {
-  const edge = await page.chrome.run("document.getElementById('bag').getBoundingClientRect().right");
+  const panel = await page.chrome.run(`(() => {
+    const b = document.getElementById('bag').getBoundingClientRect();
+    return { left: b.left, width: b.width };
+  })()`);
   const at = page.at();
   const m = at.matrix;
   const size = await page.chrome.run('({ w: window.innerWidth, h: window.innerHeight })');
-  // His grid is 15 pixels of 0.15 m, drawn 1.6 times as large. He faces the
-  // camera, so his left edge lies along the screen's left, turned by its yaw.
-  const half = 7.5 * 0.15 * 1.6 + 0.1;
-  const x = (at.drawnX - ARENA / 2) / UNIT - half * Math.cos(YAW);
-  const z = (at.drawnY - ARENA / 2) / UNIT + half * Math.sin(YAW);
+  // His grid is 15 pixels of 0.15 m, drawn at his normal size. Facing the
+  // camera, his right edge lies along the screen's right, turned by its yaw.
+  const half = 7.5 * 0.15 + 0.1;
+  const x = (at.drawnX - ARENA / 2) / UNIT + half * Math.cos(YAW);
+  const z = (at.drawnY - ARENA / 2) / UNIT - half * Math.sin(YAW);
   const part = (row) => m[row] * x + m[row + 4] * 1.0 + m[row + 8] * z + m[row + 12];
-  return { edge, left: (part(0) / part(3) + 1) / 2 * size.w };
+  return { edge: panel.left, width: panel.width, right: (part(0) / part(3) + 1) / 2 * size.w };
+}
+
+const clear = (room) => room.right < room.edge;
+const where = (room) => `the panel begins at ${room.edge.toFixed(0)}, he ends at ${room.right.toFixed(0)}`;
+
+// Opened in the middle of a run or a strike, he holds still.
+async function held(chrome, base, name, start) {
+  const page = await dressed(chrome, base, [3, 14, 16, 1, 12]);
+  await point(page, BESIDE);
+  await start(page);
+  await tap(page, 'b');
+  await page.step(2);
+  const before = await box(page);
+  await page.step(60);
+  const after = await box(page);
+  const got = await chrome.run(`window.apart(${JSON.stringify(before)}, ${JSON.stringify(after)})`);
+  report(`opened in the middle of a ${name}, his pictures 60 pictures apart are the same`,
+    (await read(page)).open && got.colour === 0, `${got.colour} pixels changed`);
+  await save(`held-${name}`, after);
 }
 
 async function opened(chrome, base) {
@@ -774,11 +864,14 @@ async function opened(chrome, base) {
   await page.step(2);
   await save('open-1280', await shot(page));
   let room = await beside(page);
-  report('1280 x 800: the list and he do not overlap', room.left > room.edge,
-    `list ends at ${room.edge.toFixed(0)}, he begins at ${room.left.toFixed(0)}`);
+  report('1280 x 800: the panel and he do not overlap', clear(room), where(room));
   const first = await read(page);
-  for (let i = 0; i < 12; i += 1) await tap(page, 'up');
+  // The sword's place is chosen; by the table of ways, down to the armor and
+  // the gloves, down to the ring and left to the shoes.
+  const ways = [[], ['down'], ['down'], ['down', 'left']];
   for (const [place, name] of ['sword', 'armor', 'gloves', 'shoes'].entries()) {
+    for (const way of ways[place]) await tap(page, way);
+    await page.step(1);
     const before = await box(page);
     await tap(page, 'x');
     await page.step(1);
@@ -787,12 +880,11 @@ async function opened(chrome, base) {
     const now = await read(page);
     report(`dropping the ${name} shows on him in the next picture`, got.colour >= APART
       && now.tick === first.tick && now.print === first.print, `${got.colour} pixels changed; worn in place ${place} ${now.worn[place]} until the next tick`);
-    await tap(page, 'down');
   }
   await tap(page, 'b');
   await page.step(5);
 
-  // Carried finds put on from the list.
+  // Carried finds put on from the backpack.
   const other = await open(chrome, base, '?take=1&carried=3&tutorial=0');
   await chrome.run(`window.game.input(${INPUT_SHOW}, 1, 0)`);
   await chrome.run(LOOK);
@@ -819,35 +911,42 @@ async function opened(chrome, base) {
   await other.step(3);
   await save('open-1024', (await chrome.send('Page.captureScreenshot', { format: 'png' })).data);
   room = await beside(other);
-  report('1024 x 640: the list and he do not overlap', room.left > room.edge && room.edge <= 370 + 8,
-    `list ends at ${room.edge.toFixed(0)}, he begins at ${room.left.toFixed(0)}`);
+  report('1024 x 640: the panel and he do not overlap', clear(room) && room.width <= 370, where(room));
   await chrome.send('Emulation.clearDeviceMetricsOverride');
   await chrome.run(`window.game.setSize(${WIDTH}, ${HEIGHT})`);
 
   // B with a movement key held: the camera led toward where he ran.
   for (const [width, height] of [[1280, 800], [1024, 640]]) {
-    for (const held of ['d', 'a', 'w', 's']) {
+    for (const way of ['d', 'a', 'w', 's']) {
       const running = await dressed(chrome, base, [3, 14, 16, 1, 12]);
       if (width !== WIDTH) {
         await chrome.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
         await chrome.run(`window.game.setSize(${width}, ${height})`);
       }
       await point(running, BESIDE);
-      await key(running, held, true);
+      await key(running, way, true);
       await running.step(60);
       await tap(running, 'b');
       await running.step(2);
       room = await beside(running);
-      report(`${width} x ${height}, B while running with ${held}: the list and he do not overlap`,
-        (await read(running)).open && room.left > room.edge,
-        `list ends at ${room.edge.toFixed(0)}, he begins at ${room.left.toFixed(0)}`);
-      if (held === 'd') {
+      report(`${width} x ${height}, B while running with ${way}: the panel and he do not overlap`,
+        (await read(running)).open && clear(room), where(room));
+      if (way === 'd') {
         await save(`open-running-${width}`, (await chrome.send('Page.captureScreenshot', { format: 'png' })).data);
       }
-      await key(running, held, false);
+      await key(running, way, false);
       await chrome.send('Emulation.clearDeviceMetricsOverride');
     }
   }
+
+  await held(chrome, base, 'run', async (on) => {
+    await key(on, 'd', true);
+    await on.step(30);
+  });
+  await held(chrome, base, 'strike', async (on) => {
+    await BY.keys.sweepDown(on);
+    await on.step(8);
+  });
 }
 
 // Plays `text` in a fresh picture up to the tick `ticks`.
@@ -900,11 +999,11 @@ async function replay(chrome, base) {
   if (at.carried.length === 0) return;
   await tap(page, 'b');
   await page.step(1);
-  // Wear a carried find, and then the next.
-  for (let i = 0; i < 20; i += 1) await tap(page, 'up');
-  for (let i = 0; i < 5; i += 1) await tap(page, 'down');
-  await tap(page, 'e');
-  await tap(page, 'e');
+  // Wear a carried find, and then the next, by presses on the first slot.
+  for (let i = 0; i < 2; i += 1) {
+    await pressSlot(page, 10);
+    await page.step(1);
+  }
   await tap(page, 'b');
   // Strikes and a dash with what is on now, and the last strike still showing.
   await key(page, 'space', false);
@@ -925,7 +1024,7 @@ async function replay(chrome, base) {
   const made = JSON.parse(text);
   const swaps = made.inputs.filter((i) => i.bag === 1).length;
   const dashes = made.inputs.filter((i) => i.dash).length;
-  report('the swaps and dashes are in the recording', swaps >= 1 && dashes >= 1 && made.gear === 2,
+  report('the swaps and dashes are in the recording', swaps >= 1 && dashes >= 1 && made.gear === 3,
     `${swaps} swap(s), ${dashes} dash(es), ${made.ticks} ticks`);
   const again = await replayed(chrome, base, text, made.ticks);
   report('it plays back the same', again !== null && again.tick === at.tick && again.print === at.print

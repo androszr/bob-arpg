@@ -1,0 +1,383 @@
+namespace game
+
+// The maker of the inked pictures: one find's picture, spot by spot on the
+// processor. First the shape of every spot (a ray marched to it, its slope,
+// light, shade and closeness), then the ink (the line round it, lines where
+// depth or material changes, brightness pressed to steps, pen lines in the
+// dark). `go_on` does any number of spots, and the picture does not depend on
+// how the work was cut. Picture only; the page times the slices.
+
+/// The side of a made picture.
+pub const PICTURE_SIDE: u32 = 256
+
+// The line round the shape, as a share of the side.
+priv const LINE_SHARE: f32 = 0.018
+
+pub struct Forge {
+    pub item: u32
+    pub side: u32
+    // Spots done: the shape of side * side, then their ink.
+    priv done_spots: u32
+    // Per spot: colour (three numbers), depth and material, 0 for none.
+    priv colour: Vec<f32>
+    priv depth: Vec<f32>
+    priv stuff: Vec<u32>
+    // Per spot: red, green, blue and cover, the top row first.
+    priv out: Vec<u8>
+}
+
+pub fn Forge.new(item: u32, side: u32) -> Forge {
+    let spots = side.to_u64() * side.to_u64()
+    Forge {
+        item: item, side: side, done_spots: 0,
+        colour: Vec.filled<f32>(spots * 3, 0.0), depth: Vec.filled<f32>(spots, 0.0),
+        stuff: Vec.filled<u32>(spots, 0), out: Vec.filled<u8>(spots * 4, 0),
+    }
+}
+
+pub fn Forge.done(f: Forge) -> bool { f.done_spots >= f.side * f.side * 2 }
+
+/// Does up to `spots` more spots.
+pub fn Forge.go_on(mut f: Forge, spots: u32) {
+    let each = f.side * f.side
+    let all = each * 2
+    let left = spots
+    while left > 0 && f.done_spots < all {
+        if f.done_spots < each {
+            shape_spot(mut f, f.done_spots)
+        } else {
+            ink_spot(mut f, f.done_spots - each)
+        }
+        f.done_spots += 1
+        left -= 1
+    }
+}
+
+/// The picture as it stands: red, green, blue and cover for each spot.
+pub fn Forge.picture(f: Forge) -> Vec<u8> {
+    f.out.slice(0, f.out.len())
+}
+
+// --- the shape ---------------------------------------------------------------
+
+// The find's own axes from the eye's: tilted, then turned.
+priv fn to_item(v: Pt, look: Look) -> Pt {
+    let (st, ct) = std.f32.sin_cos(look.tilt)
+    let (sb, cb) = std.f32.sin_cos(look.turn)
+    let y = ct * v.y + st * v.z
+    let z = ct * v.z - st * v.y
+    pt(cb * v.x + sb * z, y, cb * z - sb * v.x)
+}
+
+// And back.
+priv fn to_eye(v: Pt, look: Look) -> Pt {
+    let (st, ct) = std.f32.sin_cos(look.tilt)
+    let (sb, cb) = std.f32.sin_cos(look.turn)
+    let x = cb * v.x - sb * v.z
+    let z = sb * v.x + cb * v.z
+    pt(x, ct * v.y - st * z, st * v.y + ct * z)
+}
+
+priv fn far_at(item: u32, p: Pt) -> f32 { item_hit(item, p).d }
+
+// The way out of the surface, with the material's relief when `bumpy`.
+priv fn slope(item: u32, p: Pt, stuff: u32, bumpy: bool) -> Pt {
+    let e: f32 = 0.0022
+    let ax = pt(p.x + e, p.y, p.z)
+    let ay = pt(p.x, p.y + e, p.z)
+    let az = pt(p.x, p.y, p.z + e)
+    let h = far_at(item, p)
+    let x = far_at(item, ax)
+    let y = far_at(item, ay)
+    let z = far_at(item, az)
+    if bumpy {
+        h -= item_relief(stuff, p)
+        x -= item_relief(stuff, ax)
+        y -= item_relief(stuff, ay)
+        z -= item_relief(stuff, az)
+    }
+    pt_unit(pt(x - h, y - h, z - h))
+}
+
+// What a smooth thing mirrors in the direction `r`, seen from the eye's side.
+priv fn mirrored(r: Pt) -> Pt {
+    let up = r.y * 0.5 + 0.5
+    let c = pt_mix(pt_of(MATTER_BELOW), pt_of(MATTER_ABOVE), ease(0.2, 1.0, up))
+    let a = ease(0.72, 0.93, pt_dot(r, pt_unit(pt(-0.55, 0.7, 0.62))))
+    c = pt_add(c, pt_by(pt_of(MATTER_WINDOW), a))
+    let front = ease(0.25, 0.95, r.z) * (0.55 + 0.45 * std.f32.sin(r.x * 5.0 + 1.2))
+    c = pt_add(c, pt_by(pt_of(MATTER_WINDOW_2), front))
+    let b = ease(0.80, 0.93, pt_dot(r, pt_unit(pt(0.88, 0.15, 0.25))))
+    c = pt_add(c, pt_by(pt_of(MATTER_WINDOW_3), b))
+    pt_by(c, blend(0.35, 1.0, ease(-0.12, 0.10, r.y + 0.1 * r.x)))
+}
+
+priv fn rank_colour(rank: u32) -> Pt {
+    if rank == 0 { pt_of(PEBBLE_COLOUR) } else if rank == 1 { pt_of(SHELL_COLOUR) } else { pt_of(PEARL_COLOUR) }
+}
+
+priv fn toned(v: f32) -> f32 {
+    std.f32.pow(high(v / (1.0 + 0.28 * v), 0.0), 0.7407407)
+}
+
+// The colour of the surface at `p`, seen along `d`.
+priv fn lit_colour(item: u32, look: Look, p: Pt, d: Pt, stuff: u32) -> Pt {
+    let n = slope(item, p, stuff, true)
+    let ng = slope(item, p, stuff, false)
+    let seen = pt_by(d, -1.0)
+    let rank = rank_colour(look.rank)
+    let made = item_stuff(stuff, p, rank)
+    let base = made.colour
+    let rough_by = made.rough_by
+    let lamp = to_item(pt_unit(pt(-0.55, 0.75, 0.62)), look)
+    let fill = to_item(pt_unit(pt(0.8, 0.1, 0.45)), look)
+    let back = to_item(pt_unit(pt(0.5, 0.55, -0.75)), look)
+    // How closed in the spot is.
+    let near: f32 = 0.0
+    let weight: f32 = 1.0
+    for i in 1..6u32 {
+        let h = 0.05 * i.to_f32()
+        near += weight * (h - far_at(item, pt_add(p, pt_by(ng, h))))
+        weight *= 0.68
+    }
+    let open = unit_held(1.0 - 1.9 * near)
+    // Whether the lamp reaches it.
+    let from = pt_add(p, pt_by(ng, 0.01))
+    let reach: f32 = 1.0
+    let along: f32 = 0.03
+    for i in 0..40u32 {
+        let h = far_at(item, pt_add(from, pt_by(lamp, along)))
+        reach = low(reach, 9.0 * h / along)
+        along += std.f32.clamp(h, 0.012, 0.09)
+        if reach < 0.01 || along > 2.0 { break }
+    }
+    reach = unit_held(reach)
+    let facing = pt_dot(n, lamp)
+    let direct = high(facing, 0.0) * blend(0.18, 1.0, reach)
+    let half = pt_unit(pt_add(lamp, seen))
+    let glint = std.f32.pow(high(pt_dot(n, half), 0.0), blend(220.0, 6.0, std.f32.sqrt(rough_by)))
+        * blend(1.6, 0.12, rough_by) * blend(0.2, 1.0, reach)
+    let toward = pt_dot(n, seen)
+    let grazing = 1.0 - high(toward, 0.0)
+    let edge = grazing * grazing * grazing * grazing
+    let bounced = pt_sub(pt_by(n, 2.0 * toward), seen)
+    let around = mirrored(to_eye(bounced, look))
+    let level = to_eye(n, look)
+    if rough_by > 0.35 { around = pt_mix(around, pt_by(mirrored(level), 0.8), ease(0.3, 0.8, rough_by)) }
+    let c = pt(0.0, 0.0, 0.0)
+    if stuff == IT_STONE_OF_RANK {
+        let g = high(toward, 0.0)
+        let away = 1.0 - high(facing, 0.0)
+        let glow = 0.45 + 1.5 * away * away * g + 0.6 * rough(pt_add(pt_by(p, 5.0), pt_by(d, 2.0)))
+        let deep = pt(std.f32.pow(rank.x, 1.45), std.f32.pow(rank.y, 1.45), std.f32.pow(rank.z, 1.45))
+        c = pt_by(deep, 1.12 * glow * blend(0.6, 1.0, open))
+        c = pt_add(c, pt(glint * 1.5, glint * 1.5, glint * 1.5))
+        c = pt_add(c, pt_by(around, 0.10 + 0.8 * edge))
+    } else if made.metal {
+        c = pt_mul(around, pt_by(base, open * 1.25))
+        c = pt_add(c, pt_by(base, direct * 0.45 + glint * 1.3))
+    } else {
+        let light = pt_by(pt_of(MATTER_LAMP), direct)
+        light = pt_add(light, pt_by(pt_of(MATTER_AIR), (0.9 + 0.3 * level.y) * open))
+        light = pt_add(light, pt_by(pt_of(MATTER_FILL), high(pt_dot(n, fill), 0.0) * open))
+        light = pt_add(light, pt_by(pt_of(MATTER_RIM), high(pt_dot(n, back), 0.0)))
+        c = pt_add(pt_mul(base, light), pt(glint, glint, glint))
+        c = pt_add(c, pt_by(around, (0.05 + 0.55 * edge) * (1.0 - rough_by) * open))
+    }
+    if stuff == IT_CHITIN { c = pt_add(c, pt_by(pt_of(MATTER_SHEEN), grazing * grazing * grazing * grazing * open)) }
+    pt(toned(c.x), toned(c.y), toned(c.z))
+}
+
+// Spot `k`, counted from the top left.
+priv fn shape_spot(mut f: Forge, k: u32) {
+    let side = f.side
+    let x = k % side
+    let up = side - 1 - k / side
+    let look = item_look(f.item)
+    let across = side.to_f32()
+    let u = ((x.to_f32() + 0.5) / across * 2.0 - 1.0) * look.span
+    let v = ((up.to_f32() + 0.5) / across * 2.0 - 1.0) * look.span
+    let (ru, rv) = spun(u, v, look.roll)
+    let from = to_item(pt(ru, rv, 3.0), look)
+    let d = to_item(pt(0.0, 0.0, -1.0), look)
+    let t: f32 = 0.0
+    for i in 0..220u32 {
+        let p = pt_add(from, pt_by(d, t))
+        let found = item_hit(f.item, p)
+        if found.d < 0.0012 {
+            let c = lit_colour(f.item, look, p, d, found.stuff)
+            let at = k.to_u64()
+            f.colour[at * 3] = c.x
+            f.colour[at * 3 + 1] = c.y
+            f.colour[at * 3 + 2] = c.z
+            f.depth[at] = t
+            f.stuff[at] = found.stuff
+            return
+        }
+        t += found.d * 0.85
+        if t > 6.0 { return }
+    }
+}
+
+// --- the ink -----------------------------------------------------------------
+
+priv fn ink_byte(v: f32) -> u8 {
+    (std.f32.clamp(v, 0.0, 1.0) * 255.0 + 0.5).to_u32().to_u8()
+}
+
+priv fn put_spot(mut f: Forge, at: u64, c: Pt, cover: f32) {
+    f.out[at * 4] = ink_byte(c.x)
+    f.out[at * 4 + 1] = ink_byte(c.y)
+    f.out[at * 4 + 2] = ink_byte(c.z)
+    f.out[at * 4 + 3] = ink_byte(cover)
+}
+
+// How far the spot (x, y), which shows nothing, is from the shape, up to `reach`.
+priv fn from_shape(f: Forge, x: u32, y: u32, reach: u32) -> f32 {
+    let side = f.side
+    let best = reach.to_f32() + 1.0
+    let x0 = if x > reach { x - reach } else { 0 }
+    let y0 = if y > reach { y - reach } else { 0 }
+    let x1 = if x + reach < side { x + reach } else { side - 1 }
+    let y1 = if y + reach < side { y + reach } else { side - 1 }
+    for row in y0..=y1 {
+        for col in x0..=x1 {
+            if f.stuff[(row * side + col).to_u64()] == 0 { continue }
+            let dx = col.to_f32() - x.to_f32()
+            let dy = row.to_f32() - y.to_f32()
+            best = low(best, long2(dx, dy))
+        }
+    }
+    best
+}
+
+// How strongly a line lies in the shape between the two neighbours at `a` and
+// `b` of the spot at `at`.
+priv fn crease(f: Forge, at: u64, a: u64, b: u64) -> f32 {
+    if f.stuff[a] == 0 || f.stuff[b] == 0 { return 0.0 }
+    let bend = size_of_it(f.depth[a] + f.depth[b] - 2.0 * f.depth[at])
+    high(unit_held((bend - 0.035) / 0.05), if f.stuff[a] != f.stuff[b] { 0.8 } else { 0.0 })
+}
+
+priv fn level_of(step: u32) -> f32 {
+    match step {
+        0 => 0.055,
+        1 => 0.17,
+        2 => 0.33,
+        3 => 0.53,
+        4 => 0.78,
+        _ => 1.02,
+    }
+}
+
+// Brightness pressed to steps, mixed 72 to 28 with the true one.
+priv fn toon(light: f32) -> f32 {
+    let edges: [f32; 5] = [0.10, 0.24, 0.42, 0.64, 0.92]
+    let q: f32 = 0.0
+    for edge in edges { q += unit_held((light - edge + 0.035) / 0.07) }
+    let under = std.f32.clamp(q, 0.0, 5.0).to_u32()
+    let over = if under < 5 { under + 1 } else { 5 }
+    let target = blend(level_of(under), level_of(over), q - under.to_f32())
+    target * 0.72 + light * 0.28
+}
+
+priv fn ink_spot(mut f: Forge, k: u32) {
+    let side = f.side
+    let x = k % side
+    let y = k / side
+    let at = k.to_u64()
+    let width = LINE_SHARE * side.to_f32()
+    let ink = pt_of(ITEM_INK)
+    if f.stuff[at] == 0 {
+        let reach = std.f32.ceil(width + 0.5).to_u32()
+        let cover = unit_held(width - from_shape(f, x, y, reach) + 0.5)
+        if cover > 0.0 { put_spot(mut f, at, ink, cover) }
+        return
+    }
+    let step = std.f32.clamp(std.f32.round(width * 0.28), 1.0, 16.0).to_u32()
+    let line: f32 = 0.0
+    if x > step && y > step && x + step + 1 < side && y + step + 1 < side {
+        let wide = step.to_u64()
+        let tall = wide * side.to_u64()
+        line = high(crease(f, at, at - wide, at + wide), crease(f, at, at - tall, at + tall))
+    }
+    let c = pt(f.colour[at * 3], f.colour[at * 3 + 1], f.colour[at * 3 + 2])
+    let light = 0.3 * c.x + 0.55 * c.y + 0.15 * c.z
+    if light > 0.001 { c = pt_by(c, toon(light) / light) }
+    // Slanted pen lines in the dark.
+    let period = 9.0 * side.to_f32() / 512.0
+    let slant = frac_of((x + side - 1 - y).to_f32() / period)
+    let thick = high(0.0, 0.5 - light * 1.25)
+    let pen: f32 = if light < 0.36 && slant < thick { 0.55 } else { 0.0 }
+    c = pt_mix(c, ink, high(pen, line * 0.92))
+    put_spot(mut f, at, c, 1.0)
+}
+
+// --- which find, and the page's way in ----------------------------------------
+
+/// The maker of all ten, one at a time.
+pub struct Maker {
+    side: u32
+    // Whether each of INKED_FINDS is made.
+    priv made: Vec<bool>
+    priv now: Option<Forge>
+}
+
+pub fn Maker.new(side: u32) -> Maker {
+    Maker { side: side, made: Vec.filled<bool>(10, false), now: .None }
+}
+
+// The place in INKED_FINDS of the next to make: the one asked for, else the
+// first left; 10 when none is left.
+priv fn next_place(m: Maker, wanted: u32) -> u64 {
+    for i in 0..10u64 {
+        if INKED_FINDS[i] == wanted && !m.made[i] { return i }
+    }
+    for i in 0..10u64 {
+        if !m.made[i] { return i }
+    }
+    10
+}
+
+/// Does up to `spots` more spots. A find is begun by `wanted` where it is one of
+/// the ten and not made yet, and finished before the next is begun. Answers 0
+/// while there is more to do; the length of a finished picture written to `out`
+/// (its find's number and side as 32-bit numbers, then the spots); -1 when none
+/// is left; -100 when `out` is too small.
+pub fn Maker.make(mut m: Maker, wanted: u32, spots: u32, mut out: [u8]) -> i64 {
+    let side = m.side.to_u64()
+    let length = 8 + side * side * 4
+    if out.len() < length { return -100 }
+    let forge = Forge.new(0, 0)
+    let taken = std.mem.replace(mut m.now, .None)
+    if move taken is .Some(held_forge) {
+        forge = held_forge
+    } else {
+        let place = next_place(m, wanted)
+        if place == 10 { return -1 }
+        forge = Forge.new(INKED_FINDS[place], m.side)
+    }
+    forge.go_on(spots)
+    if !forge.done() {
+        m.now = .Some(move forge)
+        return 0
+    }
+    for i in 0..10u64 {
+        if INKED_FINDS[i] == forge.item { m.made[i] = true }
+    }
+    put_number(mut out, 0, forge.item)
+    put_number(mut out, 4, m.side)
+    let picture = forge.picture()
+    for i in 0..picture.len() {
+        out[8 + i] = picture[i]
+    }
+    length.to_i64()
+}
+
+priv fn put_number(mut out: [u8], at: u64, value: u32) {
+    let rest = value
+    for i in 0..4u64 {
+        out[at + i] = (rest % 256).to_u8()
+        rest /= 256
+    }
+}

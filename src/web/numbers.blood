@@ -1,0 +1,127 @@
+namespace game
+
+// The number a heavy hit shows: what one is, and where each is written on the
+// picture. Chrome writes the digits (web/words.js); all else is chosen here.
+
+pub const MAX_NUMBERS: u64 = 12
+pub const NUMBER_SECONDS: f32 = 0.6
+/// No number has more than four digits.
+pub const MOST_DAMAGE: i32 = 9999
+
+// It starts this high above the struck place, and moves this far away from Bob
+// over its life, in metres.
+priv const NUMBER_HIGH: f32 = 0.9
+priv const NUMBER_AWAY: f32 = 0.5
+// Bob on the picture: this far to each side of him, from below his feet to over
+// his head, in metres.
+priv const BOB_SIDE: f32 = 0.9
+priv const BOB_BELOW: f32 = -0.3
+priv const BOB_ABOVE: f32 = 2.3
+// Half a number, in pixels, and one more so that a whole pixel stays outside.
+priv const HALF_WIDE: f32 = 19.0
+priv const HALF_HIGH: f32 = 12.0
+
+/// A heavy hit's number while it shows: the struck place, the way from Bob to it
+/// (of length 1), where Bob stood at the hit, the damage and how long it has
+/// shown.
+@derive(Copy)
+pub struct Blow {
+    pub x: f32
+    pub z: f32
+    pub away_x: f32
+    pub away_z: f32
+    pub bob_x: f32
+    pub bob_z: f32
+    pub amount: u32
+    pub age: f32
+}
+
+/// One number on the canvas: its middle in CSS pixels from the top left, how
+/// strong it is in 100, and what it says.
+@derive(Copy)
+pub struct Label {
+    pub x: i32
+    pub y: i32
+    pub opacity: u32
+    pub amount: u32
+}
+
+@derive(Copy)
+priv struct CanvasAt {
+    x: f32
+    y: f32
+}
+
+priv fn canvas_at(screen: Screen, x: f32, y: f32, z: f32) -> CanvasAt {
+    let at = project(screen.vp, x, y, z)
+    CanvasAt { x: (at.x + 1.0) * screen.width / 2.0, y: (1.0 - at.y) * screen.height / 2.0 }
+}
+
+// Bob on a picture, standing at (x, z), widened by half a number.
+@derive(Copy)
+priv struct BobBox {
+    left: f32
+    right: f32
+    top: f32
+    bottom: f32
+}
+
+priv fn bob_box(screen: Screen, x: f32, z: f32) -> BobBox {
+    // To the right on the picture, over the ground.
+    let side_x = BOB_SIDE * std.f32.cos(YAW)
+    let side_z = -BOB_SIDE * std.f32.sin(YAW)
+    BobBox {
+        left: canvas_at(screen, x - side_x, 1.0, z - side_z).x - HALF_WIDE,
+        right: canvas_at(screen, x + side_x, 1.0, z + side_z).x + HALF_WIDE,
+        top: canvas_at(screen, x, BOB_ABOVE, z).y - HALF_HIGH,
+        bottom: canvas_at(screen, x, BOB_BELOW, z).y + HALF_HIGH,
+    }
+}
+
+// Which side of Bob the number keeps to: -1 left, 1 right, 0 where it did not
+// start on him. Judged as the camera looked at him at the hit, so that it is the
+// same in every picture, wherever Bob and the camera have gone since.
+priv fn side_of(b: Blow, screen: Screen) -> i32 {
+    let aspect: f32 = if screen.height >= 1.0 { screen.width / screen.height } else { 1.0 }
+    let then = Screen { vp: view_proj(aspect, b.bob_x, b.bob_z), width: screen.width, height: screen.height }
+    let at = canvas_at(then, b.x, NUMBER_HIGH, b.z)
+    let box = bob_box(then, b.bob_x, b.bob_z)
+    if at.x <= box.left || at.x >= box.right || at.y <= box.top || at.y >= box.bottom { return 0 }
+    if at.x < (box.left + box.right) / 2.0 { -1 } else { 1 }
+}
+
+/// Where the number of `b` is written now. Bob comes first: a number that
+/// started on him stands beside the place he was hit from, for all its life.
+/// With `calm` it does not move.
+pub fn hit_label(b: Blow, screen: Screen, calm: bool) -> Label {
+    let part = std.f32.clamp(b.age / NUMBER_SECONDS, 0.0, 1.0)
+    let gone: f32 = if calm { 0.0 } else { NUMBER_AWAY * part }
+    let now = canvas_at(screen, b.x + b.away_x * gone, NUMBER_HIGH, b.z + b.away_z * gone)
+    let side = side_of(b, screen)
+    let px = now.x
+    if side != 0 {
+        let box = bob_box(screen, b.bob_x, b.bob_z)
+        px = if side < 0 { std.f32.min(now.x, box.left) } else { std.f32.max(now.x, box.right) }
+    }
+    let strength: f32 = if part <= 0.5 { 100.0 } else { (1.0 - part) * 200.0 }
+    Label {
+        x: std.f32.clamp(px, -1000.0, 100000.0).to_i32(),
+        y: std.f32.clamp(now.y, -1000.0, 100000.0).to_i32(),
+        opacity: std.f32.clamp(strength, 0.0, 100.0).to_u32(),
+        amount: b.amount,
+    }
+}
+
+/// The numbers showing, a line each: x, y, opacity in 100 and the damage.
+pub fn hit_labels(numbers: [Blow], screen: Screen, calm: bool) -> str {
+    let out: str = ""
+    for b in numbers {
+        let label = hit_label(b, screen, calm)
+        let x = label.x
+        let y = label.y
+        let opacity = label.opacity
+        let amount = label.amount
+        out.push("$x $y $opacity $amount\n")
+    }
+    out
+}

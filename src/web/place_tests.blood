@@ -24,7 +24,7 @@ test "the closing words hold the number, the time, falls, kills and finds" {
     assert text.contains("R: this one again")
 }
 
-test "N and R do nothing until the dungeon is finished, then start anew without finds" {
+test "N and R do nothing until the dungeon is finished, then start anew, with nothing where nothing was worn" {
     let s = in_dungeon(5)
     paint(mut s, 0.0)
     s.input(INPUT_NEXT, 0.0, 0.0)

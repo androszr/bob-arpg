@@ -1,0 +1,477 @@
+namespace rules
+
+// The champions of docs/fight.md, F34 and F35: the three changes, the burst,
+// the draw and what a champion drops. A failing test over many numbers names
+// the number.
+
+priv fn led_floor() -> World {
+    start_swing(1)
+}
+
+// An enemy at (dx, dy) from Bob that neither walks nor strikes; `change` 0 is a
+// common one. Answers its place in the list.
+priv fn led_at(mut w: World, kind: u32, change: u32, dx: i32, dy: i32) -> u64 {
+    let p = w.players[0]
+    let _ = add_enemy(mut w, kind, p.x + dx, p.y + dy)
+    let i = w.enemies.len() - 1
+    if change != 0 { make_champion(mut w.enemies[i], change) }
+    w.enemies[i].stagger = 100000
+    w.enemies[i].rest = 100000
+    w.enemies[i].charge_rest = 100000
+    i
+}
+
+priv fn led_steps(mut w: World, ticks: u32) {
+    let none: Vec<Order> = []
+    for _ in 0..ticks {
+        step(mut w, none)
+    }
+}
+
+priv fn led_told(w: World, kind: u32) -> u32 {
+    let n: u32 = 0
+    for e in w.events {
+        if e.kind == kind { n += 1 }
+    }
+    n
+}
+
+priv fn led_mark(mut w: World, dx: i32, dy: i32, at: u32) {
+    let p = w.players[0]
+    w.bursts.push(Burst { id: 1, x: p.x + dx, y: p.y + dy, at: at })
+}
+
+// What one mark laid (dx, dy) from Bob and due now costs him.
+priv fn led_cost(mut w: World, dx: i32, dy: i32) -> i32 {
+    let before = w.players[0].life
+    led_mark(mut w, dx, dy, w.tick)
+    bursts(mut w)
+    before - w.players[0].life
+}
+
+test "champion: a hard shell has three times the life and four more armour on each kind" {
+    for kind in [ANT, WASP, BEETLE] {
+        let w = led_floor()
+        let i = led_at(mut w, kind, HARD_SHELL, 3000, 0)
+        assert w.enemies[i].champion == HARD_SHELL
+        assert w.enemies[i].life == stats(kind).life * 3
+        assert stats_of(w.enemies[i]).armour == stats(kind).armour + 4
+        assert stats_of(w.enemies[i]).speed == stats(kind).speed
+        assert stats_of(w.enemies[i]).warn == stats(kind).warn
+    }
+}
+
+// The damage and life left of one sweep on a still enemy.
+priv fn led_swept(kind: u32, change: u32) -> (i32, i32) {
+    let w = led_floor()
+    let i = led_at(mut w, kind, change, 1000, 0)
+    let p = w.players[0]
+    let order = Order.to(p.x + 2000, p.y)
+    order.held = true
+    order.stand = true
+    let orders: Vec<Order> = []
+    orders.push(order)
+    step(mut w, orders)
+    let none: Vec<Order> = []
+    for _ in 0..30u32 {
+        for e in w.events {
+            if e.kind == HIT { return (e.a, w.enemies[i].life) }
+        }
+        step(mut w, none)
+    }
+    (0, 0)
+}
+
+test "champion: a hard shell turns part of a real sweep aside" {
+    for kind in [ANT, WASP, BEETLE] {
+        let (plain, _) = led_swept(kind, 0)
+        let (hard, left) = led_swept(kind, HARD_SHELL)
+        assert plain > 5
+        assert hard == plain - 4
+        assert left == stats(kind).life * 3 - hard
+    }
+}
+
+test "champion: a quick one has its own speed and warnings on each kind" {
+    let kinds: [u32; 3] = [ANT, WASP, BEETLE]
+    let speeds: [i32; 3] = [132, 110, 81]
+    let warns: [u32; 3] = [13, 15, 18]
+    for k in 0..3u64 {
+        let w = led_floor()
+        let i = led_at(mut w, kinds[k], QUICK, 3000, 0)
+        let e = w.enemies[i]
+        assert stats_of(e).speed == speeds[k]
+        assert stats_of(e).warn == warns[k]
+        assert e.life == stats(kinds[k]).life
+        assert charge_warn_of(e) == 27
+        make_champion(mut w.enemies[i], 0)
+        assert charge_warn_of(w.enemies[i]) == CHARGE_WARN
+    }
+}
+
+test "champion: a quick ant walks faster and warns for a shorter time in the fight" {
+    let w = led_floor()
+    let p = w.players[0]
+    let _ = add_enemy(mut w, ANT, p.x + 5000, p.y)
+    make_champion(mut w.enemies[0], QUICK)
+    led_steps(mut w, 12)
+    assert w.enemies[0].vel_x == -132 && w.enemies[0].vel_y == 0
+    let none: Vec<Order> = []
+    let timer: u32 = 0
+    for _ in 0..120u32 {
+        step(mut w, none)
+        if led_told(w, WARNED) > 0 {
+            timer = w.enemies[0].timer
+            break
+        }
+    }
+    assert timer == 13
+}
+
+test "champion: a quick beetle warns 27 ticks for a charge whose line stays true" {
+    let w = led_floor()
+    let p = w.players[0]
+    let _ = add_enemy(mut w, BEETLE, p.x + 6000, p.y)
+    make_champion(mut w.enemies[0], QUICK)
+    let none: Vec<Order> = []
+    let warned = false
+    for _ in 0..12u32 {
+        step(mut w, none)
+        if led_told(w, WARNED) > 0 {
+            warned = true
+            break
+        }
+    }
+    assert warned && w.enemies[0].charging && w.enemies[0].timer == 27
+    led_steps(mut w, 27)
+    assert w.enemies[0].state == STRIKING
+    assert w.enemies[0].timer <= CHARGE_TICKS && w.enemies[0].timer >= CHARGE_TICKS - 1
+    let x = w.enemies[0].x
+    led_steps(mut w, 1)
+    assert x - w.enemies[0].x == CHARGE_STEP
+}
+
+test "champion: every change keeps the radius, reach, damage, strike and rest" {
+    for kind in [ANT, WASP, BEETLE] {
+        for change in [HARD_SHELL, QUICK, BURSTING] {
+            let w = led_floor()
+            let i = led_at(mut w, kind, change, 3000, 0)
+            let got = stats_of(w.enemies[i])
+            let common = stats(kind)
+            assert got.radius == common.radius && got.reach == common.reach && got.damage == common.damage
+            assert got.strike == common.strike && got.rest == common.rest
+        }
+    }
+}
+
+test "champion: a bursting one lays its mark where it fell and nothing happens before tick 36" {
+    let w = led_floor()
+    let i = led_at(mut w, ANT, BURSTING, 1500, 0)
+    let x = w.enemies[i].x
+    let y = w.enemies[i].y
+    let fell = w.tick
+    hit_enemy(mut w, i, 1000)
+    assert w.bursts.len() == 1
+    assert w.bursts[0].x == x && w.bursts[0].y == y && w.bursts[0].at == fell + 36
+    assert led_told(w, FALL) == 1 && led_told(w, CHAMPION_FELL) == 1
+    for _ in 0..36u32 {
+        led_steps(mut w, 1)
+        assert led_told(w, BURST) == 0 && w.players[0].life == most_life(w)
+    }
+    led_steps(mut w, 1)
+    assert led_told(w, BURST) == 1 && w.bursts.is_empty()
+    assert w.players[0].life == most_life(w) - 20
+    for e in w.events {
+        if e.kind == BURST { assert e.a == 1 && e.x == x && e.y == y }
+    }
+}
+
+test "champion: a common bug and the other two lay no mark" {
+    for change in [0u32, HARD_SHELL, QUICK] {
+        let w = led_floor()
+        let i = led_at(mut w, ANT, change, 1500, 0)
+        hit_enemy(mut w, i, 1000)
+        assert w.bursts.is_empty()
+        assert led_told(w, CHAMPION_FELL) == if change == 0 { 0u32 } else { 1u32 }
+    }
+}
+
+test "champion: a burst reaches 2,048 and not 2,049, and harms no bug" {
+    assert BURST_REACH == 2048 && BURST_DAMAGE == 20 && BURST_AFTER == 36
+    let near = led_floor()
+    assert led_cost(mut near, 2048, 0) == 20
+    let far = led_floor()
+    assert led_cost(mut far, 2049, 0) == 0
+    assert led_told(far, BURST) == 1
+    let w = led_floor()
+    let i = led_at(mut w, ANT, 0, 1500, 0)
+    let life = w.enemies[i].life
+    let _ = led_cost(mut w, 1500, 0)
+    assert w.enemies[i].life == life
+}
+
+test "champion: a burst costs nothing where a blow would not" {
+    let dashing = led_floor()
+    dashing.players[0].dashing = true
+    assert led_cost(mut dashing, 0, 0) == 0
+    let down = led_floor()
+    down.players[0].down = true
+    assert led_cost(mut down, 0, 0) == 0
+    let safe = led_floor()
+    safe.players[0].unharmed = 10
+    assert led_cost(mut safe, 0, 0) == 0
+    let waiting = led_floor()
+    waiting.players[0].hurt_wait = 10
+    assert led_cost(mut waiting, 0, 0) == 0
+    for e in waiting.events {
+        if e.kind == BURST { assert e.a == 0 }
+    }
+    let done = start_dungeon(1, 1)
+    done.dungeon.finished = true
+    assert led_cost(mut done, 0, 0) == 0
+}
+
+test "champion: a wall of a dungeon stops a burst" {
+    let w = start_dungeon(1, 1)
+    let found = false
+    for row in 0..TILES {
+        for col in 0..(TILES - 2) {
+            let tiles = w.dungeon.tiles.view_of()
+            if found || solid(tiles, col, row) || solid(tiles, col + 2, row) || !solid(tiles, col + 1, row) { continue }
+            found = true
+            w.players[0].x = col * UNIT + UNIT / 2
+            w.players[0].y = row * UNIT + UNIT / 2
+        }
+    }
+    assert found
+    assert led_cost(mut w, 2048, 0) == 0
+    assert led_cost(mut w, 0, 0) == 20
+}
+
+test "champion: two bursts at once cost 20" {
+    let w = led_floor()
+    let before = w.players[0].life
+    led_mark(mut w, 0, 0, w.tick)
+    led_mark(mut w, 100, 0, w.tick)
+    bursts(mut w)
+    assert w.players[0].life == before - 20 && w.bursts.is_empty()
+    assert led_told(w, BURST) == 2
+}
+
+// Bob falls, a mark is laid in that tick, and the ticks run until he stands.
+priv fn led_fallen_and_risen(mut w: World) -> bool {
+    strike_hero(mut w, 100000)
+    let due = w.tick + BURST_AFTER
+    led_mark(mut w, 0, 0, due)
+    w.tick += 1
+    let none: Vec<Order> = []
+    for _ in 0..80u32 {
+        step(mut w, none)
+        if led_told(w, ROSE) > 0 { return w.bursts.is_empty() && w.players[0].life == most_life(w) }
+    }
+    false
+}
+
+test "champion: a mark laid as Bob falls is gone when he stands, in a dungeon and in the arena" {
+    let dungeon = start_dungeon_loot(1, 1)
+    assert led_fallen_and_risen(mut dungeon)
+    let arena = start_loot(1)
+    assert led_fallen_and_risen(mut arena)
+    assert arena.champions
+}
+
+@derive(Copy)
+priv struct Led {
+    packs: u32
+    champions: u32
+    hard: u32
+    quick: u32
+    bursting: u32
+}
+
+priv fn led_count(mut t: Led, change: u32) {
+    t.champions += 1
+    if change == HARD_SHELL { t.hard += 1 }
+    if change == QUICK { t.quick += 1 }
+    if change == BURSTING { t.bursting += 1 }
+}
+
+// 18 to 22 in 100 packs have one, and each change is 28 to 38 in 100 of them.
+priv fn led_in_bounds(t: Led) -> bool {
+    let often = t.champions * 100 >= t.packs * 18 && t.champions * 100 <= t.packs * 22
+    let even = true
+    for n in [t.hard, t.quick, t.bursting] {
+        if n * 100 < t.champions * 28 || n * 100 > t.champions * 38 { even = false }
+    }
+    often && even
+}
+
+test "champion: in 1,000 dungeons about one pack in five is led by one, never two" {
+    let t = Led { packs: 0, champions: 0, hard: 0, quick: 0, bursting: 0 }
+    for number in 1..1001u32 {
+        let w = start_dungeon(1, number)
+        champions_on(mut w)
+        t.packs += w.pack_no
+        let seen: u32 = 0
+        for i in 0..w.enemies.len() {
+            let e = w.enemies[i]
+            let first = e.pack != seen
+            if first { seen = e.pack }
+            if e.champion == 0 { continue }
+            // Only the first of a pack, and the hall is one pack.
+            if !first { let _ = dbg("champion: number $number, pack ${e.pack}") }
+            assert first
+            led_count(mut t, e.champion)
+        }
+    }
+    let _ = dbg("CHAMPIONS ${t.packs} packs, ${t.champions} champions: ${t.hard} hard, ${t.quick} quick, ${t.bursting} bursting")
+    assert led_in_bounds(t)
+}
+
+test "champion: 10,000 rolls are in the same bounds" {
+    let rng = std.rand.seeded(7)
+    let t = Led { packs: 10000, champions: 0, hard: 0, quick: 0, bursting: 0 }
+    for _ in 0..10000u32 {
+        let change = champion_roll(mut rng)
+        if change != 0 { led_count(mut t, change) }
+    }
+    assert led_in_bounds(t)
+}
+
+priv fn led_changes(w: World) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for e in w.enemies {
+        out.push(e.champion)
+    }
+    out
+}
+
+priv fn led_same(a: [u32], b: [u32]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+test "champion: one number gives the same champions whatever the run's seed" {
+    for number in 1..50u32 {
+        let a = start_dungeon_loot(1, number)
+        let b = start_dungeon_loot(999, number)
+        assert led_same(led_changes(a).view_of(), led_changes(b).view_of())
+    }
+}
+
+test "champion: the arena's first packs are the same after a fall" {
+    let w = start_loot(14)
+    let none: Vec<Order> = []
+    w.players[0].unharmed = 1000000
+    led_steps(mut w, 400)
+    let first: Vec<u32> = []
+    for e in w.enemies {
+        first.push(e.champion)
+    }
+    let led: u32 = 0
+    for c in first {
+        if c != 0 { led += 1 }
+    }
+    assert led > 0
+    w.players[0].unharmed = 0
+    strike_hero(mut w, 100000)
+    for _ in 0..80u32 {
+        step(mut w, none)
+        if led_told(w, ROSE) > 0 { break }
+    }
+    assert w.champions && w.enemies.is_empty()
+    w.players[0].unharmed = 1000000
+    let fresh = start_loot(14)
+    fresh.players[0].unharmed = 1000000
+    led_steps(mut w, 1)
+    led_steps(mut fresh, 1)
+    assert !w.enemies.is_empty()
+    assert led_same(led_changes(w).view_of(), led_changes(fresh).view_of())
+    assert w.rng_champions.state == fresh.rng_champions.state
+}
+
+// Whether the two hold the same bugs on the same spots, champions aside.
+priv fn led_same_bugs(a: World, b: World) -> bool {
+    if a.enemies.len() != b.enemies.len() || a.rng_packs.state != b.rng_packs.state { return false }
+    if a.rng_fight.state != b.rng_fight.state || a.next_id != b.next_id { return false }
+    for i in 0..a.enemies.len() {
+        let x = a.enemies[i]
+        let y = b.enemies[i]
+        if x.kind != y.kind || x.x != y.x || x.y != y.y || x.pack != y.pack { return false }
+    }
+    true
+}
+
+test "champion: switched on or off, a number gives the same place, kinds, spots and packs" {
+    for number in 1..50u32 {
+        let off = start_dungeon(3, number)
+        let on = start_dungeon(3, number)
+        champions_on(mut on)
+        assert place_print(off.dungeon) == place_print(on.dungeon)
+        assert led_same_bugs(off, on)
+    }
+    let off = start_arena(3)
+    let on = start_arena(3)
+    champions_on(mut on)
+    led_steps(mut off, 1)
+    led_steps(mut on, 1)
+    assert !off.enemies.is_empty() && led_same_bugs(off, on)
+}
+
+test "champion: the runs that are played have them and the trial and measuring scenes do not" {
+    assert start_loot(1).champions
+    assert start_dungeon_loot(1, 1).champions
+    let worn: Vec<Worn> = []
+    let carried: Vec<Worn> = []
+    let next = start_dungeon_from(2, 2, worn.view_of(), carried.view_of())
+    assert next.champions && next.enemies.len() > 0
+    assert !start_quiet(1).champions && !start_arena(1).champions && !start_dungeon(1, 1).champions
+    assert !start_measure(1).champions && !start_dungeon_measure(1, 1).champions
+    assert !start_worn(1, 1).champions && !start_dressed(1, 1, false, []).champions
+    for e in start_dungeon_measure(1, 1).enemies {
+        assert e.champion == 0
+    }
+}
+
+test "champion: every one leaves a find, and a better one more often" {
+    for seed in 1..60u64 {
+        let w = start_loot(seed)
+        w.waves = false
+        // Out of the tongue's reach, so that it stays on the ground.
+        let i = led_at(mut w, ANT, HARD_SHELL, 9000, 0)
+        hit_enemy(mut w, i, 1000)
+        led_steps(mut w, 1)
+        assert w.loot.ground.len() == 1 && led_told(w, DROPPED) == 1
+    }
+    let row = loot_row(Fallen { kind: ANT, champion: true, last_side: false, last_hall: false })
+    assert row.pebble == 500 && row.shell == 350 && row.pearl == 150
+}
+
+test "champion: last in the side room it uses that room's row" {
+    let row = loot_row(Fallen { kind: ANT, champion: true, last_side: true, last_hall: false })
+    assert row.pebble == 0 && row.shell == 700 && row.pearl == 300
+}
+
+test "champion: a champion keeps its change and its hurt when sent home" {
+    let w = start_dungeon_loot(1, 1)
+    let led = false
+    for i in 0..w.enemies.len() {
+        if w.enemies[i].champion == 0 { continue }
+        led = true
+        w.enemies[i].life -= 5
+    }
+    assert led
+    let before = led_changes(w)
+    let life: Vec<i32> = []
+    for e in w.enemies {
+        life.push(e.life)
+    }
+    send_home(mut w)
+    assert led_same(led_changes(w).view_of(), before.view_of())
+    for i in 0..w.enemies.len() {
+        assert w.enemies[i].life == life[i]
+    }
+}

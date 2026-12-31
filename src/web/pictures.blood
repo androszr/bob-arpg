@@ -1,0 +1,279 @@
+namespace game
+
+// The pictures of the finds and of Bob dressed, for the backpack's panel: flat
+// rectangles made from the drawings Bob is made of, and as text for the page
+// (web/words.js). Picture only.
+
+/// A rectangle of a picture, in Bob's pixels, in one of his colours.
+@derive(Copy)
+pub struct Flat {
+    pub x0: f32
+    pub y0: f32
+    pub x1: f32
+    pub y1: f32
+    pub colour: u32
+}
+
+// Bare Bob's square: its side and its left top, which holds Long Reed,
+// Whetstone and Heron Brow's crest.
+priv const PICTURE_BOB_SIDE: f32 = 21.0
+priv const PICTURE_BOB_LEFT: f32 = -2.9
+priv const PICTURE_BOB_TOP: f32 = -5.6
+// The ink round a cell, and how far a cell laps into a neighbour at its right
+// or below, so that no line shows between cells when they lean: a screen pixel
+// or so, and never past the ink's own edge.
+priv const PICTURE_CELL_INK: f32 = 0.333
+priv const PICTURE_LAP: f32 = 0.33
+// Swords lean this many degrees in their slot.
+priv const PICTURE_SWORD_TURN: u32 = 36
+// The share of the square a find fills, and the least it is measured as, so that
+// a small piece is not blown up.
+priv const PICTURE_FILL: f32 = 0.883
+priv const PICTURE_LEAST: f32 = 3.6
+
+// Cells of one colour side by side in a row: from column `col`, `long` of them.
+@derive(Copy)
+priv struct Run {
+    row: i32
+    col: i32
+    long: i32
+    colour: u32
+}
+
+// Adds a cell to the runs, growing the last one where it goes on.
+priv fn add_cell(mut runs: Vec<Run>, row: i32, col: i32, colour: u32) {
+    let count = runs.len()
+    if count > 0 {
+        let last = runs[count - 1]
+        if last.row == row && last.colour == colour && last.col + last.long == col {
+            last.long += 1
+            runs[count - 1] = last
+            return
+        }
+    }
+    runs.push(Run { row: row, col: col, long: 1, colour: colour })
+}
+
+// The one helper for cells: with `inked`, first every run's ink, a third of a
+// pixel larger on each side, and then every run's colour.
+priv fn lay_runs(mut out: Vec<Flat>, runs: [Run], inked: bool) {
+    if inked {
+        for r in runs {
+            let x = r.col.to_f32()
+            let y = r.row.to_f32()
+            out.push(Flat {
+                x0: x - PICTURE_CELL_INK, y0: y - PICTURE_CELL_INK, x1: x + r.long.to_f32() + PICTURE_CELL_INK, y1: y + 1.0 + PICTURE_CELL_INK,
+                colour: OUTLINE,
+            })
+        }
+    }
+    for r in runs {
+        let x = r.col.to_f32()
+        let y = r.row.to_f32()
+        let end = r.col + r.long
+        let right: f32 = 0.0
+        for n in runs {
+            if n.row == r.row && n.col == end { right = PICTURE_LAP }
+        }
+        out.push(Flat { x0: x, y0: y, x1: end.to_f32() + right, y1: y + 1.0, colour: r.colour })
+        // Down into the cells below, and nowhere else: there the ink keeps its
+        // width. The next row is laid later and covers what lapped into it.
+        for n in runs {
+            if n.row != r.row + 1 { continue }
+            let from = if n.col > r.col { n.col } else { r.col }
+            let to = if n.col + n.long < end { n.col + n.long } else { end }
+            if from >= to { continue }
+            out.push(Flat {
+                x0: from.to_f32(), y0: y + 0.5, x1: to.to_f32(), y1: y + 1.0 + PICTURE_LAP, colour: r.colour,
+            })
+        }
+    }
+}
+
+priv fn drawn_runs(rows: [str], no: u32) -> Vec<Run> {
+    let runs: Vec<Run> = []
+    for i in 0..rows.len() {
+        let row = rules.clamp_i32(i.to_i64(), 0, 64)
+        for j in 0..rows[i].len() {
+            let c = rows[i].byte(j)
+            if c == '.' { continue }
+            add_cell(mut runs, row, rules.clamp_i32(j.to_i64(), 0, 64), letter(c, no))
+        }
+    }
+    runs
+}
+
+// The pieces in the order of their front, what stands in front last; an inked
+// one with its ink just before it. Only those whose middle lies left of `half`.
+priv fn lay_pieces(mut out: Vec<Flat>, found: [Piece], half: f32) {
+    let order: Vec<Piece> = []
+    for p in found {
+        if (p.x0 + p.x1) * 0.5 >= half { continue }
+        order.push(p)
+        // Insertion, so that pieces of one front keep their order.
+        let at = order.len() - 1
+        while at > 0 && order[at - 1].z1 > p.z1 {
+            order[at] = order[at - 1]
+            at -= 1
+        }
+        order[at] = p
+    }
+    for p in order {
+        if p.edge {
+            let ink = cover_of(p, false)
+            out.push(Flat { x0: ink.left, y0: ink.top, x1: ink.right, y1: ink.bottom, colour: OUTLINE })
+        }
+        out.push(Flat { x0: p.x0, y0: p.y0, x1: p.x1, y1: p.y1, colour: p.colour })
+    }
+}
+
+/// The picture of find `no`, 1 to `rules.FINDS`: a sword with its grip, one
+/// glove or shoe of the pair, armor, helmet or belt whole, and the drawings of
+/// charms, necklaces and rings.
+pub fn find_flat(no: u32) -> Vec<Flat> {
+    let out: Vec<Flat> = []
+    if no == 0 || no > rules.FINDS { return out }
+    let drawn = small_rows(no)
+    if !drawn.is_empty() {
+        let runs = drawn_runs(drawn.view_of(), no)
+        lay_runs(mut out, runs.view_of(), false)
+        return out
+    }
+    let place = rules.gear_place(no)
+    if place == rules.SWORD {
+        let rows = sword_rows(no)
+        rows.push(".K..")
+        rows.push(".K..")
+        let runs = drawn_runs(rows.view_of(), no)
+        lay_runs(mut out, runs.view_of(), true)
+        return out
+    }
+    let outfit = Outfit.of([rules.Worn { no: no, roll: 0 }])
+    let found = pieces(outfit, false)
+    let one_of_pair = place == rules.GLOVES || place == rules.SHOES
+    lay_pieces(mut out, found.view_of(), if one_of_pair { 7.5f32 } else { 100.0f32 })
+    out
+}
+
+/// Bob from the front, dressed: the ink edge of his bare body, its colours, what
+/// he wears and his sword.
+pub fn bob_flat(outfit: Outfit) -> Vec<Flat> {
+    let body: Vec<Run> = []
+    for row in 0i32..15 {
+        for col in 0i32..15 {
+            let colour = body_colour(false, row.to_u32().to_u64(), col.to_u32().to_u64())
+            if colour != BOB_COLOURS { add_cell(mut body, row, col, colour) }
+        }
+    }
+    let out: Vec<Flat> = []
+    lay_runs(mut out, body.view_of(), true)
+    let found = pieces(outfit, false)
+    lay_pieces(mut out, found.view_of(), 100.0)
+    let sword: Vec<Run> = []
+    for cell in sword_cells(outfit.sword, false) {
+        add_cell(mut sword, cell.row, cell.col, cell.colour)
+    }
+    lay_runs(mut out, sword.view_of(), true)
+    out
+}
+
+// --- as text ------------------------------------------------------------------
+
+// Hundredths of a pixel, held inside the line's numbers.
+priv fn hundredths(value: f32) -> u64 {
+    std.f32.clamp(value * 100.0 + 0.5, 0.0, 1000000.0).to_u32().to_u64()
+}
+
+priv fn push_hex(mut out: str, amount: f32) {
+    let digits = "0123456789abcdef"
+    let value = std.f32.clamp(amount * 255.0 + 0.5, 0.0, 255.0).to_u32()
+    let high = (value / 16).to_u64()
+    let low = (value % 16).to_u64()
+    out.push(digits[high..(high + 1)])
+    out.push(digits[low..(low + 1)])
+}
+
+// `<no>|<turn>|<side>|<x> <y> <w> <h> <colour>;...`: the parts moved by `dx`
+// and `dy` into a square of `side`, in whole hundredths of a pixel.
+priv fn push_line(mut out: str, no: u32, turn: u32, side: f32, parts: [Flat], dx: f32, dy: f32) {
+    let size = hundredths(side)
+    out.push("$no|$turn|$size|")
+    for part in parts {
+        let x = hundredths(part.x0 + dx)
+        let y = hundredths(part.y0 + dy)
+        let w = hundredths(part.x1 - part.x0)
+        let h = hundredths(part.y1 - part.y0)
+        out.push("$x $y $w $h ")
+        let c = bob_colour(part.colour, false)
+        push_hex(mut out, c.r)
+        push_hex(mut out, c.g)
+        push_hex(mut out, c.b)
+        out.push(";")
+    }
+    out.push("\n")
+}
+
+// How much a find may be stretched upward.
+priv fn stretch_most(no: u32) -> f32 {
+    let place = rules.gear_place(no)
+    if place == rules.ARMOR || place == rules.BELT { return 2.6 }
+    if place == rules.SHOES || place == rules.HELMET { return 1.5 }
+    1.0
+}
+
+// One find in the middle of its square, a margin round it.
+priv fn push_find(mut out: str, no: u32) {
+    let parts = find_flat(no)
+    let left: f32 = 1000.0
+    let top: f32 = 1000.0
+    let right: f32 = -1000.0
+    let bottom: f32 = -1000.0
+    for p in parts {
+        left = std.f32.min(left, p.x0)
+        top = std.f32.min(top, p.y0)
+        right = std.f32.max(right, p.x1)
+        bottom = std.f32.max(bottom, p.y1)
+    }
+    let wide = right - left
+    let tall = bottom - top
+    let turn: u32 = 0
+    let longest = std.f32.max(std.f32.max(wide, tall), PICTURE_LEAST)
+    if rules.gear_place(no) == rules.SWORD {
+        turn = PICTURE_SWORD_TURN
+        // What the leaning drawing takes up.
+        let angle = PICTURE_SWORD_TURN.to_f32() * std.f32.PI / 180.0
+        let cos = std.f32.cos(angle)
+        let sin = std.f32.sin(angle)
+        // Short swords share one scale; only a longer one is drawn smaller.
+        longest = std.f32.max(std.f32.max(wide * cos + tall * sin, wide * sin + tall * cos), 11.0)
+    }
+    let side = longest / PICTURE_FILL
+    let ky = std.f32.max(1.0, std.f32.min(stretch_most(no), longest / tall))
+    let middle = (top + bottom) * 0.5
+    if ky > 1.0 {
+        for i in 0..parts.len() {
+            let p = parts[i]
+            p.y0 = middle + (p.y0 - middle) * ky
+            p.y1 = middle + (p.y1 - middle) * ky
+            parts[i] = p
+        }
+    }
+    push_line(mut out, no, turn, side, parts.view_of(), side * 0.5 - (left + right) * 0.5, side * 0.5 - middle)
+}
+
+/// A line for each find, the page's pictures.
+pub fn picture_text() -> str {
+    let out: str = ""
+    for no in 1..(rules.FINDS + 1) {
+        push_find(mut out, no)
+    }
+    out
+}
+
+/// Dressed Bob as one such line, its number 0.
+pub fn bob_text(outfit: Outfit) -> str {
+    let out: str = ""
+    let parts = bob_flat(outfit)
+    push_line(mut out, 0, 0, PICTURE_BOB_SIDE, parts.view_of(), -PICTURE_BOB_LEFT, -PICTURE_BOB_TOP)
+    out
+}

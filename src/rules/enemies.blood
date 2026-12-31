@@ -41,6 +41,8 @@ pub struct Enemy {
     pub struck_by: u32
     pub pack: u32
     pub awake: bool
+    /// What a champion does (champions.blood); 0 is a common bug.
+    pub champion: u32
 }
 
 /// The neighbours of each tick: keys of (cell, place in the list), sorted, and
@@ -69,7 +71,7 @@ pub fn add_enemy(mut world: World, kind: u32, x: i32, y: i32) -> u32 {
         id: id, kind: kind, x: at_x, y: at_y, prev_x: at_x, prev_y: at_y, face_x: -UNIT, face_y: 0,
         vel_x: 0, vel_y: 0, life: enemy_life(kind), state: COMING, timer: 0, charging: false,
         charge_hit: false, rest: 0, charge_rest: 0, stagger: 0, flash: 0, struck_by: 0, pack: 0,
-        awake: true,
+        awake: true, champion: 0,
     })
     id
 }
@@ -170,6 +172,7 @@ priv fn arrive(mut world: World) {
     // All ants, ants with wasps (1 in 3) or ants with beetles (1 in 5).
     let mixed = world.rng_packs.range_i32(0, 3)
     let spot = pack_spot(mut world.rng_packs, hero, world.posts.view_of())
+    let first = world.enemies.len()
     for _ in 0..size {
         let kind = if mixed == 1 && world.rng_packs.range_i32(0, 3) == 0 {
             WASP
@@ -185,6 +188,9 @@ priv fn arrive(mut world: World) {
         let id = add_enemy(mut world, kind, at.x, at.y)
         if id != 0 { world.enemies[world.enemies.len() - 1].pack = world.pack_no }
     }
+    if !world.champions { return }
+    let change = champion_roll(mut world.rng_champions)
+    if first < world.enemies.len() { make_champion(mut world.enemies[first], change) }
 }
 
 priv fn wake_near(mut world: World) {
@@ -302,7 +308,7 @@ priv fn warn(mut e: Enemy, ticks: u32, charge: bool) {
 
 // A new step toward Bob, and a warning when one may begin.
 priv fn decide(mut e: Enemy, hero: Player, tick: u32, mut busy: u32, ground: Dungeon) -> bool {
-    let kind = stats(e.kind)
+    let kind = stats_of(e)
     let dx = hero.x - e.x
     let dy = hero.y - e.y
     let far = length(dx, dy)
@@ -347,7 +353,8 @@ priv fn decide(mut e: Enemy, hero: Player, tick: u32, mut busy: u32, ground: Dun
     if near && e.rest == 0 {
         warn(mut e, kind.warn, false)
     } else if e.kind == BEETLE && e.charge_rest == 0 && far >= CHARGE_NEAR && far <= CHARGE_FAR {
-        warn(mut e, CHARGE_WARN, true)
+        let ticks = charge_warn_of(e)
+        warn(mut e, ticks, true)
     } else {
         return false
     }
@@ -368,7 +375,7 @@ priv fn act(mut world: World, i: u64, mut busy: u32) {
         return
     }
     let hero = world.players[0]
-    let kind = stats(e.kind)
+    let kind = stats_of(e)
     let blow: i32 = 0
     if e.state == WARNING {
         if e.timer > 0 { e.timer -= 1 }

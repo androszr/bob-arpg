@@ -10,17 +10,29 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
 <title>Bob: Total Debug</title>
-<meta name="description" content="A fast action game about a green frog with a sword and far too many bugs. For desktop Chrome.">
+<meta name="description" content="A fast action game about a green frog with a sword and far too many bugs. For a computer or a phone.">
 <link rel="stylesheet" href="page.css">
 </head>
 <body>
 <canvas id="scene"></canvas>
 <p id="line" hidden></p>
 <ul id="finds"></ul>
+<div id="hits"></div>
 <div id="names"></div>
 <div id="bag" hidden></div>
 <div id="summary" hidden></div>
 <div id="lesson" hidden></div>
+<div id="t-stick" hidden><i></i></div>
+<button type="button" id="t-strike" class="t-button" data-touch="strike">Strike</button>
+<button type="button" id="t-dash" class="t-button" data-touch="dash">Dash</button>
+<button type="button" id="t-flare" class="t-button" data-touch="flare">Flare</button>
+<button type="button" id="t-bag" class="t-button" data-touch="backpack">Backpack</button>
+<button type="button" id="t-take" class="t-button" data-touch="take" hidden></button>
+<div id="t-after" hidden>
+<button type="button" class="t-button" data-touch="next">Next dungeon</button>
+<button type="button" class="t-button" data-touch="again">Again</button>
+</div>
+<button type="button" id="t-skip" class="t-button" data-touch="skip" hidden>Skip</button>
 <p id="note" hidden></p>
 <script type="module" src="main.js"></script>
 </body>

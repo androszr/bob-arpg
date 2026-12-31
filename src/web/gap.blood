@@ -13,6 +13,7 @@ pub const GAP_CLEAR: u8 = 4
 pub const GAP_DEPTH: u8 = 5
 pub const GAP_RESOLVE: u8 = 6
 pub const GAP_TEXTURE: u8 = 7
+pub const GAP_SHADOW_TARGET: u8 = 8
 
 /// The kinds of part in a frame.
 pub const PART_KIT: u8 = 0
@@ -49,6 +50,13 @@ pub fn Gap.plain_target(mut g: Gap, id: u32, width: u32, height: u32) {
     g.order(GAP_PLAIN_TARGET, id)
     g.bytes.push_u32_le(width)
     g.bytes.push_u32_le(height)
+}
+
+/// Target `id`: a square depth texture that reading compares against, and no
+/// colour.
+pub fn Gap.shadow_target(mut g: Gap, id: u32, size: u32) {
+    g.order(GAP_SHADOW_TARGET, id)
+    g.bytes.push_u32_le(size)
 }
 
 pub fn Gap.bind(mut g: Gap, id: u32) {
@@ -123,7 +131,8 @@ pub fn Frame.add_record(mut f: Frame, stream: u8, text: str) {
 
 /// Words for the page: slot 0 the line about a taken find, 1 what is worn, 2 the
 /// names of finds near Bob, 3 the closing words, 4 the first-run words,
-/// 5 the backpack's panel.
+/// 5 the backpack's panel, 6 the pictures of the finds, 7 dressed Bob's, 8 what
+/// the buttons show by touch, 9 the numbers over heavy hits.
 pub fn Frame.add_text(mut f: Frame, slot: u8, text: str) {
     let bytes = std.bytes.Bytes.new()
     bytes.push_byte(slot)

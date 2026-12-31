@@ -1,0 +1,120 @@
+namespace game
+
+priv fn screen() -> Screen {
+    Screen { vp: view_proj(1.6, 0.0, 0.0), width: 1280.0, height: 800.0 }
+}
+
+priv fn struck(turn: u32, far: f32, age: f32) -> Blow {
+    let angle = std.f32.TAU * turn.to_f32() / 16.0
+    let dx = std.f32.cos(angle)
+    let dz = std.f32.sin(angle)
+    Blow { x: far * dx, z: far * dz, away_x: dx, away_z: dz, bob_x: 0.0, bob_z: 0.0, amount: 25, age: age }
+}
+
+// Where a point of the world is on the canvas, in pixels from the top left.
+priv fn point_at(x: f32, y: f32, z: f32) -> [f32; 2] {
+    let at = project(screen().vp, x, y, z)
+    [(at.x + 1.0) * screen().width / 2.0, (1.0 - at.y) * screen().height / 2.0]
+}
+
+priv fn from_him(l: Label) -> f32 {
+    let mid = point_at(0.0, 0.9, 0.0)
+    let dx = l.x.to_f32() - mid[0]
+    let dy = l.y.to_f32() - mid[1]
+    dx * dx + dy * dy
+}
+
+test "effects: no number's middle lies on Bob, whichever way and however far" {
+    let side = 0.9f32
+    let right = point_at(side * std.f32.cos(YAW), 1.0, -side * std.f32.sin(YAW))[0] + 18.0
+    let left = point_at(-side * std.f32.cos(YAW), 1.0, side * std.f32.sin(YAW))[0] - 18.0
+    let top = point_at(0.0, 2.3, 0.0)[1] - 11.0
+    let bottom = point_at(0.0, -0.3, 0.0)[1] + 11.0
+    let distances: [f32; 3] = [0.8, 1.5, 3.0]
+    for turn in 0..16u32 {
+        for far in distances {
+            for step in 0..12u32 {
+                let l = hit_label(struck(turn, far, 0.05 * step.to_f32()), screen(), false)
+                let x = l.x.to_f32()
+                let y = l.y.to_f32()
+                assert x <= left || x >= right || y <= top || y >= bottom
+            }
+        }
+    }
+}
+
+test "effects: each number moves away from Bob, and stands still when calm" {
+    let distances: [f32; 3] = [0.8, 1.5, 3.0]
+    let further: u32 = 0
+    for turn in 0..16u32 {
+        for far in distances {
+            let first = hit_label(struck(turn, far, 0.0), screen(), false)
+            let later = hit_label(struck(turn, far, 0.55), screen(), false)
+            assert from_him(later) >= from_him(first)
+            if from_him(later) > from_him(first) { further += 1 }
+            let a = hit_label(struck(turn, far, 0.0), screen(), true)
+            let b = hit_label(struck(turn, far, 0.55), screen(), true)
+            assert a.x == b.x && a.y == b.y
+        }
+    }
+    assert further == 48
+}
+
+test "effects: a number never grows stronger, and fades to nothing" {
+    let last: u32 = 100
+    for step in 0..13u32 {
+        let l = hit_label(struck(2, 3.0, 0.05 * step.to_f32()), screen(), false)
+        assert l.opacity <= last
+        last = l.opacity
+    }
+    assert hit_label(struck(2, 3.0, 0.0), screen(), false).opacity == 100
+    assert hit_label(struck(2, 3.0, 0.29), screen(), false).opacity == 100
+    assert last == 0
+}
+
+test "effects: a number far off the picture is still a finite whole number" {
+    for turn in 0..16u32 {
+        let l = hit_label(struck(turn, 500.0, 0.1), screen(), false)
+        assert l.x >= -1000 && l.x <= 100000
+        assert l.y >= -1000 && l.y <= 100000
+    }
+}
+
+test "effects: the page is told a line a number, its place, strength and damage" {
+    let numbers: Vec<Blow> = []
+    let none = hit_labels(numbers.view_of(), screen(), false)
+    assert none == ""
+    numbers.push(struck(2, 3.0, 0.0))
+    numbers.push(struck(9, 3.0, 0.0))
+    let said = hit_labels(numbers.view_of(), screen(), false)
+    let a = hit_label(numbers[0], screen(), false)
+    let b = hit_label(numbers[1], screen(), false)
+    let ax = a.x
+    let ay = a.y
+    let bx = b.x
+    let by = b.y
+    assert said == "$ax $ay 100 25\n$bx $by 100 25\n"
+}
+
+// How far the number was moved off its own place, sideways.
+priv fn moved_aside(b: Blow, screen: Screen) -> f32 {
+    let at = project(screen.vp, b.x, 0.9, b.z)
+    let own = (at.x + 1.0) * screen.width / 2.0
+    hit_label(b, screen, true).x.to_f32() - own
+}
+
+test "effects: the side is decided at the hit, wherever the camera has gone since" {
+    let moved = Screen { vp: view_proj(1.6, 2.5, -1.5), width: 1280.0, height: 800.0 }
+    let distances: [f32; 4] = [0.6, 0.9, 1.3, 3.0]
+    let kept: u32 = 0
+    for turn in 0..16u32 {
+        for far in distances {
+            let b = struck(turn, far, 0.0)
+            let before = moved_aside(b, screen())
+            // Only perspective differs: never a snap back, never the other side.
+            assert std.f32.abs(moved_aside(b, moved) - before) <= 8.0
+            if std.f32.abs(before) > 1.5 { kept += 1 }
+        }
+    }
+    assert kept > 0 && kept < 64
+}

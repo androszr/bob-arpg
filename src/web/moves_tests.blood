@@ -198,41 +198,107 @@ priv fn has_numbers(k: web.GpuBuf, numbers: [f32]) -> bool {
     has(k, bytes.view_of())
 }
 
-priv fn binds(k: web.GpuBuf, mesh: u32) -> bool {
+// How often `want` stands in the orders of `k`.
+priv fn times(k: web.GpuBuf, want: [u8]) -> u32 {
+    let bytes = k.to_vec()
+    let all = bytes.view_of()
+    let found: u32 = 0
+    if want.len() > all.len() { return 0 }
+    for at in 0..(all.len() - want.len() + 1) {
+        let i: u64 = 0
+        while i < want.len() && all[at + i] == want[i] { i += 1 }
+        if i == want.len() { found += 1 }
+    }
+    found
+}
+
+priv fn times_numbers(k: web.GpuBuf, numbers: [f32]) -> u32 {
+    let bytes = bytes_of(numbers)
+    times(k, bytes.view_of())
+}
+
+priv fn times_bound(k: web.GpuBuf, mesh: u32) -> u32 {
     let order = web.GpuBuf.new()
     order.bind_attrib(mesh, 0, 3, 28, 0)
     let bytes = order.to_vec()
-    has(k, bytes.view_of()[16..bytes.len()])
+    times(k, bytes.view_of()[16..bytes.len()])
 }
 
-// Bob's body and his green edge, each as the orders that draw it, stand at one
-// place, turn, size and height, squashed alike.
+// His green outline is his own drawing, nine times over: the mask and eight
+// steps, each with the body's place, meshes, squash, lean, bend and sway.
 priv fn edged_as_bob(shown: Shown) {
+    let posed = shown
+    posed.sway = [0.05, -0.02, 0.03]
+    posed.streaks = Shown.still(shown.pose).streaks
+    let body = web.GpuBuf.new()
+    draw_hero(mut body, posed, quiet().corners, MoveCorners.none(), false)
+    let edge = web.GpuBuf.new()
+    draw_outline(mut edge, posed, quiet().corners, MoveCorners.none())
+    let pose = posed.pose
+    let yaw = YAW + pose.turn
+    let place: [f32; 6] = [pose.x, pose.z, std.f32.cos(yaw), -std.f32.sin(yaw), posed.size, pose.height]
+    assert times_numbers(body, place) == 1
+    assert times_numbers(edge, place) == 9
+    let squash: [f32; 2] = [pose.tall, 2.0 - pose.tall]
+    assert times_numbers(edge, squash) >= 9
+    let lean: [f32; 3] = [LEAN, std.f32.sin(YAW), std.f32.cos(YAW)]
+    assert times_numbers(edge, lean) >= 9
+    let bend: [f32; 3] = [posed.bend_x, posed.bend_z, posed.fold]
+    assert times_numbers(edge, bend) >= 9
+    let sway: [f32; 3] = [posed.sway[0], posed.sway[1], posed.sway[2]]
+    assert times_numbers(edge, sway) >= 9
+    let side = if pose.back { BACK_MESH } else { BODY_MESH }
+    assert times_bound(body, side) == 1
+    assert times_bound(edge, side) == 9
+    let b = posed.blade
+    let resting = if pose.back { SWORD_BACK_MESH } else { SWORD_MESH }
+    assert times_bound(edge, resting) == 9 * times_bound(body, resting)
+    assert times_bound(body, resting) == if b.held { 0u32 } else { 1u32 }
+    let blade: [f32; 6] = [b.x, b.z, b.fx, b.fz, 1.0, b.height]
+    assert times_numbers(edge, blade) == 9 * times_numbers(body, blade)
+    assert (times_numbers(body, blade) > 0) == b.held
+}
+
+test "moves: the streaks behind his sword get no outline" {
+    let shown = Shown.still(upright(false))
+    let at = Blade { held: true, x: 1.5, z: -0.5, height: 1.1, fx: 0.6, fz: 0.8, pitch: 0.2 }
+    shown.blade = Blade { held: true, x: 1.0, z: 0.0, height: 1.0, fx: 1.0, fz: 0.0, pitch: 0.1 }
+    shown.streaks[0] = at
+    let place: [f32; 6] = [at.x, at.z, at.fx, at.fz, 1.0, at.height]
     let body = web.GpuBuf.new()
     draw_hero(mut body, shown, quiet().corners, MoveCorners.none(), false)
-    let edge = web.GpuBuf.new()
-    draw_outline(mut edge, shown, FoeCorners.none(), MoveCorners.none())
-    let pose = shown.pose
-    let yaw = YAW + pose.turn
-    let place: [f32; 6] = [pose.x, pose.z, std.f32.cos(yaw), -std.f32.sin(yaw), shown.size, pose.height]
     assert has_numbers(body, place)
-    assert has_numbers(edge, place)
-    let squash: [f32; 2] = [pose.tall, 2.0 - pose.tall]
-    assert has_numbers(body, squash)
-    assert has_numbers(edge, squash)
-    let bend: [f32; 3] = [shown.bend_x, shown.bend_z, shown.fold]
-    assert has_numbers(body, bend)
-    assert has_numbers(edge, bend)
-    assert binds(body, if pose.back { BACK_MESH } else { BODY_MESH })
-    assert binds(edge, if pose.back { OUTLINE_BACK_MESH } else { OUTLINE_MESH })
-    // The blade in his hand and its edge share a place too.
-    let b = shown.blade
-    let blade: [f32; 6] = [b.x, b.z, b.fx, b.fz, 1.0, b.height]
-    assert has_numbers(body, blade) == b.held
-    assert has_numbers(edge, blade) == b.held
+    let edge = web.GpuBuf.new()
+    draw_outline(mut edge, shown, quiet().corners, MoveCorners.none())
+    assert !has_numbers(edge, place)
 }
 
-test "moves: his green edge has his body's place, turn, size, height, lean and fold" {
+test "moves: the outline steps 3 cm eight ways across the picture" {
+    let from = eye(0.0, 0.0)
+    let way: [f32; 3] = [from[0], from[1] - AIM_HEIGHT, from[2]]
+    let long = std.f32.sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2])
+    let sum: [f32; 3] = [0.0, 0.0, 0.0]
+    for i in 0..8u32 {
+        let step = outline_step(i)
+        let size = std.f32.sqrt(step[0] * step[0] + step[1] * step[1] + step[2] * step[2])
+        assert std.f32.abs(size - 0.03) < 0.0005
+        let along = (step[0] * way[0] + step[1] * way[1] + step[2] * way[2]) / long
+        assert std.f32.abs(along) < 0.0005
+        for j in i + 1..8u32 {
+            let other = outline_step(j)
+            assert std.f32.abs(step[0] - other[0]) + std.f32.abs(step[1] - other[1])
+                + std.f32.abs(step[2] - other[2]) > 0.005
+        }
+        for axis in 0..3u64 {
+            sum[axis] += step[axis]
+        }
+    }
+    for axis in 0..3u64 {
+        assert std.f32.abs(sum[axis]) < 0.0005
+    }
+}
+
+test "moves: his green edge is his own drawing, stepped, at his place, turn, size, height, lean and fold" {
     for back in [false, true] {
         for running in [false, true] {
             for height in [0.0f32, 0.3] {

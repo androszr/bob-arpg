@@ -1,0 +1,294 @@
+namespace game
+
+// A dungeon's level (looks.blood, pieces.blood, level.blood): which look a
+// number has, the pieces and the distance picture, and when they are sent.
+
+priv fn level_dungeon(number: u32) -> Scene {
+    let s = open_scene(1, 0, -1, false, true, true, false)
+    s.open_dungeon(number, 0, false)
+    s
+}
+
+// Draws one picture at `ms` and answers its length in bytes.
+priv fn drawn(mut s: Scene, ms: f64) -> u64 {
+    let frame = s.picture(ms, 1600.0, 1000.0, 2.0)
+    frame.len()
+}
+
+priv fn tiles_of(number: u32) -> Vec<u8> {
+    let s = level_dungeon(number)
+    s.world.dungeon.tiles.slice(0, s.world.dungeon.tiles.len())
+}
+
+// Whether a frame holds the gap order `op` with `first` as its first number.
+priv fn gap_order(bytes: [u8], op: u8, first: u32) -> bool {
+    let at: u64 = 0
+    loop {
+        if at + 5 > bytes.len() { break }
+        let long: u64 = bytes[at + 1].to_u64() + bytes[at + 2].to_u64() * 256
+            + bytes[at + 3].to_u64() * 65536 + bytes[at + 4].to_u64() * 16777216
+        if bytes[at] == PART_GAP {
+            let i = at + 5
+            loop {
+                if i >= at + 5 + long { break }
+                let order = bytes[i]
+                let numbers: u64 = if order == 1 || order == 4 { 4 } else if order == 2 { 3 } else if order == 3 { 1 } else { 2 }
+                if order == op && bytes[i + 1].to_u32() == first { return true }
+                i += 1 + 4 * numbers
+            }
+        }
+        at += 5 + long
+    }
+    false
+}
+
+test "level: the number alone gives the look, the three taking turns" {
+    assert look_of(0) == LOOK_TODAY
+    assert look_of(1) == LOOK_CELLARS
+    assert look_of(2) == LOOK_ROOTS
+    assert look_of(3) == LOOK_COMB
+    assert look_of(4) == LOOK_CELLARS
+    assert look_of(999999) == LOOK_COMB
+}
+
+test "level: a look asked for wins over the number and outlives N" {
+    let s = level_dungeon(1)
+    assert s.look() == LOOK_CELLARS
+    s.input(INPUT_LOOK, 3.0, 0.0)
+    assert s.look() == LOOK_COMB
+    s.world.dungeon.finished = true
+    s.input(INPUT_NEXT, 0.0, 0.0)
+    assert s.world.dungeon.number == 2
+    assert s.look() == LOOK_COMB
+    s.input(INPUT_LOOK, 0.0, 0.0)
+    assert s.look() == LOOK_ROOTS
+    // Held to the four there are.
+    s.input(INPUT_LOOK, 9.0, 0.0)
+    assert s.look() == LOOK_COMB
+}
+
+test "level: the arena and the crowd keep today's look, whatever is asked" {
+    let arena = open_scene(1, 0, -1, false, true, true, false)
+    arena.input(INPUT_LOOK, 2.0, 0.0)
+    assert arena.look() == LOOK_TODAY
+    let crowd = open_scene(1, 4, -1, false, true, false, false)
+    assert crowd.look() == LOOK_TODAY
+}
+
+test "level: the mix of a number and a tile lies in 0 to 1 and repeats" {
+    let differ: u32 = 0
+    for x in 0..40u32 {
+        let a = level_mix(1, x, 7, 0)
+        assert a >= 0.0 && a <= 1.0
+        assert a == level_mix(1, x, 7, 0)
+        if a != level_mix(4, x, 7, 0) { differ += 1 }
+    }
+    assert differ > 30
+}
+
+test "level: the pieces of a number are the same twice and those of 1 and 4 differ" {
+    let tiles = tiles_of(1)
+    let none: [rules.Lamp; 0] = []
+    let first = piece_numbers(level_pieces(LOOK_COMB, 1, tiles.view_of(), none).view_of())
+    let again = piece_numbers(level_pieces(LOOK_COMB, 1, tiles.view_of(), none).view_of())
+    let fourth = piece_numbers(level_pieces(LOOK_COMB, 4, tiles.view_of(), none).view_of())
+    assert first.len() > 0 && first.len() % 12 == 0
+    assert first.len() == again.len()
+    for i in 0..first.len() { assert first[i] == again[i] }
+    // Another number: another count of columns' things, or other places.
+    let differ = first.len() != fourth.len()
+    if !differ {
+        for i in 0..first.len() {
+            if first[i] != fourth[i] { differ = true }
+        }
+    }
+    assert differ
+}
+
+test "level: every piece sinks with a spot in or beside a wall, and there are not too many" {
+    for number in [1u32, 2, 3] {
+        let tiles = tiles_of(number)
+        let none: [rules.Lamp; 0] = []
+        let pieces = level_pieces(look_of(number), number, tiles.view_of(), none)
+        assert pieces.len() > 0 && pieces.len() <= MOST_PIECES
+        for p in pieces {
+            let found = false
+            for way in 0..5u64 {
+                let dx: f32 = if way == 1 { 0.6 } else if way == 2 { -0.6 } else { 0.0 }
+                let dz: f32 = if way == 3 { 0.6 } else if way == 4 { -0.6 } else { 0.0 }
+                let tx = std.f32.floor(p.ax + dx + 20.0)
+                let tz = std.f32.floor(p.az + dz + 20.0)
+                if rules.solid(tiles.view_of(), tx.to_i32(), tz.to_i32()) { found = true }
+            }
+            assert found
+        }
+    }
+}
+
+test "level: the specks are 90, 80 and 110, small, and the same twice" {
+    assert motes(LOOK_CELLARS, 1).len() == 90
+    assert motes(LOOK_ROOTS, 2).len() == 80
+    let embers = motes(LOOK_COMB, 3)
+    assert embers.len() == 110
+    let again = motes(LOOK_COMB, 3)
+    for i in 0..embers.len() {
+        assert embers[i].sx >= 0.02 && embers[i].sx <= 0.05
+        assert embers[i].x == again[i].x
+    }
+    assert motes(LOOK_TODAY, 1).len() == 0
+}
+
+test "level: the distance picture is above 0 on the floor and below in the walls" {
+    let tiles = tiles_of(1)
+    let none: [Light; 0] = []
+    let field = field_of(tiles.view_of(), none)
+    assert field.len() == 320 * 320 * 4
+    for ty in 0..40i32 {
+        for tx in 0..40i32 {
+            let x = tx.to_u32().to_u64() * 8 + 4
+            let y = ty.to_u32().to_u64() * 8 + 4
+            let at = (y * 320 + x) * 4
+            if rules.solid(tiles.view_of(), tx, ty) {
+                assert field[at] < 127
+            } else {
+                assert field[at] > 128
+            }
+            assert field[at + 2] == 0
+            assert field[at + 3] == 255
+        }
+    }
+}
+
+test "level: a light of the level's own reaches 4.5 m into the distance picture" {
+    let tiles = tiles_of(1)
+    let lights: [Light; 1] = [Light { x: 0.0, z: 0.0, w: 1.0 }]
+    let field = field_of(tiles.view_of(), lights)
+    let near: u64 = (160 * 320 + 160) * 4 + 2
+    let far: u64 = (160 * 320 + 160 + 8 * 5) * 4 + 2
+    assert field[near] > 200
+    assert field[far] == 0
+}
+
+test "level: a level is sent once, never in the first picture, and again after N" {
+    let s = level_dungeon(1)
+    let first = s.picture(0.0, 800.0, 600.0, 1.0)
+    assert s.level.sends == 0
+    assert !gap_order(first.view_of(), GAP_SHADOW_TARGET, 7)
+    assert edge_of(s) == 0.0
+    let second = s.picture(17.0, 800.0, 600.0, 1.0)
+    assert s.level.sends == 1
+    assert gap_order(second.view_of(), GAP_SHADOW_TARGET, 7)
+    assert gap_order(second.view_of(), GAP_BIND, 7)
+    assert edge_of(s) == 1.0
+    let third = s.picture(34.0, 800.0, 600.0, 1.0)
+    assert s.level.sends == 1
+    assert !gap_order(third.view_of(), GAP_SHADOW_TARGET, 7)
+    assert gap_order(third.view_of(), GAP_BIND, 7)
+    s.world.dungeon.finished = true
+    s.input(INPUT_NEXT, 0.0, 0.0)
+    let _ = drawn(mut s, 51.0)
+    assert s.level.sends == 2
+    assert s.level.number == 2 && s.level.look == LOOK_ROOTS
+    let _ = drawn(mut s, 68.0)
+    assert s.level.sends == 2
+}
+
+test "level: a level is never sent with a change of clothes" {
+    let s = level_dungeon(1)
+    let _ = drawn(mut s, 0.0)
+    rules.wear_most(mut s.world)
+    let _ = drawn(mut s, 17.0)
+    assert s.sends > 0
+    assert s.level.sends == 0
+    let _ = drawn(mut s, 34.0)
+    assert s.level.sends == 1
+}
+
+test "level: with his clothes kept, the next dungeon is in its own look from its first picture" {
+    let s = level_dungeon(1)
+    rules.wear_most(mut s.world)
+    for i in 0..3u32 { let _ = drawn(mut s, i.to_f64() * 17.0) }
+    let sent = s.sends
+    let had = s.dressed
+    assert sent > 0 && had.armor != 0 && s.level.sends == 1
+    s.world.dungeon.finished = true
+    s.input(INPUT_NEXT, 0.0, 0.0)
+    let _ = drawn(mut s, 51.0)
+    // The clothes are not sent again, so the level need not wait for them.
+    assert s.sends == sent && s.dressed.armor == had.armor
+    assert s.level.sends == 2 && s.level.look == LOOK_ROOTS
+    assert edge_of(s) == 1.0
+}
+
+test "level: no picture passes 2 MiB, with every find worn" {
+    let s = level_dungeon(1)
+    rules.wear_most(mut s.world)
+    for i in 0..5u32 {
+        assert drawn(mut s, i.to_f64() * 17.0) <= 2097152
+    }
+    assert s.level.sends == 1
+    s.world.dungeon.finished = true
+    s.input(INPUT_NEXT, 0.0, 0.0)
+    for i in 5..10u32 {
+        assert drawn(mut s, i.to_f64() * 17.0) <= 2097152
+    }
+    assert s.level.sends == 2
+}
+
+test "level: the light's view holds Bob in its middle and 17 m round him inside" {
+    let s = level_dungeon(1)
+    let way = shades_of(look_of(s.world.dungeon.number)).way
+    let m = sun_view(way, 3.0, -4.0)
+    let middle = project(m, 3.0, 0.0, -4.0)
+    assert std.f32.abs(middle.x) < 0.002 && std.f32.abs(middle.y) < 0.002
+    for i in 0..16u32 {
+        let turn = i.to_f32() * 0.3927
+        let p = project(m, 3.0 + 17.0 * std.f32.cos(turn), 0.0, -4.0 + 17.0 * std.f32.sin(turn))
+        assert std.f32.abs(p.x) <= 1.0 && std.f32.abs(p.y) <= 1.0
+        assert p.depth > -1.0 && p.depth < 1.0
+    }
+}
+
+test "level: the light's view does not move for a step smaller than its pixel" {
+    let way = shades_of(LOOK_ROOTS).way
+    let at = sun_view(way, 0.0, 0.0)
+    let near = sun_view(way, 0.004, 0.0)
+    for i in 0..16u64 {
+        assert at.at[i] == near.at[i]
+    }
+    let far = sun_view(way, 1.0, 0.0)
+    let moved = false
+    for i in 0..16u64 {
+        if at.at[i] != far.at[i] { moved = true }
+    }
+    assert moved
+}
+
+test "level: the arena's and the crowd's pictures hold no shadow and no level" {
+    let arena = open_scene(1, 0, -1, false, true, true, false)
+    let crowd = open_scene(1, 20, -1, false, true, false, false)
+    for i in 0..4u32 {
+        let a = arena.picture(i.to_f64() * 17.0, 800.0, 600.0, 1.0)
+        let c = crowd.picture(i.to_f64() * 17.0, 800.0, 600.0, 1.0)
+        for frame in [a.view_of(), c.view_of()] {
+            assert !gap_order(frame, GAP_SHADOW_TARGET, 7)
+            assert !gap_order(frame, GAP_BIND, 7)
+        }
+    }
+    assert arena.level.sends == 0 && crowd.level.sends == 0
+    assert edge_of(arena) == 0.0 && edge_of(crowd) == 0.0
+}
+
+test "level: a few bugs throw whole shadows and a crowd's weigh little" {
+    assert bug_shadow(0) == 1.0
+    assert bug_shadow(8) == 1.0
+    assert bug_shadow(19) < 1.0 && bug_shadow(19) > bug_shadow(30)
+    assert bug_shadow(30) < 0.2
+    assert bug_shadow(500) == bug_shadow(30)
+}
+
+test "level: while calm the lamps' time stands still" {
+    assert level_time(12.5, false) == 12.5
+    assert level_time(12.5, true) == 0.0
+    assert level_time(99.0, true) == level_time(12.5, true)
+}

@@ -11,6 +11,10 @@
 //   node tools/check-feel.mjs feedback   flash, sparks, sound, its key, reduced
 //                                        motion, a click during a hit pause
 //   node tools/check-feel.mjs events     the two counted events, nothing sent out
+//   node tools/check-feel.mjs effects    the numbers over heavy hits, the click
+//                                        before a bug strikes, the hum and the
+//                                        flare's white flash, with pictures in
+//                                        build/feel-effects/
 //
 // Exit 0 or 1.
 import { spawnSync } from 'node:child_process';
@@ -51,7 +55,7 @@ function decode(a) {
   return {
     enemies, tick: a[1], x: a[2], y: a[3], goalX: a[6], goalY: a[7], running: a[8] === 1,
     matrix: a.slice(12, 28), width: a[30], height: a[31], inside: a[33], kills: a[34], life: a[35],
-    state: a[36], sweeps: a[37],
+    state: a[36], sweeps: a[37], flares: a[38],
     print: (BigInt(a[29]) * 4294967296n + BigInt(a[28])).toString(16).padStart(16, '0'),
     flashes, sparks, marks, bodies, trail, shake: Math.hypot(shakeX, shakeZ), pause, holds,
     on: on === 1, calm: calm === 1, starts,
@@ -106,7 +110,7 @@ async function feedback(base) {
   // reaches nothing, and the window Chrome opens by itself is smaller.
   const chrome = await startChrome({ args: ['--window-size=1280,900'] });
   try {
-    await open(chrome, base, '?arena=1');
+    await open(chrome, base, '?arena=1&seed=1');
     await chrome.run('(window.game.stop(), window.game.setSize(1280, 800), window.clockMs = 0, window.game.draw(0))');
     // One picture, or `n`; answers the last read-out.
     const draw = async (n = 1) => decode(await chrome.run(`(() => {
@@ -331,10 +335,219 @@ async function events(base) {
   }
 }
 
-const CASES = { smooth, feedback, events };
+// --- effects ----------------------------------------------------------------
+
+// The kinds of src/web/sound.blood.
+const WARN = 13;
+const HUM_KIND = 14;
+// A pixel as white as only a flash, this many at least in one, and never more
+// than this part of the picture.
+const WHITE = 240;
+const FLASH_LEAST = 5000;
+const FLASH_MOST_PART = 0.1;
+
+// A page stopped and drawn a tick at a time.
+async function stoppedAt(chrome, base, query) {
+  await open(chrome, base, query);
+  await chrome.run('(window.game.stop(), window.game.setSize(1280, 800), window.clockMs = 0, window.game.draw(0))');
+  return async (n = 1) => decode(await chrome.run(`(() => {
+    for (let i = 0; i < ${n}; i += 1) { window.clockMs += ${TICK_MS}; window.game.draw(window.clockMs); }
+    return window.game.state();
+  })()`));
+}
+
+const shot = async (chrome, path) => {
+  const picture = await chrome.send('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(path, Buffer.from(picture.data, 'base64'));
+};
+
+// Draws one picture and counts its white pixels, read right after it is drawn.
+// With `keep`, the canvas itself as a PNG too: a screenshot of a stopped page
+// can show an older picture.
+const whites = (chrome, keep = false) => chrome.run(`(() => {
+  window.clockMs += ${TICK_MS};
+  window.game.draw(window.clockMs);
+  const gl = window.game.context();
+  const { width, height } = window.game.canvas;
+  const png = ${keep} ? window.game.canvas.toDataURL('image/png').split(',')[1] : '';
+  const pixels = new Uint8Array(width * height * 4);
+  gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+  let n = 0;
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (pixels[i] >= ${WHITE} && pixels[i + 1] >= ${WHITE} && pixels[i + 2] >= ${WHITE}) n += 1;
+  }
+  return { n, of: width * height, png };
+})()`);
+const savePng = (path, png) => writeFileSync(path, Buffer.from(png, 'base64'));
+
+const flareAt = async (chrome, x, y) => {
+  const send = mouse(chrome);
+  await send('mouseMoved', x, y, { button: 'none', buttons: 0 });
+  await send('mousePressed', x, y, { button: 'right', buttons: 2 });
+  await send('mouseReleased', x, y, { button: 'right', buttons: 0 });
+};
+
+// One flare: the white pixels before it and in each of 40 pictures from it on,
+// with a picture saved in the flash's third.
+async function flare(chrome, base, query, save) {
+  const draw = await stoppedAt(chrome, base, query);
+  await draw(90);
+  const before = await whites(chrome);
+  await flareAt(chrome, 900, 300);
+  const after = [];
+  const pngs = [];
+  for (let i = 0; i < 40; i += 1) {
+    const seen = await whites(chrome, save !== undefined);
+    after.push(seen.n - before.n);
+    pngs.push(seen.png);
+  }
+  // The pictures running in which the ground is white.
+  const first = after.findIndex((n) => n >= FLASH_LEAST);
+  let long = 0;
+  while (first >= 0 && after[first + long] >= FLASH_LEAST) long += 1;
+  // The third picture of the flash.
+  if (save !== undefined && long > 2) savePng(save, pngs[first + 2]);
+  return {
+    before: before.n, of: before.of, long, most: Math.max(...after),
+    rest: Math.max(0, ...after.slice(first + long)), stray: after.filter((n) => n >= FLASH_LEAST).length - long,
+  };
+}
+
+const flashed = (seen, from, to) => seen.long >= from && seen.long <= to && seen.stray === 0
+  && seen.most <= seen.of * FLASH_MOST_PART;
+const told = (seen) => `${seen.before} white before; ${seen.long} pictures running with at least ${FLASH_LEAST} more, `
+  + `most ${seen.most} of ${seen.of}, then ${seen.rest}`;
+
+async function effects(base) {
+  const out = `${ROOT}build/feel-effects`;
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(out, { recursive: true });
+  const chrome = await startChrome({ args: ['--window-size=1280,900'] });
+  try {
+    // The flash, in the empty arena, and on the painted floors of the three looks.
+    const arena = await flare(chrome, base, '?arena=1&quiet=1', `${out}/flare.png`);
+    report('1 a flare lights the ground white for a moment',
+      arena.before === 0 && arena.rest === 0 && flashed(arena, 6, 9), told(arena));
+    for (const [name, number] of [['cellars', 1], ['roots', 2], ['comb', 3]]) {
+      const floor = await flare(chrome, base, `?dungeon=${number}&seed=1`, `${out}/flare-${name}.png`);
+      report(`2 the flash on the floor of the ${name}`, flashed(floor, 6, 9) && floor.rest < FLASH_LEAST / 5,
+        told(floor));
+    }
+    const calm = (value) => chrome.send('Emulation.setEmulatedMedia',
+      { features: [{ name: 'prefers-reduced-motion', value }] });
+    await calm('reduce');
+    const still = await flare(chrome, base, '?arena=1&quiet=1');
+    await calm('');
+    report('3 with reduced motion it lasts half as long',
+      still.before === 0 && still.rest === 0 && flashed(still, 3, 5), told(still));
+
+    // The crowd: the numbers, the clicks and the hum.
+    const draw = await stoppedAt(chrome, base, '?measure=1');
+    await chrome.run(`(() => {
+      const sound = window.game.sound;
+      const play = sound.play.bind(sound);
+      window.heard = [];
+      sound.play = (starts) => {
+        for (const { kind } of starts) window.heard.push({ kind, at: window.clockMs });
+        play(starts);
+      };
+    })()`);
+    const sound = () => chrome.run(`({ made: window.game.sound.context !== null,
+      humming: window.game.sound.humming, level: window.game.sound.level() })`);
+    // `n` pictures, each with its read-out and the numbers over it.
+    const watch = async (n) => (await chrome.run(`(() => {
+      const seen = [];
+      for (let i = 0; i < ${n}; i += 1) {
+        window.clockMs += ${TICK_MS};
+        window.game.draw(window.clockMs);
+        const shown = [...document.querySelectorAll('#hits span')].filter((s) => !s.hidden).map((s) => s.textContent);
+        seen.push({ state: window.game.state(), shown });
+      }
+      return seen;
+    })()`)).map(({ state, shown }) => ({ at: decode(state), shown }));
+
+    let now = await draw(60);
+    const before = await sound();
+    const send = mouse(chrome);
+    const shift = (type) => key(chrome, type, 'ShiftLeft', 'Shift', 16);
+    const nearest = (at) => [...at.enemies].sort((a, b) => Math.hypot(a.x - at.x, a.y - at.y)
+      - Math.hypot(b.x - at.x, b.y - at.y))[0];
+    let aim = onScreen(now, nearest(now).x, nearest(now).y);
+    await shift('rawKeyDown');
+    await send('mouseMoved', ...aim, { button: 'none', buttons: 0 });
+    await send('mousePressed', ...aim);
+    now = await draw(3);
+    const after = await sound();
+
+    const pictures = [];
+    let saved = 0;
+    for (let i = 0; i < 180; i += 1) {
+      const seen = await watch(5);
+      pictures.push(...seen);
+      now = seen.at(-1).at;
+      if (seen.at(-1).shown.length > saved) {
+        saved = seen.at(-1).shown.length;
+        await shot(chrome, `${out}/numbers.png`);
+      }
+      aim = onScreen(now, nearest(now).x, nearest(now).y);
+      await send('mouseMoved', ...aim, { button: 'left', buttons: 1 });
+    }
+    await flareAt(chrome, ...aim);
+    // The third picture of the flash: two after the one that shows the flare.
+    for (let i = 0; i < 30 && (await draw()).flares === now.flares; i += 1);
+    await draw();
+    const lit = await whites(chrome, true);
+    savePng(`${out}/flare-crowd.png`, lit.png);
+    await send('mouseReleased', ...aim);
+    await shift('keyUp');
+
+    // After the button is let go: when the last blow fell, and what still shows.
+    const rest = await watch(180);
+    let blow = -1;
+    let lives = new Map(now.enemies.map((e) => [e.id, e.life]));
+    let kills = now.kills;
+    rest.forEach(({ at }, i) => {
+      if (at.kills > kills || at.enemies.some((e) => lives.has(e.id) && e.life < lives.get(e.id))) blow = i;
+      lives = new Map(at.enemies.map((e) => [e.id, e.life]));
+      kills = at.kills;
+    });
+    const late = rest.slice(blow + 62);
+    const all = pictures.concat(rest);
+    const most = Math.max(...all.map((p) => p.shown.length));
+    const wrong = all.flatMap((p) => p.shown).filter((text) => !/^[1-9]\d*$/.test(text));
+    report('4 a number on each heavy hit', most > 0 && most <= 12 && wrong.length === 0
+      && late.length > 0 && late.every((p) => p.shown.length === 0),
+    `${all.filter((p) => p.shown.length > 0).length} of ${all.length} pictures with numbers, most ${most} at once, `
+      + `${wrong.length} not a whole number above 0; ${late.length} pictures from 1 s after the last blow, `
+      + `${late.filter((p) => p.shown.length > 0).length} with a number`);
+
+    const heard = await chrome.run('window.heard');
+    const clicks = heard.filter((h) => h.kind === WARN).map((h) => h.at);
+    const crowded = Math.max(0, ...clicks.map((at) => clicks.filter((t) => t >= at && t - at < 499).length));
+    report('5 a click before a bug strikes', clicks.length > 0 && crowded <= 3,
+      `${clicks.length} clicks, at most ${crowded} in 0.5 s; at ${clicks.slice(0, 12).map((t) => (t / 1000).toFixed(2)).join(' ')}`
+      + `${clicks.length > 12 ? ' ...' : ''} s`);
+
+    await pressM(chrome);
+    await draw(5);
+    const off = await sound();
+    await pressM(chrome);
+    await draw(5);
+    const on = await sound();
+    report('6 a hum behind everything', !before.made && !before.humming && after.humming && after.level === 1
+      && off.level === 0 && on.humming && on.level === 1 && !heard.some((h) => h.kind === HUM_KIND),
+    `before the first press ${before.humming ? 'humming' : 'none'}; after it ${after.humming ? 'humming' : 'none'} `
+      + `at level ${after.level}; after M level ${off.level}; after M again ${on.level}`);
+    report('errors', chrome.errors.length === 0, chrome.errors.join(' | ') || 'none');
+  } finally {
+    await chrome.close();
+  }
+}
+
+const CASES = { smooth, feedback, events, effects };
 const asked = process.argv[2];
 const usage = (why = '') => {
-  console.error(`use: node tools/check-feel.mjs smooth [${TAKE_SCREEN}]|feedback|events${why}`);
+  console.error(`use: node tools/check-feel.mjs smooth [${TAKE_SCREEN}]|feedback|events|effects${why}`);
   process.exit(1);
 };
 if (!Object.hasOwn(CASES, asked ?? '')) usage();

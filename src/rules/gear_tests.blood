@@ -83,9 +83,9 @@ test "gear: an older run keeps three places and its twelve finds where they were
     }
 }
 
-test "gear: a run of today has five places and every find in its own" {
-    let w = gear_world(1)
-    assert w.loot.worn.len() == 5 && places_of(GEAR_WORN) == 5 && finds_of(GEAR_WORN) == 17
+test "gear: set 2 has five places and every find in its own" {
+    let w = gear_of(1, 2, 0)
+    assert w.loot.worn.len() == 5 && places_of(2) == 5 && finds_of(2) == 17
     let want: [u64; 17] = [
         SHOES, SWORD, SWORD, CHARM_PLACE, SHOES, CHARM_PLACE, SWORD, SWORD, SHOES, ARMOR, CHARM_PLACE, CHARM_PLACE,
         ARMOR, ARMOR, GLOVES, GLOVES, GLOVES,
@@ -95,7 +95,7 @@ test "gear: a run of today has five places and every find in its own" {
     }
     let names: [str; 5] = ["Sword", "Armor", "Gloves", "Shoes", "Charm"]
     for i in 0..5u64 {
-        assert place_name_in(GEAR_WORN, i) == names[i]
+        assert place_name_in(2, i) == names[i]
     }
 }
 
@@ -135,9 +135,9 @@ test "gear: an older run never drops one of the new five" {
     }
 }
 
-test "gear: a run of today drops all seventeen, each rank as often as before" {
+test "gear: a run of set 2 drops all seventeen, each rank as often as before" {
     let seen: Vec<u32> = Vec.filled(18, 0u32)
-    let now = gear_dropped(GEAR_WORN, mut seen)
+    let now = gear_dropped(2, mut seen)
     for no in 1..18u64 {
         assert seen[no] > 0
     }
@@ -243,7 +243,7 @@ test "gear: with a backpack a swap moves each find to its place" {
     assert w.loot.worn[GLOVES].no == WASP_HANDS && w.loot.worn[SWORD].no == WHETSTONE && w.loot.bag.is_empty()
 }
 
-test "gear: a fall in the arena leaves five empty places" {
+test "gear: a fall in the arena leaves ten empty places" {
     let w = start_loot(3)
     wear(mut w, BEETLE_BACK, 2)
     strike_hero(mut w, 100000)
@@ -251,8 +251,8 @@ test "gear: a fall in the arena leaves five empty places" {
     for _ in 0..(RISE_AT + 2) {
         step(mut w, none)
     }
-    assert w.loot.gear == GEAR_WORN && w.loot.worn.len() == 5
-    for i in 0..5u64 {
+    assert w.loot.gear == GEAR_WORN && w.loot.worn.len() == 10
+    for i in 0..10u64 {
         assert w.loot.worn[i].no == 0
     }
 }
@@ -268,11 +268,11 @@ test "gear: a fall in a dungeon keeps what he wears in its places" {
     assert w.loot.gear == GEAR_WORN && w.loot.worn[ARMOR].no == BEETLE_BACK
 }
 
-test "gear: live starts have five places and the measured Bob is dressed" {
+test "gear: live starts have ten places and the measured Bob is dressed" {
     assert start_loot(1).loot.gear == GEAR_WORN && start_dungeon_loot(1, 1).loot.gear == GEAR_WORN
     assert start_take(1, false).loot.gear == GEAR_WORN && start_worn(1, 7).loot.worn[SWORD].no == WHETSTONE
     for w in [start_measure(1).loot.worn.clone(), start_dungeon_measure(1, 1).loot.worn.clone()] {
-        assert w.len() == 5
+        assert w.len() == 10
         for i in 0..5u64 {
             assert w[i].no != 0 && gear_place(w[i].no) == i
         }
@@ -299,7 +299,7 @@ test "gear: the set is part of the fingerprint only above 0" {
 }
 
 test "gear: a recording with a set these rules do not know is refused" {
-    let text = "{\"format\":1,\"scene\":\"arena\",\"content\":\"${MOVE_CONTENT}\",\"seed\":\"1\",\"ticks\":1,\"bodies\":0,\"loot\":true,\"gear\":3,\"inputs\":[],\"expect\":[]}"
+    let text = "{\"format\":1,\"scene\":\"arena\",\"content\":\"${MOVE_CONTENT}\",\"seed\":\"1\",\"ticks\":1,\"bodies\":0,\"loot\":true,\"gear\":4,\"inputs\":[],\"expect\":[]}"
     let bytes = std.bytes.of_str(text)
     let refused = false
     let _ = read(bytes.view_of()) catch {
@@ -524,5 +524,675 @@ test "gear: the golden recording of set 2 reaches its answers" {
             ReplayError { .. } => [],
         }
         assert reached.len() > 0 && hex16(reached[reached.len() - 1].fingerprint) == file.expect[file.expect.len() - 1].fingerprint
+    }
+}
+
+// --- ten places (set 3) ---------------------------------------------------
+
+priv fn ten_world(seed: u64) -> World {
+    gear_of(seed, GEAR_TEN, 0)
+}
+
+priv fn ten_new() -> [u32; 13] {
+    [ACORN_CAP, SNAIL_BROW, HERON_BROW, FLY_STRING, RAIN_BEADS, STILL_POND, ROOT_BELT, SNAP_BELT, BREAKWATER,
+        GRIT_RING, DEW_RING, SPARK_RING, SPLINTER_RING]
+}
+
+priv fn ten_said(w: World, kind: u32) -> u32 {
+    let n: u32 = 0
+    for event in w.events {
+        if event.kind == kind { n += 1 }
+    }
+    n
+}
+
+priv fn ten_order(what: u32, slot: u32) -> Order {
+    let order = Order.to(0, 0)
+    order.stay = true
+    order.bag = what
+    order.slot = slot
+    order
+}
+
+// A find lying dx east of Bob, then one tick.
+priv fn ten_lay(mut w: World, no: u32, roll: i32, dx: i32) {
+    let p = w.players[0]
+    let _ = lay(mut w, no, roll, p.x + dx, p.y)
+    let none: Vec<Order> = []
+    step(mut w, none)
+}
+
+priv fn ten_rings(w: World) -> (u32, u32) {
+    (w.loot.worn[RING].no, w.loot.worn[RING_TWO].no)
+}
+
+// What drop_roll gives over many falls, mixed into one number.
+priv fn ten_stream(gear: u32) -> u64 {
+    let h: u64 = 0
+    for seed in 0..50u64 {
+        let loot = Loot.new(seed)
+        loot.on = true
+        loot.gear = gear
+        for i in 0..100u32 {
+            let got = drop_roll(mut loot, Fallen {
+                kind: BEETLE, champion: i % 7 == 0, last_side: i == 50, last_hall: i == 99,
+            })
+            h = mix(h, got.no.to_u64() * 100 + got.roll.to_i64().to_u64())
+        }
+        h = mix(h, loot.rng.state)
+    }
+    h
+}
+
+test "ten: sets 0 to 2 keep their places and finds and drop what they did" {
+    assert places_of(0) == 3 && places_of(1) == 5 && places_of(2) == 5
+    assert finds_of(0) == 12 && finds_of(1) == 17 && finds_of(2) == 17
+    assert ten_stream(0) == 12599952753279937225
+    assert ten_stream(1) == 16772773851955075544
+    assert ten_stream(2) == 16772773851955075544
+}
+
+test "ten: set 3 has ten places, two of them for rings" {
+    let w = ten_world(1)
+    assert GEAR_WORN == 3 && MOST_GEAR == 3 && GEAR_FELT == 2 && GEAR_TEN == 3
+    assert w.loot.worn.len() == 10 && places_of(GEAR_TEN) == 10 && finds_of(GEAR_TEN) == 30
+    let names: [str; 10] = [
+        "Sword", "Armor", "Gloves", "Shoes", "Charm", "Helmet", "Necklace", "Belt", "Ring", "Ring",
+    ]
+    for i in 0..10u64 {
+        assert place_name_in(GEAR_TEN, i) == names[i]
+    }
+    let places: [u64; 13] = [
+        HELMET, HELMET, HELMET, NECKLACE, NECKLACE, NECKLACE, BELT, BELT, BELT, RING, RING, RING, RING,
+    ]
+    let finds = ten_new()
+    for i in 0..13u64 {
+        assert finds[i] == 18 + [0u32, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12][i]
+        assert gear_place(finds[i]) == places[i] && !changes_move(finds[i])
+        assert !find_name(finds[i]).is_empty() && !find_line(finds[i]).is_empty()
+    }
+}
+
+test "ten: every rank has ten finds and every find of set 3 drops" {
+    let ranks: [u32; 3] = [0; 3]
+    for no in 1..(FINDS + 1) {
+        ranks[find_rank(no).to_u64()] += 1
+    }
+    assert ranks[0] == 10 && ranks[1] == 10 && ranks[2] == 10
+    let seen: Vec<u32> = Vec.filled(31, 0u32)
+    let _ = gear_dropped(GEAR_TEN, mut seen)
+    for no in 1..31u64 {
+        assert seen[no] > 0
+    }
+}
+
+test "ten: no new find holds below set 3, also with every find on" {
+    let w = gear_of(1, 2, 0)
+    loot_every(mut w)
+    for no in ten_new() {
+        assert !has_find(w, no)
+    }
+    assert most_life(w) == HERO_LIFE + 22 && sweep_added(w) == 3 && heavy_chance(w) == HEAVY_CHANCE + 10
+}
+
+test "ten: Acorn Cap adds its roll to most life" {
+    let w = ten_world(1)
+    wear(mut w, ACORN_CAP, 15)
+    assert most_life(w) == HERO_LIFE + 15
+    assert roll_low(ACORN_CAP) == 8 && roll_high(ACORN_CAP) == 15
+}
+
+test "ten: after a blow Snail Brow keeps him safe for 30 ticks" {
+    let w = ten_world(1)
+    wear(mut w, SNAIL_BROW, 0)
+    strike_hero(mut w, 10)
+    assert w.players[0].hurt_wait == 30 && w.players[0].life == 90
+    let bare = ten_world(1)
+    strike_hero(mut bare, 10)
+    assert bare.players[0].hurt_wait == HURT_WAIT
+}
+
+test "ten: Heron Brow turns every fifth blow" {
+    let w = ten_world(1)
+    wear(mut w, HERON_BROW, 0)
+    for _ in 0..4u32 {
+        assert gear_hurt(mut w, 6) == 6
+    }
+    assert gear_hurt(mut w, 6) == 0 && w.players[0].hurt_wait == HURT_WAIT
+    assert ten_said(w, TURNED) == 1 && ten_said(w, HURT) == 4
+    assert gear_hurt(mut w, 6) == 6
+    // A blow that would not land is not counted.
+    let blows = w.loot.blows
+    strike_hero(mut w, 6)
+    assert w.loot.blows == blows
+}
+
+test "ten: with Fly String his tongue takes from 4.5 m, not beyond" {
+    let bare = ten_world(1)
+    ten_lay(mut bare, WHETSTONE, 3, 4000)
+    assert bare.loot.worn[SWORD].no == 0
+    let w = ten_world(1)
+    wear(mut w, FLY_STRING, 0)
+    ten_lay(mut w, WHETSTONE, 3, 4000)
+    assert w.loot.worn[SWORD].no == WHETSTONE
+    ten_lay(mut w, OLD_HIDE, 20, 4700)
+    assert w.loot.worn[ARMOR].no == 0
+}
+
+// What a flare, and with Echo Throat its second sound, takes from one ant.
+priv fn ten_flare(rain: i32) -> (i32, i32) {
+    let w = ten_world(4)
+    wear(mut w, ECHO_THROAT, 0)
+    if rain > 0 { wear(mut w, RAIN_BEADS, rain) }
+    let i = gear_mark(mut w, 2000, 0, 100000)
+    let p = w.players[0]
+    let order = Order.to(p.x, p.y)
+    order.stay = true
+    order.flare = true
+    order.aim_x = p.x + 2000
+    order.aim_y = p.y
+    gear_give(mut w, order)
+    let none: Vec<Order> = []
+    for _ in 0..FLARE_WINDUP {
+        step(mut w, none)
+    }
+    let first = 100000 - w.enemies[i].life
+    // Back in reach, for the second sound.
+    w.enemies[i].x = w.players[0].x + 2000
+    w.enemies[i].y = w.players[0].y
+    for _ in 0..ECHO_AFTER {
+        step(mut w, none)
+    }
+    (first, 100000 - w.enemies[i].life - first)
+}
+
+test "ten: Rain Beads adds to what the flare and its echo hurt" {
+    let (flare, echo) = ten_flare(0)
+    let (more, again) = ten_flare(100)
+    assert flare > 0 && echo > 0
+    assert more == flare * 2
+    assert again >= echo * 3 - 2 && again <= echo * 3 + 4
+    assert roll_low(RAIN_BEADS) == 10 && roll_high(RAIN_BEADS) == 20
+}
+
+test "ten: Still Pond readies the flare when life runs low, then waits 1,200 ticks" {
+    let w = ten_world(1)
+    wear(mut w, STILL_POND, 0)
+    w.players[0].flare_wait = 200
+    assert gear_hurt(mut w, 74) == 74
+    assert w.players[0].flare_wait == 200
+    assert gear_hurt(mut w, 1) == 1
+    assert w.players[0].flare_wait == 0 && w.loot.calm_wait == 1200
+    w.players[0].life = 100
+    w.players[0].flare_wait = 200
+    assert gear_hurt(mut w, 80) == 80
+    assert w.players[0].flare_wait == 200
+    let none: Vec<Order> = []
+    for _ in 0..1200u32 {
+        step(mut w, none)
+    }
+    assert w.loot.calm_wait == 0
+    w.players[0].life = 100
+    w.players[0].flare_wait = 200
+    assert gear_hurt(mut w, 80) == 80
+    assert w.players[0].flare_wait == 0
+    // Not from below the quarter.
+    w.loot.calm_wait = 0
+    w.players[0].flare_wait = 200
+    assert gear_hurt(mut w, 5) == 5
+    assert w.players[0].flare_wait == 200
+}
+
+// The flare's wait right after it fires, with a blow that takes him low `after`
+// ticks into its windup; with `after` below 0 the blow lands before it starts.
+priv fn ten_calm_windup(pond: bool, after: i32) -> u32 {
+    let w = ten_world(1)
+    if pond { wear(mut w, STILL_POND, 0) }
+    w.players[0].life = 30
+    if after < 0 { assert gear_hurt(mut w, 10) == 10 }
+    let p = w.players[0]
+    let order = Order.to(p.x, p.y)
+    order.stay = true
+    order.flare = true
+    order.aim_x = p.x + 2000
+    order.aim_y = p.y
+    gear_give(mut w, order)
+    let none: Vec<Order> = []
+    for tick in 0..20i32 {
+        if tick == after { assert gear_hurt(mut w, 10) == 10 }
+        step(mut w, none)
+        if ten_said(w, FLARED) == 1 { return w.players[0].flare_wait }
+    }
+    assert false
+    0
+}
+
+test "ten: a blow during the flare's windup leaves it ready once it has fired" {
+    let spent = FLARE_WAIT - FLARE_WINDUP
+    assert ten_calm_windup(false, 0) == spent
+    assert ten_calm_windup(true, 0) == 0
+    assert ten_calm_windup(true, 5) == 0
+    // A blow before the flare began gave that flare; its wait is then as ever.
+    assert ten_calm_windup(true, -1) == spent
+}
+
+test "ten: Root Belt adds its roll to Reed Cord's run" {
+    let w = ten_world(1)
+    wear(mut w, ROOT_BELT, 5)
+    assert run_speed_of(w, 1000, 0) == 1050
+    wear(mut w, REED_CORD, 10)
+    assert run_speed_of(w, 1000, 0) == 1150
+}
+
+test "ten: Snap Belt takes 3 off the dash's wait, never below 18" {
+    let (far, wait) = gear_dash(GEAR_TEN, SNAP_BELT, 0)
+    assert far == DASH_STEP * 10 && wait == DASH_WAIT - 3
+    let w = ten_world(1)
+    wear(mut w, SNAP_BELT, 0)
+    wear(mut w, INK_WAKE, 0)
+    assert tune_of(w).dash_wait == 18 && w.tune.dash_wait == DASH_WAIT
+    w.tune.dash_wait = 10
+    let bare = ten_world(1)
+    bare.tune.dash_wait = 10
+    assert tune_of(bare).dash_wait == 10
+    wear(mut w, SPRING_LEG, 0)
+    assert tune_of(w).dash_wait == 10
+}
+
+// Dashes past one bug of `kind` 200 south of the line: how far south it is
+// pushed on the tick the dash passes it, and its stagger then.
+priv fn ten_shove(no: u32, kind: u32) -> (i32, u32) {
+    let w = gear_of(1, GEAR_TEN, no)
+    let p = w.players[0]
+    let _ = add_enemy(mut w, kind, p.x + 2500, p.y + 200)
+    let i = w.enemies.len() - 1
+    w.enemies[i].stagger = 100000
+    w.enemies[i].rest = 100000
+    let from = w.enemies[i].y
+    let order = Order.to(p.x, p.y)
+    order.dash = true
+    order.aim_x = p.x + 3000
+    order.aim_y = p.y
+    gear_give(mut w, order)
+    let none: Vec<Order> = []
+    for _ in 0..12u32 {
+        if w.enemies[i].y != from { break }
+        step(mut w, none)
+    }
+    (w.enemies[i].y - from, w.enemies[i].stagger)
+}
+
+test "ten: Breakwater shoves a passed bug off the line and stuns it" {
+    let (by, stands) = ten_shove(BREAKWATER, ANT)
+    assert by == 716 && stands == 9
+    let (beetle, held) = ten_shove(BREAKWATER, BEETLE)
+    assert beetle == 286 && held > 90000
+    let (none, _) = ten_shove(0, ANT)
+    assert none == 0
+}
+
+test "ten: Breakwater alone never gives the dash back" {
+    let w = gear_of(1, GEAR_TEN, BREAKWATER)
+    for dx in [1500i32, 2500, 3500] {
+        let _ = gear_mark(mut w, dx, 100, 1000000)
+    }
+    let p = w.players[0]
+    let order = Order.to(p.x, p.y)
+    order.dash = true
+    order.aim_x = p.x + 3000
+    order.aim_y = p.y
+    let began = w.tick
+    gear_give(mut w, order)
+    let none: Vec<Order> = []
+    for _ in 0..15u32 {
+        step(mut w, none)
+    }
+    assert w.loot.passed.len() == 3 && w.players[0].ready_at - began == DASH_WAIT && !w.loot.sprung
+}
+
+test "ten: Grit Ring adds 1 to a sweep and Spark Ring its roll to heavy hits" {
+    let w = ten_world(1)
+    wear(mut w, GRIT_RING, 0)
+    wear(mut w, SPARK_RING, 6)
+    assert sweep_added(w) == 1 && heavy_chance(w) == HEAVY_CHANCE + 6
+    wear(mut w, WHETSTONE, 4)
+    wear(mut w, NICKED_EDGE, 12)
+    assert sweep_added(w) == 1 && heavy_chance(w) == HEAVY_CHANCE + 18
+    assert roll_low(SPARK_RING) == 4 && roll_high(SPARK_RING) == 6
+}
+
+// Life after five falls from 50, each in its own tick or all in one.
+priv fn ten_falls(at_once: bool) -> i32 {
+    let w = ten_world(1)
+    wear(mut w, DEW_RING, 3)
+    w.players[0].life = 50
+    let none: Vec<Order> = []
+    for _ in 0..5u32 {
+        let i = gear_mark(mut w, 6000, 0, 5)
+        hit_enemy(mut w, i, 10)
+        if !at_once { step(mut w, none) }
+    }
+    w.players[0].life
+}
+
+test "ten: with Dew Ring every fifth fall gives back its number more" {
+    assert ten_falls(false) == 58
+    assert ten_falls(true) == 58
+    assert roll_low(DEW_RING) == 2 && roll_high(DEW_RING) == 4
+}
+
+// A sweep east at one ant, with another beyond its reach: what that one and a
+// third, farther from the struck, lose, and the fight's chances after.
+priv fn ten_splinter(ring: u32, heavy: bool, kind: u32) -> (i32, i32, u64) {
+    let w = ten_world(1)
+    if ring != 0 { wear(mut w, ring, 0) }
+    wear(mut w, NICKED_EDGE, if heavy { 200 } else { -HEAVY_CHANCE })
+    let _ = gear_mark(mut w, 3000, 0, 100000)
+    let p = w.players[0]
+    let _ = add_enemy(mut w, kind, p.x + 5000, p.y)
+    let near = w.enemies.len() - 1
+    w.enemies[near].stagger = 100000
+    w.enemies[near].rest = 100000
+    w.enemies[near].life = 1000
+    let far = gear_mark(mut w, 5500, 0, 1000)
+    gear_strike(mut w, 0)
+    (1000 - w.enemies[near].life, 1000 - w.enemies[far].life, w.rng_fight.state)
+}
+
+test "ten: with Splinter Ring a heavy hit also hurts the nearest bug for 8 before armour" {
+    let (hurt, other, chance) = ten_splinter(SPLINTER_RING, true, ANT)
+    assert hurt == 8 && other == 0
+    let (bare, _, was) = ten_splinter(0, true, ANT)
+    assert bare == 0 && was == chance
+    let (beetle, _, _) = ten_splinter(SPLINTER_RING, true, BEETLE)
+    assert beetle == 4
+    let (plain, _, _) = ten_splinter(SPLINTER_RING, false, ANT)
+    assert plain == 0
+}
+
+test "ten: a first and second ring take both places, a third the lower ranked" {
+    let w = ten_world(1)
+    wear(mut w, GRIT_RING, 0)
+    let (a, b) = ten_rings(w)
+    assert a == GRIT_RING && b == 0
+    wear(mut w, DEW_RING, 2)
+    let (c, d) = ten_rings(w)
+    assert c == GRIT_RING && d == DEW_RING
+    // Two alike: the first goes.
+    wear(mut w, SPARK_RING, 4)
+    let (e, f) = ten_rings(w)
+    assert e == SPARK_RING && f == DEW_RING
+    wear(mut w, SPLINTER_RING, 0)
+    let (g, h) = ten_rings(w)
+    assert g == SPARK_RING && h == SPLINTER_RING
+    assert has_find(w, SPARK_RING) && has_find(w, SPLINTER_RING) && !has_find(w, DEW_RING)
+}
+
+test "ten: the tongue takes a third ring only when it is of a higher rank" {
+    let w = ten_world(1)
+    bag_on(mut w)
+    wear(mut w, GRIT_RING, 0)
+    wear(mut w, SPARK_RING, 4)
+    ten_lay(mut w, DEW_RING, 2, 600)
+    assert w.loot.ground.len() == 1 && w.loot.bag.is_empty()
+    ten_lay(mut w, SPLINTER_RING, 0, -600)
+    let (a, b) = ten_rings(w)
+    assert a == SPLINTER_RING && b == SPARK_RING
+    assert w.loot.bag.len() == 1 && w.loot.bag[0].no == GRIT_RING
+}
+
+test "ten: the same ring is never worn twice, a higher number takes its place" {
+    let w = ten_world(1)
+    bag_on(mut w)
+    wear(mut w, GRIT_RING, 0)
+    wear(mut w, SPARK_RING, 4)
+    ten_lay(mut w, SPARK_RING, 6, 600)
+    let (a, b) = ten_rings(w)
+    assert a == GRIT_RING && b == SPARK_RING && w.loot.worn[RING_TWO].roll == 6
+    assert w.loot.bag.len() == 1 && w.loot.bag[0].roll == 4 && heavy_chance(w) == HEAVY_CHANCE + 6
+    let p = w.players[0]
+    let serial = lay(mut w, SPARK_RING, 5, p.x + 600, p.y)
+    let order = Order.to(0, 0)
+    order.stay = true
+    order.take = serial
+    gear_give(mut w, order)
+    assert w.loot.bag.len() == 2 && w.loot.worn[RING].no == GRIT_RING && w.loot.worn[RING_TWO].roll == 6
+}
+
+test "ten: dropping a worn ring empties its place and the other stays" {
+    let w = ten_world(1)
+    bag_on(mut w)
+    wear(mut w, GRIT_RING, 0)
+    wear(mut w, DEW_RING, 2)
+    gear_give(mut w, ten_order(BAG_DROP_WORN, 8))
+    let (a, b) = ten_rings(w)
+    assert a == 0 && b == DEW_RING && w.loot.ground.len() == 1 && w.loot.ground[0].no == GRIT_RING
+    // The next ring goes to the free place.
+    wear(mut w, SPARK_RING, 4)
+    let (c, d) = ten_rings(w)
+    assert c == SPARK_RING && d == DEW_RING
+}
+
+test "ten: orders 4 and 5 wear a carried ring in the place asked" {
+    let w = ten_world(1)
+    bag_on(mut w)
+    wear(mut w, GRIT_RING, 0)
+    wear(mut w, DEW_RING, 2)
+    w.loot.bag.push(Worn { no: SPARK_RING, roll: 4 })
+    gear_give(mut w, ten_order(BAG_WEAR_RING_TWO, 0))
+    let (a, b) = ten_rings(w)
+    assert a == GRIT_RING && b == SPARK_RING && w.loot.bag[0].no == DEW_RING
+    gear_give(mut w, ten_order(BAG_WEAR_RING, 0))
+    let (c, d) = ten_rings(w)
+    assert c == DEW_RING && d == SPARK_RING && w.loot.bag[0].no == GRIT_RING
+    // The same ring worn in the other place: it goes there.
+    w.loot.bag[0] = Worn { no: SPARK_RING, roll: 6 }
+    gear_give(mut w, ten_order(BAG_WEAR_RING, 0))
+    let (e, f) = ten_rings(w)
+    assert e == DEW_RING && f == SPARK_RING && w.loot.worn[RING_TWO].roll == 6 && w.loot.bag[0].roll == 4
+}
+
+test "ten: orders 4 and 5 do nothing with another find or below set 3" {
+    let w = ten_world(1)
+    bag_on(mut w)
+    w.loot.bag.push(Worn { no: WHETSTONE, roll: 3 })
+    gear_give(mut w, ten_order(BAG_WEAR_RING, 0))
+    assert w.loot.worn[RING].no == 0 && w.loot.worn[SWORD].no == 0 && w.loot.bag.len() == 1
+    let old = gear_of(1, 2, 0)
+    let worn = old.loot.worn.clone()
+    let bag: Vec<Worn> = []
+    bag.push(Worn { no: WHETSTONE, roll: 3 })
+    let out = rearrange(old.loot, mut worn, mut bag, BAG_WEAR_RING, 0)
+    assert out.no == 0 && worn[SWORD].no == 0 && bag.len() == 1
+}
+
+test "ten: a full backpack leaves room for a ring while a ring place is free" {
+    let w = ten_world(1)
+    bag_on(mut w)
+    for _ in 0..MOST_CARRIED {
+        w.loot.bag.push(Worn { no: WHETSTONE, roll: 2 })
+    }
+    wear(mut w, GRIT_RING, 0)
+    assert !no_room(w.loot, DEW_RING) && no_room(w.loot, GRIT_RING)
+    wear(mut w, DEW_RING, 2)
+    assert no_room(w.loot, SPARK_RING) && no_room(w.loot, DEW_RING)
+}
+
+// The ticks a bug of this kind takes to fall to sweeps, on average: the sweeps
+// by their chances, with a splinter counted as a second hit on a heavy one.
+priv fn ten_felling(w: World, kind: u32) -> u64 {
+    let chance = heavy_chance(w).to_i64().to_u64()
+    let splinter = has_find(w, SPLINTER_RING)
+    let armour = stats(kind).armour
+    let added = sweep_added(w)
+    let times = heavy_times(w)
+    let life = clamp_i32(stats(kind).life.to_i64(), 1, 100)
+    let want: Vec<u64> = []
+    want.push(0)
+    for left in 1..(life + 1) {
+        let sum: u64 = 0
+        for roll in SWEEP_LOW..(SWEEP_HIGH + 1) {
+            let plain = damage_times(roll, added, 0, 1, armour)
+            let heavy = damage_times(roll, added, 0, times, armour)
+            if splinter { heavy += damage_times(8, 0, 0, 1, armour) }
+            let a = clamp_i32((left - plain).to_i64(), 0, 1000).to_u32().to_u64()
+            let b = clamp_i32((left - heavy).to_i64(), 0, 1000).to_u32().to_u64()
+            sum += (100 - chance) * (1000000 + want[a]) + chance * (1000000 + want[b])
+        }
+        want.push(sum / 700)
+    }
+    want[want.len() - 1] * sweep_wait_of(w).to_u64()
+}
+
+// Wears these with their highest rolls.
+priv fn ten_outfit(finds: [u32]) -> World {
+    let w = ten_world(1)
+    for no in finds {
+        if no != 0 { wear(mut w, no, roll_high(no)) }
+    }
+    w
+}
+
+test "ten: no sword, gloves and two rings fell a bug in under 65 in 100 of bare's time" {
+    let bare = ten_world(1)
+    let base: [u64; 3] = [ten_felling(bare, ANT), ten_felling(bare, WASP), ten_felling(bare, BEETLE)]
+    let kinds: [u32; 3] = [ANT, WASP, BEETLE]
+    let rings: [u32; 5] = [0, GRIT_RING, DEW_RING, SPARK_RING, SPLINTER_RING]
+    let least: u64 = 1000
+    for sword in [0u32, WHETSTONE, NICKED_EDGE, LONG_REED, TWIN_CUT] {
+        for gloves in [0u32, REED_WRAPS, STONE_FISTS, WASP_HANDS] {
+            for a in 0..5u64 {
+                for b in a..5u64 {
+                    if a == b && a != 0 { continue }
+                    let w = ten_outfit([sword, gloves, rings[a], rings[b]])
+                    assert sweep_wait_of(w) >= 13
+                    let sum: u64 = 0
+                    for k in 0..3u64 {
+                        sum += ten_felling(w, kinds[k]) * 1000 / base[k]
+                    }
+                    if sum / 3 < least { least = sum / 3 }
+                }
+            }
+        }
+    }
+    assert least >= 650
+}
+
+test "ten: no armor and helmet last over 2.0 times as long as bare" {
+    let most: i64 = 0
+    for armor in [0u32, OLD_HIDE, BEETLE_BACK, EBB_MAIL] {
+        for helmet in [0u32, ACORN_CAP, SNAIL_BROW, HERON_BROW] {
+            let w = ten_outfit([armor, helmet])
+            let taken = blunted(w, 6) + blunted(w, 8) + blunted(w, 10)
+            // Snail Brow and Heron Brow each let 4 blows in 5 land.
+            let fifths: i32 = if helmet == SNAIL_BROW || helmet == HERON_BROW { 5 } else { 4 }
+            let lasts = (most_life(w) * 24 * fifths * 1000 / (HERO_LIFE * taken * 4)).to_i64()
+            if lasts > most { most = lasts }
+        }
+    }
+    assert most == 2000
+}
+
+test "ten: no shoes and belt bring the dash's wait under 18" {
+    for shoes in [0u32, INK_WAKE, SPRING_LEG, REED_CORD] {
+        for belt in [0u32, ROOT_BELT, SNAP_BELT, BREAKWATER] {
+            assert tune_of(ten_outfit([shoes, belt])).dash_wait >= 18
+        }
+    }
+}
+
+test "ten: the new counts are part of the fingerprint only from set 3" {
+    let old = gear_of(1, 2, 0)
+    let was = fingerprint(old)
+    old.loot.blows = 3
+    old.loot.calm_wait = 7
+    assert fingerprint(old) == was
+    let w = ten_world(1)
+    let before = fingerprint(w)
+    w.loot.blows = 3
+    let counted = fingerprint(w)
+    assert counted != before
+    w.loot.calm_wait = 7
+    assert fingerprint(w) != counted
+}
+
+priv fn ten_file(gear: u32, worn: str) -> str {
+    "{\"format\":1,\"scene\":\"arena\",\"content\":\"${MOVE_CONTENT}\",\"seed\":\"1\",\"ticks\":1,\"bodies\":0,\"loot\":true,\"bag\":true,\"dungeon\":1,\"gear\":$gear,\"worn\":[$worn],\"inputs\":[],\"expect\":[]}"
+}
+
+priv fn ten_code(gear: u32, worn: str) -> u32 {
+    let text = ten_file(gear, worn)
+    let code: u32 = 0
+    let _ = read(std.bytes.of_str(text).view_of()) catch {
+        ReplayError { code: found, .. } => {
+            code = found
+            Recording.empty()
+        }
+    }
+    code
+}
+
+test "ten: a recording starts with two rings, never the same one twice" {
+    let two = r#"{"at":8,"no":27},{"at":9,"no":29,"roll":5}"#
+    assert ten_code(3, two) == 0
+    let text = ten_file(3, two)
+    let file = read(std.bytes.of_str(text).view_of()) catch { ReplayError { .. } => Recording.empty() }
+    let w = begin(file) catch { ReplayError { .. } => start(0, 0) }
+    let (a, b) = ten_rings(w)
+    assert a == GRIT_RING && b == SPARK_RING
+    let second = r#"{"at":9,"no":27}"#
+    let alone = begin(read(std.bytes.of_str(ten_file(3, second)).view_of()) catch {
+        ReplayError { .. } => Recording.empty()
+    }) catch { ReplayError { .. } => start(0, 0) }
+    let (c, d) = ten_rings(alone)
+    assert c == 0 && d == GRIT_RING
+    assert ten_code(3, r#"{"at":8,"no":27},{"at":9,"no":27}"#) == 12
+    assert ten_code(3, r#"{"at":7,"no":27}"#) == 12
+    assert ten_code(3, r#"{"at":9,"no":18,"roll":9}"#) == 12
+    assert ten_code(2, second) == 12
+}
+
+test "ten: what he wears comes along with each ring in its place" {
+    let worn: Vec<Worn> = []
+    for _ in 0..10u32 {
+        worn.push(Worn { no: 0, roll: 0 })
+    }
+    worn[RING_TWO] = Worn { no: GRIT_RING, roll: 0 }
+    worn[HELMET] = Worn { no: ACORN_CAP, roll: 9 }
+    let none: Vec<Worn> = []
+    let w = start_dungeon_from(1, 2, worn.view_of(), none.view_of())
+    let (a, b) = ten_rings(w)
+    assert a == 0 && b == GRIT_RING && w.loot.worn[HELMET].no == ACORN_CAP
+    assert w.players[0].life == HERO_LIFE + 9
+}
+
+test "ten: the golden recording of set 3 wears two rings and all four new kinds" {
+    provide { std.sys.Host } {
+        let bytes: Vec<u8> = std.sys.Fs.read("replays/loot-8.json") catch {
+            std.sys.IoError { .. } => [],
+        }
+        assert !bytes.is_empty()
+        let file = read(bytes.view_of()) catch {
+            ReplayError { .. } => Recording.empty(),
+        }
+        assert file.gear == 3 && file.dungeon > 0
+        let first: u32 = 0
+        let second: u32 = 0
+        for input in file.inputs {
+            if input.bag == BAG_WEAR_RING { first += 1 }
+            if input.bag == BAG_WEAR_RING_TWO { second += 1 }
+        }
+        assert first > 0 && second > 0
+        let world = begin(file) catch { ReplayError { .. } => start(0, 0) }
+        let orders: Vec<Order> = []
+        let next: u64 = 0
+        for tick in 0..file.ticks {
+            next = orders_at(file, tick, next, mut orders)
+            step(mut world, orders)
+        }
+        let (a, b) = ten_rings(world)
+        assert a != 0 && b != 0 && a != b
+        assert world.loot.worn[HELMET].no != 0 && world.loot.worn[NECKLACE].no != 0 && world.loot.worn[BELT].no != 0
+        assert hex16(fingerprint(world)) == file.expect[file.expect.len() - 1].fingerprint
     }
 }

@@ -46,12 +46,25 @@ pub const INPUT_TAKE: u32 = 25
 pub const INPUT_BAG: u32 = 26
 /// The key X: drop the chosen find.
 pub const INPUT_BAG_DROP: u32 = 27
-/// A press on a row of the panel: x is the row, y 1 for its Drop button.
+/// A press on a slot of the panel: x is the slot (0 to 9 a place, 10 to 21 the
+/// backpack), y 1 for its Drop button.
 pub const INPUT_BAG_ROW: u32 = 28
-/// x is 0 for Escape, 1 for the arrow up, 2 for the arrow down.
+/// x is 0 for Escape and 1 to 4 for the arrows up, down, left and right.
 pub const INPUT_BAG_KEY: u32 = 29
-/// For the checks of what he wears: x is a find to start the run wearing.
+/// For the checks of what he wears: x is a find to start the run wearing, or
+/// above 100 one to start it carrying.
 pub const INPUT_DRESS: u32 = 30
+/// The pointer came to a slot of the panel: x is the slot, which it chooses.
+pub const INPUT_BAG_POINT: u32 = 31
+/// For checks: x is the look to show, 1 to 3, or 0 for the dungeon's own.
+pub const INPUT_LOOK: u32 = 32
+/// The left thumb's push: x to the right, y up, of length 0 or 1.
+pub const INPUT_STICK: u32 = 33
+/// x is 1 while fingers steer, 0 once a mouse or a key does.
+pub const INPUT_TOUCH: u32 = 34
+/// How much of the picture the backpack's sheet covers: x the share of it, 0 to
+/// 1, and y 0 from below, 1 from the right.
+pub const INPUT_SHEET: u32 = 35
 /// A left press on a find in reach steers only when held this many ticks.
 pub const PRESS_HOLD: u32 = 12
 
@@ -59,12 +72,23 @@ pub const PRESS_HOLD: u32 = 12
 // dash of a push is aimed: well ahead, since Bob may run on before the tick.
 priv const AHEAD: i32 = 8
 priv const DASH_AHEAD: i32 = 16
+// The thumb's way comes in this many steps of a turn, so that a trembling one
+// does not write a new order each tick.
+priv const STICK_STEPS: f32 = 64.0
+priv const TURN: f32 = 6.2831853
 
 /// A place in CSS pixels from the canvas's top left.
 @derive(Copy)
 pub struct Spot {
     pub x: f32
     pub y: f32
+}
+
+/// A place on the ground to aim at, in the rules' units.
+@derive(Copy)
+pub struct Aim {
+    pub x: i32
+    pub y: i32
 }
 
 pub struct Controls {
@@ -121,6 +145,15 @@ pub struct Controls {
     pub snatched: u32
     /// Ticks until such a press, still down, becomes a held press; 0 for none.
     pub waiting: u32
+    /// Whether fingers steer, and the left thumb's way on the ground in the
+    /// rules' units, 0 and 0 for none.
+    pub touch: bool
+    pub stick_x: i32
+    pub stick_y: i32
+    /// Where the nearest bug stands, for this tick's aim by touch.
+    pub bug: Option<Aim>
+    /// Whether a key was the last thing that asked for something.
+    pub last_key: bool
 }
 
 pub fn Controls.new() -> Controls {
@@ -132,7 +165,8 @@ pub fn Controls.new() -> Controls {
         stand_down: false, foe: 0, told_foe: 0, find: 0, told_find: 0, told_stand: false, told_flare: false, told_aim_x: 0,
         told_aim_y: 0, go_down: [false; 4], go_tapped: [false; 4], go_over: [false; 4], by_keys: false,
         hit_down: false, hit: false, croak_down: false, croak: false, dash_go_x: 0, dash_go_y: 0,
-        told_go_x: 0, told_go_y: 0, take: false, snatched: 0, waiting: 0,
+        told_go_x: 0, told_go_y: 0, take: false, snatched: 0, waiting: 0, touch: false, stick_x: 0, stick_y: 0,
+        bug: .None, last_key: false,
     }
 }
 
@@ -175,12 +209,26 @@ priv fn push_of(go: [bool; 4]) -> Way {
     if go[3] { right += 1 }
     if go[1] { right -= 1 }
     if up == 0 && right == 0 { return Way { x: 0, y: 0 } }
+    turned_way(up.to_f32(), right.to_f32())
+}
+
+// A way up the screen and to its right, not both 0, turned onto the ground.
+priv fn turned_way(up: f32, right: f32) -> Way {
     let sin = std.f32.sin(YAW)
     let cos = std.f32.cos(YAW)
-    let x = -sin * up.to_f32() + cos * right.to_f32()
-    let y = -cos * up.to_f32() - sin * right.to_f32()
+    let x = -sin * up + cos * right
+    let y = -cos * up - sin * right
     let long = std.f32.sqrt(x * x + y * y)
     Way { x: whole(x / long), y: whole(y / long) }
+}
+
+// The thumb's push (x to the right, y up) as a way on the ground; a push under
+// half its length is none.
+priv fn stick_way(x: f32, y: f32) -> Way {
+    if x * x + y * y < 0.25 { return Way { x: 0, y: 0 } }
+    let step = std.f32.floor(std.f32.atan2(y, x) * STICK_STEPS / TURN + 0.5)
+    let angle = step * TURN / STICK_STEPS
+    turned_way(std.f32.sin(angle), std.f32.cos(angle))
 }
 
 // A part of a way of length one, in the rules' units, rounded.
@@ -222,6 +270,8 @@ priv fn keys_up(mut c: Controls) {
     c.dash_down = false
     c.dash = false
     c.take = false
+    c.stick_x = 0
+    c.stick_y = 0
 }
 
 // The mouse steers from here: the movement keys held wait to be pressed again.
@@ -238,7 +288,39 @@ priv fn held_pixel(v: f32) -> f32 {
     std.f32.clamp(v, -100000.0, 100000.0)
 }
 
+/// Which steers: 0 the keys, 1 the mouse, 2 fingers.
+pub fn Controls.source(c: Controls) -> u32 {
+    if c.touch { 2 } else if c.last_key { 0 } else { 1 }
+}
+
+// Fingers take over, or give the game back to the mouse and keys.
+priv fn set_touch(mut c: Controls, on: bool) {
+    if c.touch == on { return }
+    c.touch = on
+    c.down = false
+    c.clicked = false
+    c.waiting = 0
+    c.flare_down = false
+    if on {
+        // A finger's last place is a poor pointer.
+        c.seen = false
+        c.stand_down = false
+    } else {
+        c.stick_x = 0
+        c.stick_y = 0
+        c.hit_down = false
+        c.croak_down = false
+        c.dash_down = false
+    }
+}
+
 pub fn Controls.event(mut c: Controls, kind: u32, x: f32, y: f32) {
+    if (kind == INPUT_GO && y >= 1.0) || kind == INPUT_HIT_DOWN || kind == INPUT_CROAK_DOWN || kind == INPUT_DASH_DOWN
+        || kind == INPUT_TAKE {
+        c.last_key = true
+    } else if kind == INPUT_DOWN || kind == INPUT_FLARE_DOWN {
+        c.last_key = false
+    }
     let spot = Spot { x: held_pixel(x), y: held_pixel(y) }
     if kind == INPUT_DOWN {
         c.pointer = spot
@@ -266,7 +348,11 @@ pub fn Controls.event(mut c: Controls, kind: u32, x: f32, y: f32) {
             for i in 0..4u64 {
                 held[i] = c.go_down[i] || c.go_tapped[i]
             }
-            let way = push_of(held)
+            let way = if c.stick_x != 0 || c.stick_y != 0 {
+                Way { x: c.stick_x, y: c.stick_y }
+            } else {
+                push_of(held)
+            }
             c.dash_go_x = way.x
             c.dash_go_y = way.y
             if way.x != 0 || way.y != 0 {
@@ -320,6 +406,17 @@ pub fn Controls.event(mut c: Controls, kind: u32, x: f32, y: f32) {
         keys_up(mut c)
     } else if kind == INPUT_TAKE {
         c.take = true
+    } else if kind == INPUT_TOUCH {
+        set_touch(mut c, x >= 1.0)
+    } else if kind == INPUT_STICK {
+        let way = stick_way(held_pixel(x), held_pixel(y))
+        c.stick_x = way.x
+        c.stick_y = way.y
+        // It takes over like a movement key.
+        if way.x != 0 || way.y != 0 {
+            c.go_over = [false; 4]
+            take_keys(mut c)
+        }
     }
 }
 
@@ -398,7 +495,11 @@ pub fn Controls.order(
     for i in 0..4u64 {
         pressed[i] = c.by_keys && !c.go_over[i] && (c.go_down[i] || c.go_tapped[i])
     }
-    let way = push_of(pressed)
+    let way = if c.stick_x != 0 || c.stick_y != 0 {
+        Way { x: c.stick_x, y: c.stick_y }
+    } else {
+        push_of(pressed)
+    }
     c.clicked = false
     c.dash = false
     c.flare = false
@@ -422,6 +523,10 @@ pub fn Controls.order(
         if keyed && !c.seen {
             let at = ahead(hero, way)
             target = .Some(rules.Order.to(at.x, at.y))
+        }
+        // By touch Strike goes for the nearest bug, else ahead.
+        if c.touch && keyed {
+            if c.bug is .Some(b) { target = .Some(rules.Order.to(b.x, b.y)) }
         }
     }
 
@@ -455,6 +560,12 @@ pub fn Controls.order(
             if aim is .Some(a) {
                 order.aim_x = a.x
                 order.aim_y = a.y
+            }
+        }
+        if c.touch {
+            if c.bug is .Some(b) {
+                order.aim_x = b.x
+                order.aim_y = b.y
             }
         }
     }

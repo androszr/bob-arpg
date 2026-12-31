@@ -92,8 +92,8 @@ function animationFaults(path, bytes) {
 function pictureFaults(project) {
   const faults = [];
   const there = project.files.filter((f) => f.startsWith('docs/pictures/'));
-  // The four of the game, the two small ones of "Play online" and the moving one.
-  if (there.length !== 7) faults.push(`there are ${there.length} pictures, not 7`);
+  // The four of the game, the small one of "Play online" and the moving one.
+  if (there.length !== 6) faults.push(`there are ${there.length} pictures, not 6`);
   if (!there.includes(ANIMATION)) faults.push(`${ANIMATION} is missing`);
   let all = 0;
   for (const path of there) {
@@ -173,7 +173,7 @@ function wordFaults(project) {
 // Why a badge leads nowhere, by its words.
 const NO_LINK = {
   'Drawn with WebGL2': 'it names what the browser has to offer, not a page',
-  'Played in desktop Chrome': 'it says where the game runs, not a page',
+  'Played in Chrome, on a computer or a phone': 'it says where the game runs, not a page',
   'Build on macOS with Apple silicon': 'it says what a build needs; the steps are under "Play it"',
   'This is the first version': 'the words are all there is to say',
 };
@@ -218,16 +218,20 @@ function sectionFaults(project) {
   return faults;
 }
 
-const ONLINE = ['https://bob-arpg.vercel.app', 'https://model-trains.vercel.app'];
+const ONLINE = 'https://bob-arpg.vercel.app';
+// The other game has its own page; this one neither links to it nor names it.
+const OTHER_GAME = /model[ -]?trains/i;
 
 function onlineFaults(project) {
   const text = project.read('README.md');
   const first = headings(text).find((h) => h.level === 2)?.words;
   if (first !== 'Play online') return [`the first section is "${first}", not "Play online"`];
   const section = text.slice(text.indexOf('\n## Play online') + 1).split(/\n## /)[0];
-  const [here, trains] = ONLINE.map((at) => section.indexOf(at));
-  const faults = ONLINE.filter((at) => !section.includes(at)).map((at) => `"Play online" does not hold ${at}`);
-  if (!faults.length && here > trains) faults.push('"Play online" does not name this game first');
+  const faults = section.includes(ONLINE) ? [] : [`"Play online" does not hold ${ONLINE}`];
+  for (const at of new Set(text.match(/https:\/\/[a-z0-9.-]+\.vercel\.app/gi))) {
+    if (at !== ONLINE) faults.push(`README.md holds another game's address, ${at}`);
+  }
+  if (OTHER_GAME.test(text)) faults.push('README.md names the other game');
   return faults;
 }
 
@@ -485,16 +489,18 @@ test('readme planted: a contents entry to nowhere and a denied web version', () 
   assert.match(sectionFaults(planted({ 'README.md': '## A\n' })).join(), /no table of contents/);
 });
 
-test('readme: "Play online" comes first and holds both games, this one first', () => {
+test('readme: "Play online" comes first and the page holds only this game', () => {
   assert.deepEqual(onlineFaults(real), []);
 });
 
-test('readme planted: another first section, a game missing and the wrong order', () => {
+test('readme planted: another first section, this game missing and not only this game', () => {
   const page = (body) => onlineFaults(planted({ 'README.md': body })).join('\n');
+  const right = `## Play online\n\n${ONLINE}\n`;
   assert.match(page('# T\n\n## What it is\n\n## Play online\n'), /first section is "What it is"/);
-  assert.match(page(`## Play online\n\n${ONLINE[0]}\n\n## B\n${ONLINE[1]}\n`), /does not hold .*model-trains/);
-  assert.match(page(`## Play online\n\n${ONLINE[1]} ${ONLINE[0]}\n`), /this game first/);
-  assert.equal(page(`## Play online\n\n${ONLINE[0]} ${ONLINE[1]}\n`), '');
+  assert.match(page(`## Play online\n\n## B\n${ONLINE}\n`), /does not hold .*bob-arpg/);
+  assert.match(page(`${right}\n## B\nhttps://another-made-up-game.vercel.app\n`), /address, .*another-made-up-game/);
+  assert.match(page(`${right}\n## B\nModel Trains is also a game.\n`), /names the other game/);
+  assert.equal(page(right), '');
 });
 
 test('readme: no Markdown file holds a long list of programs', () => {

@@ -140,9 +140,9 @@ test('lists planted: a loaded file that is not public is found', () => {
 // --- the public address ----------------------------------------------------------
 
 const HERE = `https://bob-arpg.vercel.app`;
-const OTHER = `https://model-trains.vercel.app`;
+const OTHER = `https://another-made-up-game.vercel.app`;
 const badge = (at) => `[![Play online in your browser](https://img.shields.io/badge/play-online-4b6b52)](${at})`;
-const readme = (...addresses) => `# Game\n\n${addresses.map(badge).join('\n')}\n\n[Model Trains](${OTHER})\n`;
+const readme = (...addresses) => `# Game\n\n${addresses.map(badge).join('\n')}\n\n[Another Game](${OTHER})\n`;
 
 // A laid-out project and a stand-in for the public address. `spoil` changes one
 // answer; it is told the file and how many times that file was asked for.
@@ -173,12 +173,12 @@ function published(t, { text = readme(HERE), spoil = () => {} } = {}) {
 test('live: the badge line gives the address, whatever other games the page holds', () => {
   assert.deepEqual(gameAddresses(readme(HERE)), [HERE]);
   assert.deepEqual(gameAddresses(readme(HERE, HERE)), [HERE]);
-  assert.deepEqual(gameAddresses(`[Model Trains](${OTHER})`), []);
+  assert.deepEqual(gameAddresses(`[Another Game](${OTHER})`), []);
   assert.deepEqual(gameAddresses(read('README.md')).length, 1);
 });
 
 test('live: no address is a notice and not a failure; two different ones fail', async (t) => {
-  const none = published(t, { text: `[Model Trains](${OTHER})\n` });
+  const none = published(t, { text: `[Another Game](${OTHER})\n` });
   assert.equal(await none.run(), 0);
   assert.match(none.said.join('\n'), /^::notice::.*address not in the README yet, not checked/);
   assert.deepEqual(none.asked, {});
@@ -409,6 +409,49 @@ test('workflow: the first step of publish says whether Vercel is set up', (t) =>
     assert.equal(readFileSync(out, 'utf8'), `configured=${set}\n`);
     assert.equal(/Not published: Vercel is not set up.*docs\/deploy\.md/.test(readFileSync(summary, 'utf8')), !set);
     assert.equal(/^::notice::/m.test(done.stdout), !set);
+  }
+});
+
+// --- the pass --------------------------------------------------------------------
+
+// What the documented policy must tie the pass to. Vercel matches each exactly.
+const CLAIMS = [
+  'aud=https://github.com/androszr',
+  'repository=androszr/bob-arpg',
+  'ref=refs/heads/main',
+  'event_name=push',
+  `workflow_ref=androszr/bob-arpg/${WORKFLOW}@refs/heads/main`,
+];
+const passCommand = (verb) => new RegExp(`^ *vercel oidc-policies ${verb}\\b.*$`, 'gm');
+
+// `update --claim` replaces every claim, so both commands must hold all of them.
+function passFaults(docs) {
+  return ['create', 'update'].flatMap((verb) => {
+    const lines = docs.match(passCommand(verb)) ?? [];
+    if (lines.length !== 1) return [`${lines.length} ${verb} commands, not one`];
+    const claims = [...lines[0].matchAll(/--claim[ =](\S+)/g)].map(([, claim]) => claim);
+    return claims.sort().join() === [...CLAIMS].sort().join() ? [] : [`the ${verb} command has other claims`];
+  });
+}
+
+test('documented pass: both commands name the one workflow file', () => {
+  assert.deepEqual(passFaults(read('docs/deploy.md')), []);
+});
+
+test('documented pass planted: a wrong or missing claim is found', () => {
+  const docs = read('docs/deploy.md');
+  const [aud, , , , file] = CLAIMS;
+  const cases = [
+    ['create', ` --claim ${file}`, ''],
+    ['update', ` --claim ${file}`, ''],
+    ['update', WORKFLOW, '.github/workflows/other.yml'],
+    ['create', `${WORKFLOW}@refs/heads/main`, `${WORKFLOW}@refs/heads/other`],
+    ['update', ` --claim ${aud}`, ''],
+  ];
+  for (const [verb, from, to] of cases) {
+    const spoilt = docs.replace(passCommand(verb), (line) => line.replace(from, to));
+    assert.notEqual(spoilt, docs, `the ${verb} command has no ${from}`);
+    assert.deepEqual(passFaults(spoilt), [`the ${verb} command has other claims`], `${verb}: ${from} -> ${to}`);
   }
 });
 

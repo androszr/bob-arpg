@@ -1,0 +1,201 @@
+namespace game
+
+// The Old Cellars (cellars.blood), asked as plain numbers: no browser.
+
+priv fn cellar(number: u32) -> Cellars {
+    let world = rules.start_dungeon(1, number)
+    cellars_level(number, world.dungeon.tiles.view_of(), world.dungeon.lamps.view_of())
+}
+
+priv fn cellar_tiles(number: u32) -> Vec<u8> {
+    let world = rules.start_dungeon(1, number)
+    world.dungeon.tiles.slice(0, world.dungeon.tiles.len())
+}
+
+priv fn surfaced(p: WallPiece, surface: f32) -> bool { std.f32.abs(p.surface - surface) < 0.02 }
+
+// Whether a piece is something standing along a wall or lying on the floor.
+priv fn a_thing(p: WallPiece) -> bool {
+    surfaced(p, SURFACE_BARREL) || surfaced(p, SURFACE_JAR) || surfaced(p, SURFACE_CANDLE)
+        || surfaced(p, SURFACE_RUBBLE) || surfaced(p, SURFACE_FLAME) || (surfaced(p, SURFACE_CAP) && p.foot == 0.0 && p.sx < 0.5)
+}
+
+priv fn half_of(p: WallPiece) -> f32 { std.f32.max(p.sx, p.sz) * 0.5 }
+
+// Metres from a spot to the nearest wall tile.
+priv fn from_wall(tiles: [u8], x: f32, z: f32) -> f32 {
+    let tx = std.f32.floor(x + 20.0).to_i32()
+    let tz = std.f32.floor(z + 20.0).to_i32()
+    let best: f32 = 9.0
+    for v in (tz - 2)..(tz + 3) {
+        for u in (tx - 2)..(tx + 3) {
+            if !rules.solid(tiles, u, v) { continue }
+            let lx = u.to_f32() - 20.0
+            let lz = v.to_f32() - 20.0
+            let dx = std.f32.max(std.f32.max(lx - x, 0.0), x - lx - 1.0)
+            let dz = std.f32.max(std.f32.max(lz - z, 0.0), z - lz - 1.0)
+            best = std.f32.min(best, std.f32.sqrt(dx * dx + dz * dz))
+        }
+    }
+    best
+}
+
+test "cellars: never more than 6,000 pieces, every one in the arena" {
+    for i in 0..100u32 {
+        let number = 1 + 3 * i
+        let level = cellar(number)
+        assert level.pieces.len() > 500 && level.pieces.len() + motes(LOOK_CELLARS, number).len() <= MOST_PIECES
+        for p in level.pieces {
+            assert std.f32.abs(p.x) <= 20.0 && std.f32.abs(p.z) <= 20.0
+            assert p.form < FORMS
+        }
+    }
+}
+
+test "cellars: the same number gives the same list, 1 and 4 do not" {
+    let first = piece_numbers(cellar(1).pieces.view_of())
+    let again = piece_numbers(cellar(1).pieces.view_of())
+    let fourth = piece_numbers(cellar(4).pieces.view_of())
+    assert first.len() == again.len()
+    for i in 0..first.len() { assert first[i] == again[i] }
+    let differ = first.len() != fourth.len()
+    if !differ {
+        for i in 0..first.len() {
+            if first[i] != fourth[i] { differ = true }
+        }
+    }
+    assert differ
+}
+
+test "cellars: every wall face has stones from end to end, in three rows" {
+    for number in [1u32, 4, 7] {
+        let tiles = cellar_tiles(number)
+        let level = cellar(number)
+        let runs = wall_runs(tiles.view_of())
+        assert runs.len() > 20
+        for r in runs {
+            if r.to - r.from == 1 && stands_alone(tiles.view_of(), r.tile_x(r.from), r.tile_z(r.from)) { continue }
+            let sg = (r.dx + r.dz).to_f32()
+            let face = r.face()
+            for row in [0.0f32, 0.46, 0.88] {
+                let reached = r.from.to_f32() - 20.0
+                loop {
+                    let further = reached
+                    for p in level.pieces {
+                        if !surfaced(p, SURFACE_STONE) || std.f32.abs(p.foot - row) > 0.001 { continue }
+                        let across = if r.dx != 0 { p.x } else { p.z }
+                        let thick = if r.dx != 0 { p.sx } else { p.sz }
+                        let along = if r.dx != 0 { p.z } else { p.x }
+                        let long = if r.dx != 0 { p.sz } else { p.sx }
+                        let out = (across - face) * sg + thick * 0.5
+                        if out < 0.0 || out > 0.15 || thick > 0.45 { continue }
+                        if along - long * 0.5 <= reached + 0.05 { further = std.f32.max(further, along + long * 0.5) }
+                    }
+                    if further <= reached { break }
+                    reached = further
+                }
+                assert reached >= r.to.to_f32() - 20.0 - 0.05
+            }
+        }
+    }
+}
+
+test "cellars: no stone stands more than 0.15 before its wall, no thing more than 0.6" {
+    let looked: u64 = 0
+    for number in [1u32, 4, 7, 10, 13] {
+        let tiles = cellar_tiles(number)
+        for p in cellar(number).pieces {
+            looked += 1
+            if surfaced(p, SURFACE_STONE) && p.sx < 0.95 {
+                // The stone's own depth reaches back into the wall.
+                assert from_wall(tiles.view_of(), p.x, p.z) == 0.0
+                    || from_wall(tiles.view_of(), p.x, p.z) + std.f32.min(p.sx, p.sz) * 0.5 <= 0.16
+            }
+            if a_thing(p) { assert from_wall(tiles.view_of(), p.x, p.z) + half_of(p) <= 0.6 }
+        }
+    }
+    assert looked > 5000
+}
+
+test "cellars: nothing stands within 1.0 m of a lamp or its post" {
+    for i in 0..40u32 {
+        let number = 1 + 3 * i
+        let world = rules.start_dungeon(1, number)
+        let level = cellar(number)
+        for lamp in world.dungeon.lamps {
+            let post = lamp_spot(lamp)
+            for p in level.pieces {
+                if !a_thing(p) && !surfaced(p, SURFACE_CLOTH) { continue }
+                for spot in [[metres(lamp.x), metres(lamp.y)], [post.x, post.z]] {
+                    let dx = p.x - spot[0]
+                    let dz = p.z - spot[1]
+                    assert std.f32.sqrt(dx * dx + dz * dz) - half_of(p) >= 1.0
+                }
+            }
+        }
+    }
+}
+
+test "cellars: every tile that stands alone is a pillar, some of them broken" {
+    let alone: u32 = 0
+    let broken: u32 = 0
+    for number in [1u32, 4, 7, 10, 13, 16] {
+        let tiles = cellar_tiles(number)
+        let level = cellar(number)
+        for ty in 0..rules.TILES {
+            for tx in 0..rules.TILES {
+                if !stands_alone(tiles.view_of(), tx, ty) { continue }
+                let x = tx.to_u32().to_f32() - 19.5
+                let z = ty.to_u32().to_f32() - 19.5
+                let drums: u32 = 0
+                let top: f32 = 0.0
+                for p in level.pieces {
+                    if p.form != FORM_DRUM || p.x != x || p.z != z { continue }
+                    drums += 1
+                    top = std.f32.max(top, p.foot + p.sy)
+                }
+                assert drums == 3
+                alone += 1
+                if top < 1.1 { broken += 1 }
+            }
+        }
+    }
+    assert alone > 10 && broken > 0 && broken < alone
+}
+
+test "cellars: each candle group has four flames and one light" {
+    let groups: u64 = 0
+    for number in [1u32, 4, 7] {
+        let level = cellar(number)
+        let flames: u64 = 0
+        for p in level.pieces {
+            if surfaced(p, SURFACE_FLAME) { flames += 1 }
+        }
+        assert flames == 4 * level.lights.len()
+        for l in level.lights { assert l.w > 0.0 && l.w <= 1.0 }
+        groups += level.lights.len()
+    }
+    assert groups > 3
+}
+
+test "cellars: barrels, jars, rubble and banners all stand somewhere" {
+    let level = cellar(1)
+    for surface in [SURFACE_BARREL, SURFACE_JAR, SURFACE_RUBBLE, SURFACE_CANDLE, SURFACE_CLOTH, SURFACE_CAP] {
+        let found = false
+        for p in level.pieces {
+            if surfaced(p, surface) { found = true }
+        }
+        assert found
+    }
+}
+
+test "cellars: the level goes out in a picture under 2,097,152 bytes with every find worn" {
+    let s = open_scene(1, 0, -1, false, true, true, false)
+    s.open_dungeon(1, 0, false)
+    rules.wear_most(mut s.world)
+    for i in 0..4u32 {
+        let frame = s.picture(i.to_f64() * 17.0, 1600.0, 1000.0, 2.0)
+        assert frame.len() <= 2097152
+    }
+    assert s.level.sends == 1 && s.level.look == LOOK_CELLARS
+}

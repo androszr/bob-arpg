@@ -1,0 +1,275 @@
+namespace game
+
+// What is drawn and told of a champion (docs/look.md, "Champions"; the event
+// `champion_fought`, analytics/events.md).
+
+// Bare ground with one still bug of `kind`, `change` 0 for a common one.
+priv fn lone(kind: u32, change: u32) -> rules.World {
+    let w = rules.start_swing(1)
+    let _ = rules.add_enemy(mut w, kind, 26000, 20480)
+    if change != 0 { rules.make_champion(mut w.enemies[0], change) }
+    w
+}
+
+priv fn body_size(w: rules.World) -> f32 {
+    let none: Vec<Dying> = []
+    let kind = w.enemies[0].kind
+    let at = foe_places(w.enemies.view_of(), none.view_of(), Feel.new(), kind, 1.0, 0.0, false)
+    at[4]
+}
+
+priv fn crests(w: rules.World, change: u32) -> Vec<f32> {
+    let none: Vec<Dying> = []
+    crest_places(w.enemies.view_of(), none.view_of(), Feel.new(), change, 1.0, 0.0)
+}
+
+test "champion: a champion is drawn larger and carries exactly one shape, a common bug none" {
+    for kind in [rules.ANT, rules.WASP, rules.BEETLE] {
+        let common = lone(kind, 0)
+        for change in [rules.HARD_SHELL, rules.QUICK, rules.BURSTING] {
+            let led = lone(kind, change)
+            assert std.f32.abs(body_size(led) - body_size(common) * CHAMPION_SIZE) < 0.001
+            let carried: u64 = 0
+            for other in [rules.HARD_SHELL, rules.QUICK, rules.BURSTING] {
+                carried += crests(led, other).len() / 6
+                assert crests(common, other).is_empty()
+            }
+            assert carried == 1 && crests(led, change).len() == 6
+        }
+    }
+}
+
+test "champion: the shape sits on the back and warns, lunges and flashes with its bug" {
+    let w = lone(rules.ANT, rules.QUICK)
+    let still = crests(w, rules.QUICK)
+    assert std.f32.abs(still[5] - 0.3) < 0.001
+    w.enemies[0].state = rules.WARNING
+    w.enemies[0].timer = 1
+    let warns = crests(w, rules.QUICK)
+    assert warns[5] > still[5] && warns[4] < 0.0 && std.f32.abs(warns[4]) > std.f32.abs(still[4])
+    w.enemies[0].state = rules.STRIKING
+    let strikes = crests(w, rules.QUICK)
+    assert strikes[0] != still[0] || strikes[1] != still[1]
+    let beetle = lone(rules.BEETLE, rules.HARD_SHELL)
+    assert std.f32.abs(crests(beetle, rules.HARD_SHELL)[5] - 0.86) < 0.001
+    // A beetle with its horn down keeps its shape.
+    beetle.enemies[0].state = rules.WARNING
+    assert crests(beetle, rules.HARD_SHELL).len() == 6
+}
+
+// The length, width and height of a mesh.
+priv fn outline(m: Mesh) -> (f32, f32, f32) {
+    let low: [f32; 3] = [100.0, 100.0, 100.0]
+    let high: [f32; 3] = [-100.0, -100.0, -100.0]
+    for v in 0..vertices(m).to_u64() {
+        for k in 0..3u64 {
+            let at = m.data[v * STRIDE + k]
+            low[k] = std.f32.min(low[k], at)
+            high[k] = std.f32.max(high[k], at)
+        }
+    }
+    (high[0] - low[0], high[2] - low[2], high[1] - low[1])
+}
+
+priv fn differ(a: (f32, f32, f32), b: (f32, f32, f32)) -> bool {
+    let (al, aw, ah) = a
+    let (bl, bw, bh) = b
+    std.f32.abs(al - bl) > 0.1 || std.f32.abs(aw - bw) > 0.1 || std.f32.abs(ah - bh) > 0.1
+}
+
+test "champion: the three shapes differ in outline and hold only body and paper" {
+    let shell = crest(rules.HARD_SHELL)
+    let blades = crest(rules.QUICK)
+    let ball = crest(rules.BURSTING)
+    assert differ(outline(shell), outline(blades))
+    assert differ(outline(shell), outline(ball))
+    assert differ(outline(blades), outline(ball))
+    for change in [rules.HARD_SHELL, rules.QUICK, rules.BURSTING] {
+        let m = crest(change)
+        assert vertices(m) > 0 && vertices(m) / 3 <= 300
+        let paper: u32 = 0
+        for v in 0..vertices(m).to_u64() {
+            let kind = m.data[v * STRIDE + 6]
+            assert kind == KIND_BODY || kind == KIND_PAPER
+            if kind == KIND_PAPER { paper += 1 }
+        }
+        assert paper > 0
+    }
+}
+
+priv fn one_mark(due: u32) -> Vec<rules.Burst> {
+    let out: Vec<rules.Burst> = []
+    out.push(rules.Burst { id: 1, x: rules.ARENA / 2, y: rules.ARENA / 2, at: due })
+    out
+}
+
+test "champion: the mark shows two rings for each of its 36 ticks and nothing after" {
+    let none: Vec<rules.Enemy> = []
+    // Laid in tick 100: the pictures after it see tick 101 up to 136.
+    let marks_of = one_mark(136)
+    let grown: f32 = -1.0
+    for tick in 101..137u32 {
+        let m = marks(none.view_of(), marks_of.view_of(), tick, 0.5, 0)
+        assert m.rings.len() == 12
+        assert m.rings[4] == 2.0
+        assert m.rings[10] > grown && m.rings[10] <= 2.0
+        grown = m.rings[10]
+        assert m.spikes.len() == 8 * 6
+    }
+    assert marks(none.view_of(), marks_of.view_of(), 136, 1.0, 0).rings[10] == 2.0
+    let after: Vec<rules.Burst> = []
+    let m = marks(none.view_of(), after.view_of(), 137, 0.5, 0)
+    assert m.rings.is_empty() && m.spikes.is_empty()
+}
+
+test "champion: with 300 bugs, eight of them warning, no mark is dropped" {
+    let w = rules.start_swing(1)
+    for i in 0..300u32 {
+        let _ = rules.add_enemy(mut w, rules.ANT, 8000, 8000)
+    }
+    for i in 0..8u64 {
+        w.enemies[i].state = rules.WARNING
+    }
+    let due: Vec<rules.Burst> = []
+    for i in 0..3u32 {
+        due.push(rules.Burst { id: i, x: rules.ARENA / 2, y: rules.ARENA / 2, at: 30 })
+    }
+    let m = marks(w.enemies.view_of(), due.view_of(), 1, 0.0, 1)
+    assert m.rings.len() / 6 == 3 * 2 + 8 + 2
+    assert m.rings.len() / 6 <= MAX_DRAWN
+    // The marks' rings come first.
+    assert m.rings[4] == 2.0 && m.rings[16] == 2.0 && m.rings[28] == 2.0
+}
+
+test "champion: no splash lies on a mark" {
+    let none: Vec<rules.Enemy> = []
+    let marks_of = one_mark(30)
+    let pose = Pose {
+        x: -15.0, z: -15.0, height: 0.0, tall: 1.0, back: false, turn: 0.0, way_x: 0.0, way_z: 1.0, hopping: false,
+    }
+    for (x, count) in [(0.0f32, 0u64), (1.9f32, 0u64), (3.5f32, 1u64)] {
+        let f = Feel.new()
+        f.mark(x, 0.0, 0.9)
+        assert splash_places(f, pose, none.view_of(), marks_of.view_of(), 1.0).len() / 6 == count
+    }
+}
+
+priv fn happened(kind: u32, e: rules.Enemy, a: i32) -> rules.Event {
+    rules.Event.of(kind, e.id, e.x, e.y, a, 0)
+}
+
+priv fn facts(events: [rules.Event], enemies: [rules.Enemy]) -> Vec<Told> {
+    let found: Vec<Told> = []
+    champion_facts(events, enemies, mut found)
+    found
+}
+
+test "champion: a fallen champion is told as beaten, with its kind" {
+    let none: Vec<rules.Enemy> = []
+    for change in [1u32, 2, 3] {
+        let e = lone(rules.ANT, change).enemies[0]
+        let events: [rules.Event; 1] = [happened(rules.CHAMPION_FELL, e, rules.clamp_i32(change.to_u64().to_i64(), 0, 3))]
+        let found = facts(events, none.view_of())
+        assert found.len() == 1
+        assert found[0].code == FACT_CHAMPION && found[0].value == (change - 1) * 2
+    }
+}
+
+test "champion: Bob felled near one is told of the nearest, and of none when none is near" {
+    let w = lone(rules.ANT, rules.HARD_SHELL)
+    let at = w.players[0]
+    w.enemies[0].x = at.x + 4000
+    w.enemies[0].y = at.y
+    let _ = rules.add_enemy(mut w, rules.ANT, at.x + 2000, at.y)
+    rules.make_champion(mut w.enemies[1], rules.QUICK)
+    let fell: [rules.Event; 1] = [rules.Event.of(rules.FELL, 0, at.x, at.y, 0, 0)]
+    let found = facts(fell, w.enemies.view_of())
+    assert found.len() == 1 && found[0].value == 3
+    // Asleep or farther than 5 m, it is not the one.
+    w.enemies[1].awake = false
+    assert facts(fell, w.enemies.view_of())[0].value == 1
+    w.enemies[0].x = at.x + 5121
+    assert facts(fell, w.enemies.view_of()).is_empty()
+    w.enemies[1].awake = true
+    w.enemies[1].champion = 0
+    assert facts(fell, w.enemies.view_of()).is_empty()
+}
+
+test "champion: Bob felled by a burst is told as felled by a bursting one" {
+    let w = lone(rules.ANT, rules.QUICK)
+    let at = w.players[0]
+    w.enemies[0].x = at.x + 1000
+    let events: [rules.Event; 2] = [
+        rules.Event.of(rules.BURST, 9, at.x, at.y, 1, 0), rules.Event.of(rules.FELL, 0, at.x, at.y, 0, 0),
+    ]
+    let found = facts(events, w.enemies.view_of())
+    assert found.len() == 1 && found[0].value == 5
+    // A burst that cost him nothing is not what felled him.
+    events[0].a = 0
+    assert facts(events, w.enemies.view_of())[0].value == 3
+}
+
+test "champion: a burst sounds like a low splat, ahead of the other bugs' sounds" {
+    let events: [rules.Event; 2] = [
+        rules.Event.of(rules.HIT, 1, 0, 0, 10, 0), rules.Event.of(rules.BURST, 2, 0, 0, 0, 0),
+    ]
+    let v = Voices.new()
+    v.on = true
+    v.heard = true
+    v.hear(events, false)
+    assert v.wanted.len() == 2
+    assert v.wanted[0].kind == SOUND_KILL && std.f32.abs(v.wanted[0].rate - 0.7) < 0.001
+}
+
+test "champion: the read-out tells each champion and each mark" {
+    let s = playing()
+    paint(mut s, 0.0)
+    let before = s.state().len()
+    let _ = rules.add_enemy(mut s.world, rules.ANT, 8000, 8000)
+    rules.make_champion(mut s.world.enemies[0], rules.QUICK)
+    s.world.bursts.push(rules.Burst { id: 4, x: 100, y: 200, at: s.world.tick + 10 })
+    // One enemy of five numbers, its id and change, and a mark's three.
+    assert s.state().len() == before + 5 + 2 + 3
+}
+
+test "champion: a falling one keeps its size and its shape until it has landed" {
+    let none: Vec<rules.Enemy> = []
+    let bob = Stance { x: -1.0, z: 0.0, dashing: false, landed: false }
+    let mid = rules.ARENA / 2
+    for change in [1u32, 2, 3] {
+        let common = Feel.new()
+        let fell: [rules.Event; 1] = [rules.Event.of(rules.FALL, 3, mid, mid, 0, 0)]
+        common.hear(fell, bob)
+        let led = Feel.new()
+        let both: [rules.Event; 2] = [
+            rules.Event.of(rules.FALL, 3, mid, mid, 0, 0),
+            rules.Event.of(rules.CHAMPION_FELL, 3, mid, mid, rules.clamp_i32(change.to_u64().to_i64(), 0, 3), 0),
+        ]
+        led.hear(both, bob)
+        common.age(0.1)
+        led.age(0.1)
+        let small = foe_places(none.view_of(), common.bodies.view_of(), common, rules.ANT, 1.0, 0.0, false)
+        let large = foe_places(none.view_of(), led.bodies.view_of(), led, rules.ANT, 1.0, 0.0, false)
+        assert std.f32.abs(large[4] - small[4] * CHAMPION_SIZE) < 0.001
+        let carried = crest_places(none.view_of(), led.bodies.view_of(), led, change, 1.0, 0.0)
+        assert carried.len() == 6 && carried[0] == large[0] && carried[5] > large[5]
+        assert crest_places(none.view_of(), common.bodies.view_of(), common, change, 1.0, 0.0).is_empty()
+        led.age(1.0)
+        assert crest_places(none.view_of(), led.bodies.view_of(), led, change, 1.0, 0.0).is_empty()
+    }
+}
+
+// The head of the run that plays back a short recording of dungeon 1, its
+// champions on or left out.
+priv fn head_of_play_back(key: str) -> str {
+    let file = "{\"format\":1,\"seed\":\"1\",\"ticks\":5,\"scene\":\"arena\",\"content\":\"${rules.MOVE_CONTENT}\",\"bodies\":0,\"loot\":true,\"dungeon\":1$key}"
+    let s = playing()
+    assert s.play_back(std.bytes.of_str(file).view_of())
+    s.kept.head.clone()
+}
+
+test "champion: the head of a run says champions only when its world has them" {
+    assert playing().kept.head.contains(",\"champions\":true")
+    assert !head_of_play_back("").contains("champions")
+    assert head_of_play_back(",\"champions\":true").contains(",\"champions\":true")
+}

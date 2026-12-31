@@ -1,0 +1,113 @@
+namespace rules
+
+// Champions, the stronger bugs that lead a pack (docs/fight.md, F34 and F35):
+// the three changes, the draw of their own, and the mark a bursting one leaves.
+
+/// What a champion does; 0 is a common bug.
+pub const HARD_SHELL: u32 = 1
+pub const QUICK: u32 = 2
+pub const BURSTING: u32 = 3
+
+/// The mark bursts this many ticks after the fall, reaches this far from its
+/// middle and takes this much.
+pub const BURST_AFTER: u32 = 36
+pub const BURST_REACH: i32 = 2048
+pub const BURST_DAMAGE: i32 = 20
+
+// A champion's life and armour over its kind's, and a quick one's speed and
+// shortest warning.
+priv const HARD_LIFE: i32 = 3
+priv const HARD_ARMOUR: i32 = 4
+priv const QUICK_PERCENT: i32 = 130
+priv const QUICK_WARN_LEAST: u32 = 12
+
+/// The mark left where a bursting champion fell, by its enemy's number.
+@derive(Copy)
+pub struct Burst {
+    pub id: u32
+    pub x: i32
+    pub y: i32
+    /// The tick it bursts in.
+    pub at: u32
+}
+
+/// Whether a pack is led, 1 in 5, and by which of the three. It always draws two
+/// numbers, so that no later pack's chance moves.
+pub fn champion_roll(mut rng: std.rand.Rng) -> u32 {
+    let led = rng.range_i32(0, 5) == 0
+    let which = rng.range_i32(1, 4)
+    if !led { return 0 }
+    which.to_u32()
+}
+
+/// Makes `e` the champion `change`, for good; 0 leaves it common.
+pub fn make_champion(mut e: Enemy, change: u32) {
+    e.champion = change
+    if change == HARD_SHELL { e.life = enemy_life(e.kind) * HARD_LIFE }
+}
+
+priv fn quick_warn(ticks: u32) -> u32 {
+    let shorter = ticks * 3 / 4
+    if shorter < QUICK_WARN_LEAST { QUICK_WARN_LEAST } else { shorter }
+}
+
+/// The numbers of this enemy: its kind's, with what a champion changes.
+pub fn stats_of(e: Enemy) -> Stats {
+    let out = stats(e.kind)
+    if e.champion == HARD_SHELL { out.armour += HARD_ARMOUR }
+    if e.champion == QUICK {
+        out.speed = out.speed * QUICK_PERCENT / 100
+        out.warn = quick_warn(out.warn)
+    }
+    out
+}
+
+/// How long this beetle warns before it charges. The charge itself is the same
+/// for all, so that the line on the ground stays true.
+pub fn charge_warn_of(e: Enemy) -> u32 {
+    if e.champion == QUICK { quick_warn(CHARGE_WARN) } else { CHARGE_WARN }
+}
+
+/// Champions from here on: a stream of their own, from the dungeon's number in a
+/// dungeon and the run's seed in the arena, and one roll for the first of each
+/// pack already there.
+pub fn champions_on(mut world: World) {
+    world.champions = true
+    let from = if world.dungeon.number > 0 { world.dungeon.number.to_u64() } else { world.seed }
+    world.rng_champions = stream(from, 4)
+    let last: u32 = 0
+    for i in 0..world.enemies.len() {
+        let pack = world.enemies[i].pack
+        // A pack's members stand together in the list.
+        if pack == 0 || pack == last { continue }
+        last = pack
+        let change = champion_roll(mut world.rng_champions)
+        make_champion(mut world.enemies[i], change)
+    }
+}
+
+/// Lays the mark of a fallen bursting champion.
+pub fn lay_burst(mut world: World, e: Enemy) {
+    world.bursts.push(Burst { id: e.id, x: e.x, y: e.y, at: world.tick + BURST_AFTER })
+}
+
+/// Bursts the marks that are due, in the order they were laid. Each is a blow
+/// like any other, stopped by a dungeon's wall; it harms no bug.
+pub fn bursts(mut world: World) {
+    if world.bursts.is_empty() { return }
+    let due: Vec<Burst> = []
+    let kept: Vec<Burst> = []
+    for b in world.bursts {
+        if b.at <= world.tick { due.push(b) } else { kept.push(b) }
+    }
+    world.bursts = move kept
+    for b in due {
+        let p = world.players[0]
+        let before = p.life
+        if length(p.x - b.x, p.y - b.y) <= BURST_REACH && sees(world.dungeon, b.x, b.y, p.x, p.y) {
+            strike_hero(mut world, BURST_DAMAGE)
+        }
+        let cost: i32 = if world.players[0].life < before { 1 } else { 0 }
+        tell(mut world, Event.of(BURST, b.id, b.x, b.y, cost, 0))
+    }
+}
